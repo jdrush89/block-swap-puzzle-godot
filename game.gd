@@ -1512,16 +1512,30 @@ func _enemy_blocks(width: float) -> Array:
 	var blocks := [_heading("Enemy", "Information about your foes", Color("#f87171"))]
 	for enemy: Dictionary in battle.living():
 		var definition: Array = Data.ENEMIES[enemy.id]
-		blocks.append([78 + definition[6].size() * 20, func(r: Rect2) -> void:
+		var notes: Array = Data.MOVE_INFO.get(enemy.id, [])
+		var move_lines := []
+		var move_height := 0.0
+		for i in definition[6].size():
+			var lines := art.wrap(notes[i] if i < notes.size() else "", width - 48, 11)
+			move_lines.append(lines)
+			move_height += 30.0 + lines.size() * 15.0
+		blocks.append([86 + move_height, func(r: Rect2) -> void:
 			art.box(r, UI_CARD, 12, Color(UI_RED, 0.45), 2)
 			art.portrait(Rect2(r.position + Vector2(12, 12), Vector2(52, 52)), definition[5], definition[0], Color(UI_RED, 0.6))
 			art.text(definition[0], r.position + Vector2(76, 30), 16, Art.INK, false, true)
 			_bar(Rect2(r.position + Vector2(76, 40), Vector2(width - 180, 9)), float(enemy.hp) / enemy.max_hp, Color("#ff3057"))
 			art.text("%d / %d" % [enemy.hp, enemy.max_hp], Vector2(r.end.x - 52, r.position.y + 49), 12, Art.INK, true, false, true)
 			art.text("Next: %s" % enemy.attack[0], r.position + Vector2(76, 64), 11, Color("#ffbd4f"))
+			var y := r.position.y + 86
 			for i in definition[6].size():
 				var move: Array = definition[6][i]
-				art.text("%s  ·  %ds charge" % [move[0], move[1]], r.position + Vector2(18, 90 + i * 20), 12, Art.MUTED)])
+				var area := Rect2(r.position.x + 12, y, r.size.x - 24, 24 + move_lines[i].size() * 15.0)
+				art.box(area, UI_SECOND.darkened(0.15), 8)
+				art.text(move[0], Vector2(area.position.x + 10, y + 17), 13, Color("#ffbd4f") if move[0] == enemy.attack[0] else Art.INK, false, true)
+				art.text("%ds charge" % move[1], Vector2(area.end.x - 10 - art.width_of("%ds charge" % move[1], 11), y + 17), 11, Art.MUTED)
+				for j in move_lines[i].size():
+					art.text(move_lines[i][j], Vector2(area.position.x + 10, y + 33 + j * 15), 11, Art.MUTED)
+				y += area.size.y + 6])
 	return blocks
 
 

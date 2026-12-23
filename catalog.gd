@@ -188,6 +188,45 @@ const ENEMIES := {
 }
 
 const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_ant": 3}
+# What each enemy move does, in the same order as the moves in ENEMIES. Damage is the base value;
+# Strength (Blob's Grow, Phoenix's Sun Power, Vulture's rally) adds to it.
+const MOVE_INFO := {
+	"wolf": ["Bites for 2 damage.", "Drops a 4-wide garbage block."],
+	"bat": ["Bites for 1 damage and heals itself 1 HP.", "Drops a 3-wide poison garbage block. You take 1 damage every 3s while poison garbage is on the board."],
+	"armadillo": ["Drops a 4-wide garbage block and curls up, gaining 3 armor for 20s. Armor reduces each hit it takes by 3.", "Rolls into you for 2 damage."],
+	"golem": ["Drops 2 rows of tough garbage. Tough garbage needs two adjacent clears to break.", "Drops a full garbage row and deals 2 damage."],
+	"shadow": ["Curses 3 random blocks. Swapping a cursed block costs 1 HP.", "Drops a full garbage row and deals 2 magic damage, which ignores armor."],
+	"fire_lizard": ["Plants a bomb on a block. Match it within 8s or it explodes for 5 damage. Resists fire damage."],
+	"imp": ["Drops a 3-wide fiery confusion block. While it is on the board, matches need 4 blocks and you burn for 1 damage every 3s.", "Stabs for 2 damage."],
+	"slime": ["Goops 2 random blocks so they can't be swapped.", "Drops a 3-wide slime garbage block and deals 3 damage. Splits into two Slime Jr. at 20 HP."],
+	"slime_jr": ["Goops 2 random blocks so they can't be swapped.", "Drops a 3-wide slime garbage block and deals 2 damage. Splits into two Baby Slimes at 10 HP."],
+	"baby_slime": ["Goops 2 random blocks so they can't be swapped.", "Drops a 3-wide slime garbage block and deals 1 damage."],
+	"goblin_jr": ["Drops a 4-wide garbage block and deals 2 damage."],
+	"goblin_boss": ["Drops 2 full garbage rows and deals 4 damage.", "Summons a Little Goblin Jr (up to 4 at once)."],
+	"bone_dragon": ["Ignites every fire and moon block. Each ignited block burns you for 1 damage every 3s until it is cleared.", "Turns the bottom row into bone garbage."],
+	"dragon": ["Ignites every fire block. Each ignited block burns you for 1 damage every 3s until it is cleared. Resists fire damage; rises as the Bone Dragon when defeated.", "Breathes 1 to 3 rows of fire garbage. You burn for 1 damage every 3s while fire garbage is on the board."],
+	"spider_wolf": ["Lays a 2x2 egg that takes 3 adjacent clears to break. If it isn't broken within 15s it hatches a Spiderling. A Wolf joins after every 40 damage taken (twice).", "Webs 3 blocks and forces a switch to your ally. Without an ally, your abilities are locked until you make 3 matches."],
+	"spiderling": ["Bites for 1 damage and poisons you with Venom for 60s, making every spell cost 1 more mana."],
+	"crab": ["Blocks the sun: the most common block color turns to sand. Sand blocks only match other sand and give no mana.", "Pinches for 6 damage if your cursor is in the outer 3 columns on either side."],
+	"shaman": ["Raises a barrier against two elements (shown on the shaman). Damage of those elements is blocked.", "Deals magic damage equal to the number of blocks of the marked color on your board."],
+	"trex": ["Sweeps its tail, dropping 3 or 4 full garbage rows.", "Chomps for 8 damage if any block is in the top 3 rows."],
+	"blob": ["Flops onto the board, dropping a full garbage row and dealing 1 damage.", "Grows, permanently gaining 1 Strength (+1 damage to every hit)."],
+	"giant": ["Stomps for 10 damage and stops the stack rising for 2s. If a block is in the top row, you brace and the Giant takes 5 damage instead.", "Drops 2 full garbage rows and deals 4 damage."],
+	"utahraptor": ["Drops a full garbage row and speeds up the rising stack for 12s.", "Swipes for 8 damage if the top 3 rows are empty."],
+	"giant_worm": ["Drops 2 full rows of sand garbage. Revealed blocks are sand, which only matches sand and gives no mana.", "Binds you for 3 damage every 3s until you make 3 matches."],
+	"phoenix": ["Deals 5 damage if your cursor is within one column of the marked column.", "Stores sun power: its next hit deals 5 extra damage. Revives once at half HP with +4 Strength."],
+	"bull": ["Charges for 6 damage and a searing burn (1 damage every 3s until you match water blocks). Dodge it by matching fire blocks in the last 2s of the charge.", "Drops 3 full garbage rows of lava debris."],
+	"sprite": ["Drops a 1-wide, 3-tall garbage column.", "Sprinkles pixie dust, making the stack rise faster for 15s."],
+	"flameo": ["Drops a full garbage row.", "If any garbage is on the board, sets it alight for 60s: you burn for 1 damage every 3s while garbage remains."],
+	"fire_ant": ["Sets you burning for 1 damage every 3s until you match water blocks.", "Drops a 4-wide garbage block of ash."],
+	"magma_snake": ["Bites for 2 damage and sets you burning for 18s (water matches put it out). Hitting the snake also burns you.", "Drops a full garbage row and binds you for 1 damage every 3s until you make a match."],
+	"sand_worm": ["Spits a full row of sand garbage. Revealed blocks are sand, which only matches sand and gives no mana.", "Binds you for 1 damage every 3s until you make a match."],
+	"velociraptor": ["Drops a 4-wide garbage block.", "Drops a full garbage row and deals 1 damage."],
+	"vulture": ["Drops a 4-wide garbage block.", "Pecks for 1 damage. When a vulture falls, the others gain 1 Strength and heal 3 HP."],
+	"mantis": ["Destroys the green blocks in your top row. If there are none, deals 5 damage instead.", "Drops a full garbage row."],
+	"hyena": ["Pounces for 2 damage. Hitting the hyena resets its charge.", "Bites for 8 damage."],
+	"loki": ["Drops a full row of trick garbage that adjacent clears can't break.", "Fires a shadow bolt for 5 magic damage, which ignores armor."],
+}
 # Wizard spell record: name, mana costs by color, upgrade id. Formulas live in spell_* helpers.
 const SPELLS := {
 	"fireball": ["Fireball", {0: 3, 3: 3}, "fireball-2"],
