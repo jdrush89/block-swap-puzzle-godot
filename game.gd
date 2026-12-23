@@ -15,8 +15,11 @@ var art: Art
 var scene := "title"
 var paused := false
 var pause_tab := "spells"
-var pause_scroll := 0
-var pause_blocks := 0
+var pause_scroll := 0.0
+var pause_view: Control
+var pause_buttons := []
+const PAUSE_STEP := 60.0
+const PAUSE_GAP := 10.0
 var pause_hero := 0
 var difficulty := 2
 var route: Route
@@ -55,6 +58,12 @@ var reduce_motion := false
 
 func _ready() -> void:
 	art = Art.new(self)
+	pause_view = Control.new()
+	pause_view.clip_contents = true
+	pause_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pause_view.visible = false
+	pause_view.draw.connect(_draw_pause_content)
+	add_child(pause_view)
 	saved = Route.restore()
 	if saved == null and FileAccess.file_exists(Route.save_path):
 		error_message = "The saved route could not be opened."
@@ -519,6 +528,11 @@ func _input(event: InputEvent) -> void:
 
 
 func _click(p: Vector2) -> void:
+	if paused:
+		for entry: Array in pause_buttons:
+			if entry[0].has_point(p):
+				entry[1].call()
+				return
 	for i in range(toolbar.size() - 1, -1, -1):
 		if toolbar[i][0].has_point(p):
 			toolbar[i][1].call()
@@ -579,6 +593,7 @@ func _draw() -> void:
 			_draw_service()
 		"victory", "defeat", "complete", "bonus":
 			_draw_result()
+	pause_view.visible = paused
 	if paused:
 		toolbar.clear()
 		_draw_pause()
@@ -1161,7 +1176,7 @@ func _open_pause() -> void:
 	switch_touch = false
 	paused = true
 	pause_tab = "spells"
-	pause_scroll = 0
+	pause_scroll = 0.0
 	pause_hero = battle.active if scene == "battle" else 0
 
 
@@ -1176,7 +1191,7 @@ func _viewed() -> int:
 func _cycle_tab(step: int) -> void:
 	var tabs := _pause_tabs()
 	pause_tab = tabs[posmod(tabs.find(pause_tab) + step, tabs.size())]
-	pause_scroll = 0
+	pause_scroll = 0.0
 
 
 func _pause_key(key: int) -> void:
@@ -1186,13 +1201,13 @@ func _pause_key(key: int) -> void:
 		KEY_RIGHT, KEY_D:
 			_cycle_tab(1)
 		KEY_UP, KEY_W:
-			pause_scroll = maxi(0, pause_scroll - 1)
+			_scroll_pause(-PAUSE_STEP)
 		KEY_DOWN, KEY_S:
-			pause_scroll = mini(maxi(0, pause_blocks - 1), pause_scroll + 1)
+			_scroll_pause(PAUSE_STEP)
 		KEY_Q:
 			if scene != "battle" and route.party.size() > 1:
 				pause_hero = 1 - pause_hero
-				pause_scroll = 0
+				pause_scroll = 0.0
 
 
 func _ui_button(rect: Rect2, label: String, action: Callable, fill: Color, enabled := true, outline := false) -> void:
@@ -1446,9 +1461,64 @@ func _control_blocks() -> Array:
 	return blocks
 
 
+func _pause_panel() -> Rect2:
+	return Rect2(560, 132, 414, 558) if scene == "battle" else Rect2(433, 112, 414, 590)
+
+
+# Builds the current tab's cards and the scroll range that keeps the last card flush with the bottom.
+func _pause_layout() -> Dictionary:
+	var panel := _pause_panel()
+	var inner := Rect2(panel.position.x + 22, panel.position.y + 166, panel.size.x - 44, panel.size.y - 178)
+	var blocks: Array = []
+	match pause_tab:
+		"spells":
+			blocks = _ability_blocks(_viewed(), inner.size.x)
+		"inventory":
+			blocks = _inventory_blocks(_viewed(), inner.size.x)
+		"stats":
+			blocks = _stat_blocks(_viewed())
+		"enemy":
+			blocks = _enemy_blocks(inner.size.x)
+		"controls":
+			blocks = _control_blocks()
+	var height := 0.0
+	for block: Array in blocks:
+		height += block[0] + PAUSE_GAP
+	height = maxf(0.0, height - PAUSE_GAP)
+	return {"inner": inner, "blocks": blocks, "height": height, "max_scroll": maxf(0.0, height - inner.size.y)}
+
+
+func _scroll_pause(delta: float) -> void:
+	pause_scroll = clampf(pause_scroll + delta, 0.0, _pause_layout().max_scroll)
+
+
+func _draw_pause_content() -> void:
+	pause_buttons.clear()
+	if not paused:
+		return
+	var layout := _pause_layout()
+	var inner: Rect2 = layout.inner
+	pause_scroll = clampf(pause_scroll, 0.0, layout.max_scroll)
+	pause_view.draw_set_transform(-inner.position * render_scale, 0, Vector2.ONE * render_scale)
+	art.canvas = pause_view
+	var first := toolbar.size()
+	var y := inner.position.y - pause_scroll
+	for block: Array in layout.blocks:
+		var rect := Rect2(inner.position.x, y, inner.size.x, block[0])
+		if rect.end.y > inner.position.y and rect.position.y < inner.end.y:
+			block[1].call(rect)
+		y += block[0] + PAUSE_GAP
+	art.canvas = self
+	for entry: Array in toolbar.slice(first):
+		var visible_rect: Rect2 = entry[0].intersection(inner)
+		if visible_rect.has_area():
+			pause_buttons.append([visible_rect, entry[1]])
+	toolbar.resize(first)
+
+
 func _draw_pause() -> void:
 	var in_battle := scene == "battle"
-	var panel := Rect2(560, 132, 414, 558) if in_battle else Rect2(433, 112, 414, 590)
+	var panel := _pause_panel()
 	var bar := Rect2(panel.position.x, panel.end.y + 10, panel.size.x, 52)
 	if not in_battle:
 		draw_rect(Rect2(Vector2.ZERO, VIEW), Color(0.02, 0.02, 0.05, 0.72))
@@ -1499,32 +1569,18 @@ func _draw_pause() -> void:
 		var ink := Art.INK if active else Art.MUTED
 		art.glyph(icons[tab], Vector2(rect.get_center().x - lw * 0.5 + 7, rect.get_center().y), 7, ink)
 		art.text(label, Vector2(rect.get_center().x - lw * 0.5 + 22, rect.get_center().y + 5), 14, ink, false, true)
-		toolbar.append([rect, func() -> void: pause_tab = tab; pause_scroll = 0])
+		toolbar.append([rect, func() -> void: pause_tab = tab; pause_scroll = 0.0])
 	art.text("‹    Use ← → to switch tabs    ›", Vector2(center, panel.position.y + 152), 11, Art.MUTED, true)
-	var inner := Rect2(panel.position.x + 22, panel.position.y + 166, panel.size.x - 44, panel.size.y - 178)
-	var blocks: Array = []
-	match pause_tab:
-		"spells":
-			blocks = _ability_blocks(hero_index, inner.size.x)
-		"inventory":
-			blocks = _inventory_blocks(hero_index, inner.size.x)
-		"stats":
-			blocks = _stat_blocks(hero_index)
-		"enemy":
-			blocks = _enemy_blocks(inner.size.x)
-		"controls":
-			blocks = _control_blocks()
-	pause_blocks = blocks.size()
-	pause_scroll = clampi(pause_scroll, 0, maxi(0, blocks.size() - 1))
-	var y := inner.position.y
-	var shown := pause_scroll
-	while shown < blocks.size() and y + blocks[shown][0] <= inner.end.y:
-		blocks[shown][1].call(Rect2(inner.position.x, y, inner.size.x, blocks[shown][0]))
-		y += blocks[shown][0] + 10
-		shown += 1
-	if pause_scroll > 0:
-		art.text("▲", Vector2(panel.end.x - 16, inner.position.y + 10), 11, Art.MUTED, true)
-	if shown < blocks.size():
+	var layout := _pause_layout()
+	var inner: Rect2 = layout.inner
+	pause_scroll = clampf(pause_scroll, 0.0, layout.max_scroll)
+	pause_view.position = render_origin + inner.position * render_scale
+	pause_view.size = inner.size * render_scale
+	pause_view.visible = true
+	pause_view.queue_redraw()
+	if pause_scroll > 0.0:
+		art.text("▲", Vector2(panel.end.x - 11, inner.position.y + 10), 11, Art.MUTED, true)
+	if pause_scroll < layout.max_scroll:
 		art.text("▼  ↑↓ to scroll", Vector2(center, panel.end.y - 2), 11, Art.MUTED, true)
 	art.box(bar, UI_PANEL, 12, UI_LINE)
 	var w := (bar.size.x - 36) / 2.0

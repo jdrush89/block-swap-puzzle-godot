@@ -32,6 +32,13 @@ func _key(code: Key) -> void:
 	Input.flush_buffered_events()
 
 
+func _wheel(button: MouseButton) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = true
+	game._input(event)
+
+
 func _shot(name: String) -> void:
 	if output.is_empty():
 		return
@@ -113,8 +120,29 @@ func _run() -> void:
 				_key(KEY_RIGHT)
 				_check(game.pause_tab == "inventory" and game.paused, "Arrow keys switch pause tabs")
 				_key(KEY_RIGHT)
+				var layout: Dictionary = game._pause_layout()
+				_check(layout.max_scroll > 0.0, "Stats tab overflows the pause panel")
+				for step in 40:
+					_key(KEY_DOWN)
+				_check(is_equal_approx(game.pause_scroll, layout.max_scroll) and is_equal_approx(layout.height - game.pause_scroll, layout.inner.size.y), "Scrolling stops with the last card flush at the bottom")
+				for step in 40:
+					_wheel(MOUSE_BUTTON_WHEEL_DOWN)
+				_check(is_equal_approx(game.pause_scroll, layout.max_scroll), "Mouse wheel cannot scroll past the last card")
+				await _shot("04e-pause-stats-bottom.png")
+				for step in 40:
+					_wheel(MOUSE_BUTTON_WHEEL_UP)
+				_check(game.pause_scroll == 0.0, "Mouse wheel stops at the top")
+				_key(KEY_DOWN)
+				for step in 40:
+					_key(KEY_UP)
+				_check(game.pause_scroll == 0.0, "Keyboard scrolling stops at the top")
 				await _shot("04b-pause-stats.png")
 				_key(KEY_RIGHT)
+				_check(game._pause_layout().max_scroll == 0.0, "Enemy tab fits without scrolling")
+				for step in 5:
+					_key(KEY_DOWN)
+					_wheel(MOUSE_BUTTON_WHEEL_DOWN)
+				_check(game.pause_scroll == 0.0, "Content that fits does not scroll")
 				await _shot("04c-pause-enemy.png")
 				_key(KEY_RIGHT)
 				await _shot("04d-pause-controls.png")
