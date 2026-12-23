@@ -21,6 +21,12 @@ var pause_view: Control
 var pause_buttons := []
 const PAUSE_STEP := 60.0
 const SQUISH_RAMP := 3.0
+# Garbage landing shake (visual only): the board jolts down, then bounces and settles.
+const SHAKE_TIME := 0.4 # seconds until the board is still again
+const SHAKE_BASE := 2.5 # pixels for the smallest piece
+const SHAKE_PER_CELL := 0.3 # extra pixels per garbage cell, so bigger pieces hit harder
+const SHAKE_MAX := 10.0 # cap, also when several pieces land together
+const SHAKE_FREQ := 40.0 # bounce speed in radians per second (about 2.5 bounces)
 const PAUSE_GAP := 10.0
 var pause_hero := 0
 var difficulty := 2
@@ -34,6 +40,8 @@ var selected_enemy := 0
 var practice_warrior := false
 var practice_page := 0
 var duration := 0.0
+var shake_time := SHAKE_TIME
+var shake_power := 0.0
 var accumulator := 0.0
 var toolbar := []
 var render_scale := 1.0
@@ -77,6 +85,7 @@ func _process(dt: float) -> void:
 	hint_time = maxf(0.0, hint_time - dt)
 	map_offset = lerpf(map_offset, map_target, minf(dt * 9.0, 1.0))
 	if scene == "battle" and not paused:
+		shake_time = minf(SHAKE_TIME, shake_time + dt)
 		accumulator += minf(dt, 0.25)
 		while accumulator >= Battle.STEP and battle.result.is_empty():
 			accumulator -= Battle.STEP
@@ -155,6 +164,9 @@ func _start_battle(id: String, preview_seed := -1) -> void:
 
 
 func _enter_battle() -> void:
+	battle.board.garbage_landed.connect(_on_garbage_landed)
+	shake_time = SHAKE_TIME
+	shake_power = 0.0
 	accumulator = 0.0
 	fast_touch = false
 	switch_touch = false
@@ -849,7 +861,29 @@ func _draw_battle() -> void:
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
 
 
+func _on_garbage_landed(_id: int, cells: int) -> void:
+	# Several pieces landing together restart the shake at the strongest power instead of adding up.
+	var remaining := shake_power * pow(maxf(0.0, 1.0 - shake_time / SHAKE_TIME), 2.0)
+	shake_power = maxf(remaining, minf(SHAKE_MAX, SHAKE_BASE + SHAKE_PER_CELL * cells))
+	shake_time = 0.0
+
+
+# Vertical board offset: down on impact, then a damped bounce that settles by SHAKE_TIME.
+static func shake_offset(time: float, power: float) -> float:
+	if time >= SHAKE_TIME or power <= 0.0:
+		return 0.0
+	var fade := 1.0 - time / SHAKE_TIME
+	return power * fade * fade * cos(time * SHAKE_FREQ)
+
+
 func _draw_field(glyphs: Array) -> void:
+	var shake := 0.0 if reduce_motion else shake_offset(shake_time, shake_power)
+	draw_set_transform(Vector2(0, roundf(shake)))
+	_draw_board(glyphs)
+	draw_set_transform(Vector2.ZERO)
+
+
+func _draw_board(glyphs: Array) -> void:
 	art.box(FIELD, Color("#151527"), 14, Color("#33334e"), 2)
 	var board := battle.board
 	var origin := BOARD_POS - Vector2(0, board.rise * TILE)
