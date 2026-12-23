@@ -134,6 +134,12 @@ func _initialize() -> void:
 	check(not bones.garbage.is_empty() and bones.garbage.values().all(func(piece: Dictionary) -> bool: return piece.source == "bone_dragon"), "Graveyard bones carry their sender")
 
 	check(Data.ENEMIES.size() == 35, "All 35 source enemy definitions are available")
+	var described := 0
+	for id: String in Data.ENEMIES:
+		var notes: Array = Data.MOVE_INFO.get(id, [])
+		if notes.size() == Data.ENEMIES[id][6].size() and notes.all(func(note: String) -> bool: return note.length() > 12):
+			described += 1
+	check(described == 35 and Data.MOVE_INFO.size() == 35, "Every move of all 35 enemies has a pause-menu description")
 	for id: String in Data.ENEMIES:
 		for attack: Array in Data.ENEMIES[id][6]:
 			battle = Battle.new([id], [Battle.character(0, 0), Battle.character(1, 0)], 2, 8)
