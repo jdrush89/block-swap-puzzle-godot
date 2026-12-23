@@ -65,6 +65,8 @@ func _initialize() -> void:
 	for i in 65:
 		board.advance(Battle.STEP, 0)
 	check(batches == [[2, [0, 3, 3, 0, 0, 0]]] and board.garbage[100].hits == 1, "Two disjoint groups grant one batch and hit shared garbage once")
+	for i in 20:
+		board.advance(Battle.STEP, 0)
 	check(board.garbage[100].cells.all(func(p: Vector2i) -> bool: return p.y == 10), "Connected garbage moves down as a unit")
 
 	board = empty_board()
@@ -83,6 +85,8 @@ func _initialize() -> void:
 	for i in 180:
 		board.advance(Battle.STEP, 0)
 	check(awards == [[[3, 0, 0, 0, 0, 0], 1], [[0, 3, 0, 0, 0, 0], 2]], "Swap during settle followed by gravity yields exactly two awards")
+
+	_physics()
 
 	var battle := Battle.new(["loki"], [Battle.character(0, 2)], 2, 21)
 	battle.armor = 99
@@ -149,6 +153,88 @@ func _initialize() -> void:
 	_systems()
 	print("Gameplay regressions: %d failures" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+func _steps(board: RefCounted, count: int) -> void:
+	for i in count:
+		board.advance(Battle.STEP, 0)
+
+
+func _floor(board: RefCounted) -> void:
+	for x in Board.COLS:
+		board.grid[Board.PLAYABLE][x] = board._block(x % 6)
+
+
+func _physics() -> void:
+	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
+	var board := empty_board()
+	_floor(board)
+	var block: Dictionary = board._block(0)
+	board.grid[5][3] = block
+	_steps(board, hang_steps)
+	check(board.grid[5][3] == block and block.has("hang"), "An unsupported block hovers for the hang time")
+	_steps(board, 1)
+	check(board.grid[6][3] == block and block.has("fall"), "After hovering it falls one cell per frame")
+	_steps(board, 4)
+	check(board.grid[10][3] == block and block.has("land") and not block.has("fall"), "It lands four frames later with a bounce")
+	_steps(board, roundi(Board.LAND_TIME / Battle.STEP) + 1)
+	check(not block.has("land"), "The landing bounce ends")
+
+	board = empty_board()
+	_floor(board)
+	for x in 3:
+		board.grid[10][x] = board._block(1)
+	var rider: Dictionary = board._block(2)
+	var top: Dictionary = board._block(3)
+	board.grid[9][1] = rider
+	board.grid[8][1] = top
+	_steps(board, 1)
+	check(board.waves.size() == 1, "The match is claimed")
+	_steps(board, roundi((Board.CLEAR_FLASH + 2 * Board.CLEAR_POP) / Battle.STEP))
+	check(board.grid[9][1] == rider and board.grid[8][1] == top and not rider.has("hang"), "Blocks above a clear wait until it finishes")
+	_steps(board, roundi(Board.CLEAR_POP / Battle.STEP) + 1)
+	check(board.waves.is_empty() and rider.has("hang") and top.has("hang") and rider.has("chain"), "Then the stack hovers together and is chain-eligible")
+	_steps(board, hang_steps + 1)
+	check(board.grid[10][1] == rider and board.grid[9][1] == top, "The stack drops together")
+
+	board = empty_board()
+	_floor(board)
+	for x in 3:
+		board.grid[10][x] = board._block(0)
+	var piece_cells := []
+	for x in 4:
+		piece_cells.append(Vector2i(x, 9))
+		board.grid[9][x] = {"id": 200, "piece": 200}
+	board.garbage[200] = {"kind": "normal", "source": "wolf", "cells": piece_cells, "hits": 1}
+	var clear_steps := roundi((Board.CLEAR_FLASH + 3 * Board.CLEAR_POP) / Battle.STEP) + 2
+	_steps(board, clear_steps)
+	check(board.garbage.has(200) and board.garbage[200].has("converting") and board.garbage[200].converting.index == 0, "Touched garbage flashes before converting")
+	check(board.grid[9].slice(0, 4).all(func(entry: Variant) -> bool: return entry != null), "Flashing garbage keeps its place over the cleared gap")
+	_steps(board, roundi(Board.GARBAGE_FLASH / Battle.STEP))
+	var revealed := func() -> int: return board.grid[9].slice(0, 4).filter(func(entry: Variant) -> bool: return entry != null and entry.has("pending")).size()
+	check(revealed.call() == 1, "Garbage reveals its first block after the flash")
+	_steps(board, roundi(Board.GARBAGE_REVEAL / Battle.STEP))
+	check(revealed.call() == 2, "Then one block at a time")
+	_steps(board, roundi(2 * Board.GARBAGE_REVEAL / Battle.STEP))
+	check(revealed.call() == 4 and board.garbage.has(200), "Revealed blocks hold position until the whole piece converts")
+	_steps(board, roundi(Board.GARBAGE_REVEAL / Battle.STEP) + 1)
+	check(not board.garbage.has(200) and board.grid[9][0] != null and board.grid[9][0].has("hang") and board.grid[9][0].has("chain"), "Converted blocks then hover as chain-eligible blocks")
+	_steps(board, hang_steps + 2)
+	check(board.grid[10].slice(0, 4).all(func(entry: Variant) -> bool: return entry != null and entry.has("color")) and board.grid[9].slice(0, 4).all(func(entry: Variant) -> bool: return entry == null), "Converted blocks then fall into the gap")
+
+	board = empty_board()
+	_floor(board)
+	board.grid[10][0] = board._block(1)
+	board.grid[10][1] = board._block(1)
+	board.grid[9][3] = board._block(1)
+	board.grid[10][3] = board._block(2)
+	board.cursor = Vector2i(2, 9)
+	check(board.swap(), "Swap a block out over a gap")
+	_steps(board, 6)
+	check(board.grid[9][2] != null and board.grid[9][2].has("hang"), "A block swapped over a gap hovers")
+	var swapped: Dictionary = board.grid[9][2]
+	_steps(board, hang_steps + 1)
+	check(board.grid[10][2] == swapped and board.waves.size() == 1 and board.waves[0].depth == 1, "It drops into the gap and matches without a chain")
 
 
 func _cells(count: int) -> Dictionary:
