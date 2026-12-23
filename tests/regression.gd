@@ -478,6 +478,37 @@ func _systems() -> void:
 	check(battle.board.overflow_rows() == 2 and battle.party[0].hp == squish_hp - 1, "Two overflowing rows make squish damage 40% faster")
 	check(battle.squish_time > 0.8, "Squish time accumulates while pressed against the ceiling")
 
+	# Garbage already on the board that the rising stack pushes into the top row squishes too.
+	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	battle.enemies[0].charge = -9999.0
+	battle.board.garbage.clear()
+	for y in Board.PLAYABLE:
+		for x in Board.COLS:
+			battle.board.grid[y][x] = battle.board._block((x + y * 2 + (y % 2) * 3) % 6) if y >= 3 else null
+	battle.board.add_garbage(8, 2, "normal", "golem")
+	for i in 120:
+		battle.advance(false, false)
+	var risen := false
+	for i in 600:
+		if battle.squished():
+			risen = true
+			break
+		battle.board.rise += 0.01
+		battle.advance(false, false)
+	var top_garbage := risen and range(Board.COLS).all(func(x: int) -> bool: return battle.board.grid[0][x] != null and battle.board.grid[0][x].has("piece"))
+	check(top_garbage and battle.board.top_occupied() and battle.board.overflow_rows() == 0, "Rising pushes settled garbage into the top row and it counts as topped out")
+	squish_hp = battle.party[0].hp
+	for i in 31:
+		battle.advance(false, false)
+	check(battle.squished() and battle.party[0].hp == squish_hp - 1 and battle.squish_time > 0.4, "Garbage in the top row deals squish damage and drives the red pulse")
+	var Game = load("res://game.gd")
+	var block_rect := Rect2(0, 0, Game.TILE - 4.0, Game.TILE - 4.0)
+	var garbage_rect := Rect2(0, 0, 8 * Game.TILE - 4.0, 2 * Game.TILE - 4.0)
+	var squashed_block: Rect2 = Game._squash_top(block_rect, 0.84)
+	var squashed_garbage: Rect2 = Game._squash_top(garbage_rect, 0.84)
+	check(squashed_block.position.y > 6.0 and is_equal_approx(squashed_garbage.position.y, squashed_block.position.y) and squashed_garbage.end.y == garbage_rect.end.y, "Garbage squashes its top row by the same amount as blocks and keeps its bottom edge")
+	check(Game._squash_top(garbage_rect, 0.0) == garbage_rect, "No squash when the stack is not pressed against the ceiling")
+
 	battle = Battle.new([], [Battle.character(0, 2)], 2, 3, 1.0, {"bonus": ["wolf", "trex"]})
 	check(battle.bonus_total == 14.0 and battle.living().is_empty() and battle.board.queued.size() == 2, "Bonus round places trophies and sets 7s per foe")
 	check(battle.board.queued[1].width == 8 and battle.board.queued[1].height == 3, "T-Rex trophy is 8x3 garbage")

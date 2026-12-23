@@ -888,8 +888,8 @@ func _draw_field(glyphs: Array) -> void:
 			var screen_top := _screen_rect().position.y
 			rect = rect.intersection(Rect2(FIELD.position.x + 3, screen_top, FIELD.size.x - 6, FIELD.end.y - 3 - screen_top))
 		else:
-			if p.y == 0 and squish > 0.0:
-				rect = rect.grow_individual(0, -TILE * (1.0 - squish), 0, 0)
+			if p.y == 0:
+				rect = _squash_top(rect, squish)
 			rect = rect.intersection(FIELD.grow(-3))
 		if rect.has_area():
 			var color: Color = {"poison": Color("#507d39"), "tough": Color("#676580"), "confusion": Color("#8c5159"), "sand": Color("#b9965a"), "fire": Color("#a44f35"), "slime": Color("#609948"), "egg": Color("#a0809f"), "chest": Color("#cc914a"), "trick": Color("#6f40a6"), "bone": Color("#8a8295")}.get(piece.kind, Color("#5c5b77"))
@@ -898,8 +898,16 @@ func _draw_field(glyphs: Array) -> void:
 				var flash: float = 0.6 if reduce_motion else 0.35 + 0.35 * sin(duration * 30.0)
 				fill = fill.lerp(Color.WHITE, flash if piece.converting.index == 0 else 0.12)
 			art.box(rect, fill, 7, color.lightened(0.25), 2)
-			if rect.size.y > 21 and not piece.has("converting"):
-				_garbage_mark(piece, rect, color.darkened(0.29))
+			var mark_rect := rect
+			if p.y == 0 and squish > 0.0 and hidden == 0:
+				# Pressed top row: a squashed band (with a crease on taller pieces), like the blocks beside it.
+				var band := Rect2(rect.position, Vector2(rect.size.x, (TILE - 4.0) * squish)).grow(-3.0)
+				art.box(band, fill.lightened(0.16), 5)
+				if end.y > p.y:
+					art.line(Vector2(rect.position.x + 5, band.end.y + 2), Vector2(rect.end.x - 5, band.end.y + 2), color.lightened(0.25), 2)
+					mark_rect = Rect2(rect.position.x, band.end.y + 3, rect.size.x, rect.end.y - band.end.y - 3)
+			if mark_rect.size.y > 21 and not piece.has("converting"):
+				_garbage_mark(piece, mark_rect, color.darkened(0.29))
 	for y in Board.ROWS:
 		for x in Board.COLS:
 			var block: Variant = board.grid[y][x]
@@ -912,8 +920,8 @@ func _draw_field(glyphs: Array) -> void:
 					shift.x = -TILE * block.slide * block.motion / 0.09
 			var p := origin + Vector2(x, y) * TILE + shift
 			var raw := _landing(Rect2(p, Vector2.ONE * (TILE - 4)), block.get("land", 0.0))
-			if y == 0 and squish > 0.0:
-				raw = raw.grow_individual(0, -raw.size.y * (1.0 - squish), 0, 0)
+			if y == 0:
+				raw = _squash_top(raw, squish)
 			var rect := raw.intersection(FIELD.grow(-3))
 			if not rect.has_area():
 				continue
@@ -954,6 +962,14 @@ func _draw_field(glyphs: Array) -> void:
 	if battle.squished():
 		art.box(FIELD, Color.TRANSPARENT, 14, Color("#ff4867"), 2)
 		art.text("CEILING PRESSURE", Vector2(FIELD.get_center().x, FIELD.position.y + 23), 12, Color("#ff8395"), true, true)
+
+
+# Top-out squish: the top row is pressed down by the ceiling. Garbage squashes only its top row,
+# so its bottom edge stays put and the piece never tears from the blocks beside it.
+static func _squash_top(rect: Rect2, squish: float) -> Rect2:
+	if squish <= 0.0:
+		return rect
+	return rect.grow_individual(0, -(TILE - 4.0) * (1.0 - squish), 0, 0)
 
 
 # Landing squash: the block briefly flattens against what it landed on.
