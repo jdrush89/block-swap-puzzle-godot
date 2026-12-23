@@ -83,7 +83,36 @@ func _run() -> void:
 	_check(game.scene == "map", "New Game goes straight to the route")
 	var saved := Route.restore()
 	_check(saved != null and saved.column == 0 and saved.order == game.route.order, "Checkpoint restores the same seeded route")
+	var hidden := true
+	for column: Array in game.route.columns:
+		for n: Dictionary in column:
+			if n.kind in ["Fight", "Elite", "Boss"]:
+				hidden = hidden and game._node_label(n) in ["Battle", "Elite", "Boss"]
+	_check(hidden, "Map battle nodes show only their kind")
+	var wide := Rect2(-260, -40, 1800, 930)
+	for pan in [0.0, (Route.COLUMNS - 6) * 167.0]:
+		game.map_offset = pan
+		var bands: Array = game._map_bands(wide)
+		var covered: bool = bands[0][0].position.x == wide.position.x and bands.back()[0].end.x == wide.end.x
+		for i in range(1, bands.size()):
+			covered = covered and is_equal_approx(bands[i - 1][0].end.x, bands[i][0].position.x)
+		for band: Array in bands:
+			covered = covered and band[0].position.y == wide.position.y and band[0].end.y == wide.end.y
+		_check(covered, "Region backgrounds fill the window at pan %d" % pan)
+	game.map_offset = 0.0
 	await _shot("02-route.png")
+	if not output.is_empty():
+		var normal := DisplayServer.window_get_size()
+		DisplayServer.window_set_size(Vector2i(normal.x * 3 / 2, normal.y))
+		for frame in 4:
+			await process_frame
+		game.map_offset = (Route.COLUMNS - 6) * 167.0
+		await _shot("02b-route-wide-end.png")
+		game.map_offset = 0.0
+		await _shot("02c-route-wide-start.png")
+		DisplayServer.window_set_size(normal)
+		for frame in 4:
+			await process_frame
 	_key(KEY_ENTER)
 	_check(game.scene == "battle" and game.battle.active == 0, "Enter starts the first Wizard encounter")
 	_tick(53)

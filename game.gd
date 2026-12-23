@@ -565,12 +565,15 @@ func _center_button(y: float, label: String, action: Callable, strong := false, 
 
 
 func _background() -> void:
-	draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(VIEW.x, 0), VIEW, Vector2(0, VIEW.y)]),
+	var screen := _screen_rect()
+	draw_polygon(PackedVector2Array([screen.position, Vector2(screen.end.x, screen.position.y), screen.end, Vector2(screen.position.x, screen.end.y)]),
 		PackedColorArray([Color("#141426"), Color("#080810"), Color("#1a1323"), Color("#07070e")]))
-	for i in range(-850, 1300, 37):
-		var first := Vector2(maxi(i, 0), maxi(0, -i))
-		var last := Vector2(minf(i + VIEW.y, VIEW.x), minf(VIEW.y, VIEW.x - i))
-		art.line(first, last, Color(0.44, 0.38, 0.70, 0.057), 1.0)
+	var first := -850 + 37 * floori((screen.position.x - screen.end.y + 850) / 37.0)
+	for k in range(first, int(screen.end.x - screen.position.y) + 1, 37):
+		var low := maxf(screen.position.x, k + screen.position.y)
+		var high := minf(screen.end.x, k + screen.end.y)
+		if high > low:
+			art.line(Vector2(low, low - k), Vector2(high, high - k), Color(0.44, 0.38, 0.70, 0.057), 1.0)
 
 
 func _draw() -> void:
@@ -623,28 +626,48 @@ func _draw_title() -> void:
 	art.text("Press Space or Enter to start", Vector2(640, y + 71), 14, Art.MUTED, true)
 
 
+# Battle nodes name only their kind so the map never reveals the encounter.
+static func _node_label(n: Dictionary) -> String:
+	return {"Fight": "Battle", "Elite": "Elite", "Boss": "Boss"}.get(n.kind, n.kind)
+
+
 func _node_point(c: int, index: int) -> Vector2:
 	var nodes: Array = route.columns[c]
 	var n: Dictionary = nodes[index]
 	return Vector2(100 + c * 167.0 - map_offset, 170 + (index + 0.5) * 540.0 / nodes.size() + n.offset)
 
 
-func _draw_map() -> void:
+# The visible window in view coordinates, including any letterbox margins.
+func _screen_rect() -> Rect2:
+	return Rect2(-render_origin / render_scale, size / render_scale)
+
+
+# Region bands span six node columns; the outer bands reach the window edges.
+func _map_bands(screen: Rect2) -> Array:
+	var bands := []
 	for i in 4:
 		var x := 17 + i * 1002 - map_offset
-		var region: int = route.order[i]
-		var left := maxf(0, x)
-		var right := minf(1280, x + 1002)
+		var left := maxf(screen.position.x, x) if i > 0 else screen.position.x
+		var right := minf(screen.end.x, x + 1002) if i < 3 else screen.end.x
 		if right > left:
-			draw_rect(Rect2(left, 0, right - left, VIEW.y), Art.REGIONS[region].darkened(0.3))
-			for y in range(90, 800, 29):
-				for dot in range(int(left) + 10, int(right), 37):
-					draw_circle(Vector2(dot, y), 1.1, Color(Art.REGION_LIGHT[region], 0.13), true, -1, true)
+			bands.append([Rect2(left, screen.position.y, right - left, screen.size.y), route.order[i]])
+	return bands
+
+
+func _draw_map() -> void:
+	var screen := _screen_rect()
+	for band: Array in _map_bands(screen):
+		var area: Rect2 = band[0]
+		var region: int = band[1]
+		draw_rect(area, Art.REGIONS[region].darkened(0.3))
+		for y in range(90, 800, 29):
+			for dot in range(int(area.position.x) + 10, int(area.end.x), 37):
+				draw_circle(Vector2(dot, y), 1.1, Color(Art.REGION_LIGHT[region], 0.13), true, -1, true)
 	var available := route.available()
 	for c in Route.COLUMNS - 1:
 		for index in route.columns[c].size():
 			var a := _node_point(c, index)
-			if a.x < -170 or a.x > VIEW.x + 170:
+			if a.x < screen.position.x - 170 or a.x > screen.end.x + 170:
 				continue
 			for j: int in route.columns[c][index].links:
 				var b := _node_point(c + 1, j)
@@ -655,7 +678,7 @@ func _draw_map() -> void:
 	for c in Route.COLUMNS:
 		for index in route.columns[c].size():
 			var p := _node_point(c, index)
-			if p.x < -35 or p.x > VIEW.x + 35:
+			if p.x < screen.position.x - 35 or p.x > screen.end.x + 35:
 				continue
 			var n: Dictionary = route.columns[c][index]
 			var open: bool = c == route.column and index in available
@@ -663,17 +686,15 @@ func _draw_map() -> void:
 			var tint: Color = Art.REGION_LIGHT[n.region]
 			if n.kind not in ["Fight", "Elite", "Boss"]:
 				tint = Color("#a994ff") if n.kind != "Event" else Color("#51d6dd")
+			var scale: float = {"Elite": 1.15, "Boss": 1.35}.get(n.kind, 1.0)
 			if open:
 				for i in 5:
-					draw_circle(p, 32 + i * 2.0, Color(tint, 0.035), true, -1, true)
-			draw_circle(p, 29, tint if open or visited else Color("#63515e"), true, -1, true)
-			draw_circle(p, 26, tint.darkened(0.65 if open else 0.77), true, -1, true)
-			art.glyph(SERVICES[n.kind] if n.kind != "Boss" else "!", p, 16, Art.INK if open else Art.MUTED)
+					draw_circle(p, (32 + i * 2.0) * scale, Color(tint, 0.035), true, -1, true)
+			draw_circle(p, 29 * scale, tint if open or visited else Color("#63515e"), true, -1, true)
+			draw_circle(p, 26 * scale, tint.darkened(0.65 if open else 0.77), true, -1, true)
+			art.glyph(SERVICES[n.kind] if n.kind != "Boss" else "!", p, 16 * scale, Art.INK if open else Art.MUTED)
 			if open or Rect2(p - Vector2(35, 35), Vector2(70, 70)).has_point(mouse_point):
-				var label: String = Data.ENEMIES[n.enemy][0] if n.kind in ["Fight", "Elite", "Boss"] else n.kind
-				if n.kind == "Fight" and n.pack.size() > 1:
-					label += " +%d" % (n.pack.size() - 1)
-				art.text(label, p + Vector2(0, 53), 14, Art.INK, true, true)
+				art.text(_node_label(n), p + Vector2(0, 53 + (scale - 1.0) * 29), 14, Art.INK, true, true)
 			if open:
 				toolbar.append([Rect2(p - Vector2(35, 35), Vector2(70, 70)), _select_node.bind(index)])
 	art.box(Rect2(24, 21, 95, 31), Art.PANEL, 15, Art.BORDER)
