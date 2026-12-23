@@ -14,7 +14,10 @@ const SERVICES := {"Fight": "sword", "Elite": "bolt", "Boss": "skull", "Ally": "
 var art: Art
 var scene := "title"
 var paused := false
-var pause_tab := "Controls"
+var pause_tab := "spells"
+var pause_scroll := 0
+var pause_blocks := 0
+var pause_hero := 0
 var difficulty := 2
 var route: Route
 var saved: Route
@@ -430,10 +433,7 @@ func _key(event: InputEventKey) -> void:
 		if paused:
 			paused = false
 		elif scene in ["battle", "map"]:
-			pause_tab = "Controls"
-			fast_touch = false
-			switch_touch = false
-			paused = true
+			_open_pause()
 		elif scene == "library":
 			scene = library_return
 		elif scene == "service":
@@ -442,6 +442,7 @@ func _key(event: InputEventKey) -> void:
 			_title()
 		return
 	if paused:
+		_pause_key(key)
 		return
 	match scene:
 		"title":
@@ -508,6 +509,8 @@ func _input(event: InputEvent) -> void:
 				dragging = false
 				fast_touch = false
 				switch_touch = false
+		elif event.pressed and paused and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_pause_key(KEY_UP if event.button_index == MOUSE_BUTTON_WHEEL_UP else KEY_DOWN)
 		elif event.pressed and not paused:
 			if scene == "map" and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				_map_pan(-210 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 210)
@@ -664,7 +667,7 @@ func _draw_map() -> void:
 		art.box(Rect2(843 + i * 104, 22, 96, 30), Art.REGIONS[region], 15, Art.REGION_LIGHT[region].darkened(0.4))
 		art.text(Data.REGIONS[region], Vector2(891 + i * 104, 42), 14, Art.INK, true, true)
 	art.text("ROUTE  %02d / %02d       Drag or use arrows to explore" % [route.column + 1, Route.COLUMNS], Vector2(26, 818), 15, Art.INK)
-	_button(Rect2(1142, 785, 105, 38), "Pause", func() -> void: paused = true; pause_tab = "Controls")
+	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
 
 
 func _pose(health: int, wounded: bool) -> String:
@@ -775,7 +778,8 @@ func _draw_battle() -> void:
 		art.text(battle.message, Vector2(765, 704), 17, Art.ACCENT, true, true)
 	elif battle.chain_time > 0 and battle.last_chain > 1:
 		art.text("CHAIN  x%d" % battle.last_chain, Vector2(765, 704), 20, Color("#ffd55f"), true, true)
-	art.text("MOVE  Arrows/WASD    SWAP  Space    RAISE  Shift    HINT  H    ABILITIES  1-8    POTIONS  Z X C    GEAR  E", Vector2(640, 752), 13, Art.MUTED, true)
+	if not paused:
+		art.text("MOVE  Arrows/WASD    SWAP  Space    RAISE  Shift    HINT  H    ABILITIES  1-8    POTIONS  Z X C    GEAR  E", Vector2(640, 752), 13, Art.MUTED, true)
 	if battle.bonus:
 		art.box(Rect2(975, 157, 285, 330), Art.PANEL, 14, Color("#ffc44d"), 2)
 		art.text("BONUS ROUND", Vector2(1117, 197), 26, Color("#ffd55f"), true, true)
@@ -802,7 +806,7 @@ func _draw_battle() -> void:
 		var wait := battle.gear_wait()
 		var gear_label: String = "E  " + Data.EQUIPMENT[gear.id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
 		_button(Rect2(612, 785, 160, 38), gear_label, func() -> void: battle.use_gear(), false, wait == 0.0)
-	_button(Rect2(1142, 785, 105, 38), "Pause", func() -> void: paused = true; pause_tab = "Controls")
+	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
 
 
 func _draw_field(glyphs: Array) -> void:
@@ -1138,79 +1142,391 @@ func _draw_result() -> void:
 		_center_button(554, "Back to encyclopedia" if practice else "Return to title", _advance_route if practice else _title)
 
 
-func _gear_tab() -> void:
-	var editable := scene != "battle"
-	var y := 318
-	for hero_index in route.party.size():
-		var hero: Dictionary = route.party[hero_index]
-		art.text("%s gear%s" % [_hero_name(hero_index), "" if editable else "  (manage gear between fights)"], Vector2(388, y), 15, Art.ACCENT, false, true)
-		y += 8
-		var cells := []
-		for slot: String in Battle.SLOTS:
-			if hero.gear[slot] != null:
-				cells.append([slot, hero.gear[slot], true])
-		for i in hero.trinkets.size():
-			cells.append([i, hero.trinkets[i], true])
-		for i in hero.inventory.size():
-			cells.append([i, hero.inventory[i], false])
-		for j in cells.size():
-			var cell: Array = cells[j]
-			var rect := Rect2(388 + (j % 3) * 170, y + floori(j / 3.0) * 34, 164, 30)
-			var definition: Dictionary = Data.EQUIPMENT[cell[1].id]
-			var label: String = ("" if cell[2] else "+ ") + definition.name
-			var action := (func() -> void: Battle.unequip(hero, cell[0]); _save()) if cell[2] else (func() -> void: Battle.equip(hero, hero.inventory.pop_at(cell[0])); _save())
-			var allowed: bool = editable and (cell[2] or Battle.can_equip(hero_index, cell[1].id))
-			_button(rect, label, action, false, allowed, cell[2])
-			if rect.has_point(mouse_point):
-				art.text(definition.text, Vector2(640, 704), 12, Art.MUTED, true)
-		y += ceili(cells.size() / 3.0) * 34 + 26
+const UI_CARD := Color("#1b1829")
+const UI_PANEL := Color("#110f1d")
+const UI_SECOND := Color("#26223a")
+const UI_PRIMARY := Color("#8b7cf8")
+const UI_ORANGE := Color("#ea580c")
+const UI_BLUE := Color("#2563eb")
+const UI_PINK := Color("#df79d6")
+const UI_RED := Color("#ef3b3b")
+const UI_LINE := Color("#36304f")
+const UI_GOLD := Color("#eab308")
+const PAUSE_LABELS := {"spells": "Spells", "inventory": "Inventory", "stats": "Stats", "enemy": "Enemy", "controls": "Controls"}
+const BINDINGS := [["Move cursor", ["↑ ↓ ← →", "WASD"]], ["Swap blocks", ["Space", "Enter"]], ["Raise stack", ["Shift"]], ["Cast spell / skill", ["1 – 8"]], ["Use potion", ["Z", "X", "C"]], ["Equipment ability", ["E"]], ["Target enemy", ["Tab"]], ["Switch character", ["Q (hold)"]], ["Show hint", ["H"]], ["Pause", ["Esc"]]]
+
+
+func _open_pause() -> void:
+	fast_touch = false
+	switch_touch = false
+	paused = true
+	pause_tab = "spells"
+	pause_scroll = 0
+	pause_hero = battle.active if scene == "battle" else 0
+
+
+func _pause_tabs() -> Array:
+	return ["spells", "inventory", "stats", "enemy", "controls"] if scene == "battle" else ["spells", "inventory", "stats", "controls"]
+
+
+func _viewed() -> int:
+	return battle.active if scene == "battle" else clampi(pause_hero, 0, route.party.size() - 1)
+
+
+func _cycle_tab(step: int) -> void:
+	var tabs := _pause_tabs()
+	pause_tab = tabs[posmod(tabs.find(pause_tab) + step, tabs.size())]
+	pause_scroll = 0
+
+
+func _pause_key(key: int) -> void:
+	match key:
+		KEY_LEFT, KEY_A:
+			_cycle_tab(-1)
+		KEY_RIGHT, KEY_D:
+			_cycle_tab(1)
+		KEY_UP, KEY_W:
+			pause_scroll = maxi(0, pause_scroll - 1)
+		KEY_DOWN, KEY_S:
+			pause_scroll = mini(maxi(0, pause_blocks - 1), pause_scroll + 1)
+		KEY_Q:
+			if scene != "battle" and route.party.size() > 1:
+				pause_hero = 1 - pause_hero
+				pause_scroll = 0
+
+
+func _ui_button(rect: Rect2, label: String, action: Callable, fill: Color, enabled := true, outline := false) -> void:
+	var hover := enabled and rect.has_point(mouse_point)
+	var color := fill if enabled else UI_SECOND.darkened(0.3)
+	if hover:
+		color = color.lightened(0.12)
+	if outline:
+		art.box(rect, UI_PANEL.lightened(0.04) if not hover else UI_SECOND, 7, color, 1)
+	else:
+		art.box(rect, color, 7)
+	art.text(label, rect.get_center() + Vector2(0, 5), 13, Art.INK if enabled else Art.MUTED.darkened(0.3), true, true)
+	if enabled and action.is_valid():
+		toolbar.append([rect, action])
+
+
+func _chip(p: Vector2, color_index: int, value: String, glyphs: Array) -> float:
+	var width := 26.0 + art.width_of(value, 12, true)
+	art.box(Rect2(p, Vector2(width, 22)), Art.COLORS[color_index].darkened(0.62), 6, Art.COLORS[color_index].darkened(0.3))
+	art.glyph(glyphs[color_index], p + Vector2(11, 11), 6.5, Art.COLORS[color_index].lightened(0.2))
+	art.text(value, p + Vector2(20, 16), 12, Art.INK, false, true)
+	return width + 6
+
+
+func _pill(p: Vector2, label: String, color: Color) -> float:
+	var width := art.width_of(label, 10, true) + 12
+	art.box(Rect2(p, Vector2(width, 17)), Color(color, 0.22), 4, Color(color, 0.5))
+	art.text(label, p + Vector2(6, 12.5), 10, color.lightened(0.3), false, true)
+	return width
+
+
+func _heading(title: String, subtitle := "", tint := Art.INK) -> Array:
+	return [44 if subtitle.is_empty() else 50, func(r: Rect2) -> void:
+		art.text(title, Vector2(r.get_center().x, r.position.y + 24), 17, tint, true, true)
+		if not subtitle.is_empty():
+			art.text(subtitle, Vector2(r.get_center().x, r.position.y + 42), 11, Art.MUTED, true)]
+
+
+func _note(text: String, color := Art.MUTED) -> Array:
+	return [26, func(r: Rect2) -> void: art.text(text, Vector2(r.get_center().x, r.position.y + 17), 12, color, true)]
+
+
+func _ability_blocks(hero_index: int, width: float) -> Array:
+	var blocks := []
+	var hero: Dictionary = route.party[hero_index]
+	blocks.append(_note("%d %s known" % [hero.abilities.size(), "spells" if hero_index == 0 else "skills"]))
+	var glyphs := Data.ELEMENT_GLYPHS if hero_index == 0 else Data.WARRIOR_GLYPHS
+	for slot in hero.abilities.size():
+		var id: String = hero.abilities[slot]
+		var lines := art.wrap(_ability_text(hero_index, id), width - 140, 12)
+		blocks.append([84 + lines.size() * 18, func(r: Rect2) -> void:
+			var live := scene == "battle" and battle.active == hero_index
+			var ready := live and battle.can_cast(slot)
+			var accent := UI_PRIMARY if hero_index == 0 else UI_ORANGE
+			art.box(r, UI_CARD if ready or not live else UI_CARD.darkened(0.25), 12, Color(accent, 0.75) if ready else UI_LINE, 2)
+			art.box(Rect2(r.position + Vector2(14, 14), Vector2(28, 28)), UI_SECOND, 6)
+			art.text(str(slot + 1), r.position + Vector2(28, 33), 14, accent, true, true, true)
+			var icon := r.position + Vector2(73, 28)
+			art.box(Rect2(icon - Vector2(19, 19), Vector2(38, 38)), UI_SECOND.lightened(0.04), 10)
+			var costs: Dictionary = Data.SPELLS[id][1] if hero_index == 0 else {}
+			if hero_index == 0:
+				art.glyph(Data.ELEMENT_GLYPHS[costs.keys()[0]], icon, 11, Art.INK)
+			else:
+				art.glyph("sword", icon, 11, Art.INK)
+			var title := _ability_title(id).trim_suffix(" lv 2")
+			art.text(title, r.position + Vector2(104, 30), 16, Art.INK, false, true)
+			var x := r.position.x + 112 + art.width_of(title, 16, true)
+			_pill(Vector2(x, r.position.y + 16), "Lv 2" if id.ends_with("-2") else "Equipped", accent)
+			var cx := r.position.x + 104
+			if hero_index == 0:
+				var shown: Dictionary = battle.spell_cost(id) if live else costs
+				for color: int in shown:
+					cx += _chip(Vector2(cx, r.position.y + 40), color, str(shown[color]), glyphs)
+			else:
+				var label := "%ds cooldown" % roundi(Data.SKILLS[id][1])
+				art.box(Rect2(cx, r.position.y + 40, art.width_of(label, 11, true) + 14, 22), UI_SECOND, 6)
+				art.text(label, Vector2(cx + 7, r.position.y + 55), 11, Art.MUTED, false, true)
+			art.line(r.position + Vector2(14, 72), Vector2(r.end.x - 14, r.position.y + 72), UI_LINE, 1)
+			art.text("i", r.position + Vector2(22, 92), 10, Art.MUTED, true, true)
+			for i in lines.size():
+				art.text(lines[i], r.position + Vector2(34, 92 + i * 18), 12, Art.INK.darkened(0.1))
+			var state := "In Combat"
+			if live:
+				var wait := battle.cooldown_left(slot)
+				state = "Active" if wait < 0.0 else ("%ds" % ceili(wait) if wait > 0.0 else ("Ready" if ready else "Need mana"))
+			var sw := art.width_of(state, 11, true) + 18
+			art.box(Rect2(r.end.x - sw - 12, r.position.y + 80, sw, 24), UI_SECOND, 6)
+			art.text(state, Vector2(r.end.x - sw * 0.5 - 12, r.position.y + 96), 11, Art.MUTED if state != "Ready" else Color("#4ade80"), true, true)])
+	return blocks
+
+
+func _move_gear(owner: int, index: int, hero_index: int) -> void:
+	var piece: Dictionary = route.party[owner].inventory.pop_at(index)
+	Battle.equip(route.party[hero_index], piece)
+	_save()
+
+
+func _gear_card(piece: Dictionary, width: float, label: String, action: Callable, enabled: bool, tint: Color) -> Array:
+	var definition: Dictionary = Data.EQUIPMENT[piece.id]
+	var lines := art.wrap(definition.text, width - 52, 12)
+	return [66 + lines.size() * 17, func(r: Rect2) -> void:
+		art.box(r, UI_CARD, 12, Color(tint, 0.5), 2)
+		var rarity: Color = Data.RARITY_COLORS[definition.rarity]
+		art.box(Rect2(r.position + Vector2(12, 12), Vector2(30, 30)), Color(rarity, 0.18), 8, Color(rarity, 0.6))
+		art.text(definition.name.substr(0, 1), r.position + Vector2(27, 33), 15, rarity, true, true)
+		art.text(definition.name, r.position + Vector2(52, 26), 15, Art.INK, false, true)
+		var only: String = "" if definition.only == "" else "  ·  %s only" % definition.only.capitalize()
+		art.text("%s %s%s" % [definition.rarity.capitalize(), Data.SLOT_NAMES[definition.slot], only], r.position + Vector2(52, 42), 11, rarity.darkened(0.1))
+		_ui_button(Rect2(r.end.x - 92, r.position.y + 14, 80, 28), label, action, UI_SECOND, enabled, true)
+		art.box(Rect2(r.position + Vector2(12, 52), Vector2(r.size.x - 24, lines.size() * 17 + 6)), Color(tint, 0.1), 6)
+		for i in lines.size():
+			art.text(lines[i], r.position + Vector2(20, 66 + i * 17), 12, Art.INK.darkened(0.08))]
+
+
+func _inventory_blocks(hero_index: int, width: float) -> Array:
+	var blocks := []
+	var hero: Dictionary = route.party[hero_index]
+	var fighting := scene == "battle"
+	var tint := UI_GOLD if hero_index == 0 else UI_ORANGE
+	blocks.append(_heading("%s Equipment" % _hero_name(hero_index)))
+	var worn := []
+	for slot: String in Battle.SLOTS:
+		if hero.gear[slot] != null:
+			worn.append([slot, hero.gear[slot]])
+	for i in hero.trinkets.size():
+		worn.append([i, hero.trinkets[i]])
+	if worn.is_empty():
+		blocks.append(_note("No equipment equipped"))
+	for entry: Array in worn:
+		var slot: Variant = entry[0]
+		blocks.append(_gear_card(entry[1], width, "Unequip", func() -> void: Battle.unequip(hero, slot); _save(), not fighting, tint))
+	blocks.append(_heading("Potions"))
+	var belt: Array = battle.potions if fighting else route.potions
+	if belt.is_empty():
+		blocks.append(_note("No potions in inventory", Art.INK))
+		blocks.append(_note("Defeat enemies to collect loot!"))
+	for i in belt.size():
+		var potion: Array = Data.POTIONS[belt[i]]
+		blocks.append([58, func(r: Rect2) -> void:
+			art.box(r, UI_CARD, 12, Color(UI_PINK, 0.5), 2)
+			art.text(potion[0], r.position + Vector2(16, 24), 15, Data.RARITY_COLORS[potion[1]], false, true)
+			art.text(potion[2], r.position + Vector2(16, 44), 12, Art.MUTED)
+			art.box(Rect2(r.end.x - 46, r.position.y + 15, 32, 28), UI_SECOND, 6, UI_LINE)
+			art.text(["Z", "X", "C"][i], Vector2(r.end.x - 30, r.position.y + 34), 13, Art.INK, true, true, true)])
+	var loose := []
+	for owner in route.party.size():
+		for i in route.party[owner].inventory.size():
+			loose.append([owner, i])
+	if not loose.is_empty():
+		blocks.append(_heading("Unequipped Gear", "Click to equip"))
+		if fighting:
+			blocks.append(_note("Equipment changes are disabled during fights.", Color("#fbbf24")))
+	for entry: Array in loose:
+		var piece: Dictionary = route.party[entry[0]].inventory[entry[1]]
+		var only: String = Data.EQUIPMENT[piece.id].only
+		var label := "Equip" if only == "" else "Equip (%s)" % only.substr(0, 3).capitalize()
+		var owner: int = entry[0]
+		var index: int = entry[1]
+		blocks.append(_gear_card(piece, width, label, _move_gear.bind(owner, index, hero_index), not fighting and Battle.can_equip(hero_index, piece.id), UI_LINE.lightened(0.3)))
+	return blocks
+
+
+func _stat_text(hero_index: int, stat: int, value: int) -> String:
+	match stat:
+		0:
+			return "%d HP (+5 per point)" % (value * 5)
+		1:
+			return "Staff deals %d bonus dmg (1 per 5 pts)" % floori(value / 5.0) if hero_index == 0 else "Raised by level-ups and gear"
+		2:
+			return "%.1f%% dodge chance (1%% per 3 pts)" % (value / 3.0)
+		3:
+			return "Max %d, +%d per clear" % [20 + (value - 10) * 2, floori(value / 15.0)] if hero_index == 0 else "+%d meter per clear" % floori(value / 15.0)
+		4:
+			return "-%d%% cooldowns (diminishing above 50)" % roundi(Data.speed_reduction(value))
+	return "%d%% uncommon, %d%% rare" % [value, floori(value / 2.0)]
+
+
+func _stat_blocks(hero_index: int) -> Array:
+	var blocks := []
+	var hero: Dictionary = route.party[hero_index]
+	var tint := UI_PRIMARY if hero_index == 0 else Color("#fb923c")
+	blocks.append(_heading("%s Stats" % _hero_name(hero_index), "Level %d" % hero.level))
+	var shrine := route.shrine_bonus()
+	var colors := [Color("#ef4444"), Color("#f97316"), Color("#22c55e"), Color("#a78bfa"), Color("#facc15"), Color("#4ade80")]
+	for stat in 6:
+		var base: int = hero.stats[stat]
+		var total := Battle.total_stat(hero, stat, shrine)
+		blocks.append([56, func(r: Rect2) -> void:
+			art.box(r, UI_CARD, 12, Color(UI_LINE, 0.8), 2)
+			art.glyph(["heart", "sword", "bolt", "spark", "bolt", "leaf"][stat], r.position + Vector2(26, 28), 10, colors[stat])
+			art.text(Data.STAT_NAMES[stat], r.position + Vector2(48, 24), 15, Art.INK, false, true)
+			art.text(_stat_text(hero_index, stat, total), r.position + Vector2(48, 42), 11, Art.MUTED)
+			var bonus := total - base
+			var right: float = r.end.x - 16 - (art.width_of("+%d" % bonus, 16, true) + 6 if bonus > 0 else 0)
+			art.text(str(base), Vector2(right - art.width_of(str(base), 24, true), r.position.y + 37), 24, tint, false, true, true)
+			if bonus > 0:
+				art.text("+%d" % bonus, Vector2(r.end.x - 16 - art.width_of("+%d" % bonus, 16, true), r.position.y + 35), 16, Color("#4ade80"), false, true, true)])
+	blocks.append(_heading("Elemental Mastery" if hero_index == 0 else "Block Mastery", "Your wizard's strength in each element" if hero_index == 0 else "Your warrior's proficiency with each block type"))
+	var names := Data.WIZARD_COLORS if hero_index == 0 else Data.WARRIOR_COLORS
+	var glyphs := Data.ELEMENT_GLYPHS if hero_index == 0 else Data.WARRIOR_GLYPHS
+	for color in 6:
+		var value: int = Battle.element_level(hero, color) if hero_index == 0 else hero.max_meters[color]
+		blocks.append([48, func(r: Rect2) -> void:
+			art.box(r, UI_CARD, 12, Color(UI_LINE, 0.8), 2)
+			art.box(Rect2(r.position + Vector2(12, 9), Vector2(30, 30)), Art.COLORS[color], 7)
+			art.glyph(glyphs[color], r.position + Vector2(27, 24), 9)
+			art.text(names[color], r.position + Vector2(54, 29), 15, Art.INK, false, true)
+			art.text(str(value), Vector2(r.end.x - 16 - art.width_of(str(value), 24, true), r.position.y + 33), 24, tint if hero_index == 0 else Art.COLORS[color], false, true, true)])
+	for entry: Dictionary in route.shrines:
+		blocks.append(_note("%s  ·  %d fights left" % [Data.SHRINES[entry.type][0], entry.fights], Color("#fbbf24")))
+	for entry: Dictionary in route.events:
+		blocks.append(_note("Event: %s  ·  %d fight left" % ["25% less damage" if entry.type == "damage_reduction" else "-%d speed" % entry.value, entry.fights], Color("#fc6681")))
+	return blocks
+
+
+func _enemy_blocks(width: float) -> Array:
+	var blocks := [_heading("Enemy", "Information about your foes", Color("#f87171"))]
+	for enemy: Dictionary in battle.living():
+		var definition: Array = Data.ENEMIES[enemy.id]
+		blocks.append([78 + definition[6].size() * 20, func(r: Rect2) -> void:
+			art.box(r, UI_CARD, 12, Color(UI_RED, 0.45), 2)
+			art.portrait(Rect2(r.position + Vector2(12, 12), Vector2(52, 52)), definition[5], definition[0], Color(UI_RED, 0.6))
+			art.text(definition[0], r.position + Vector2(76, 30), 16, Art.INK, false, true)
+			_bar(Rect2(r.position + Vector2(76, 40), Vector2(width - 180, 9)), float(enemy.hp) / enemy.max_hp, Color("#ff3057"))
+			art.text("%d / %d" % [enemy.hp, enemy.max_hp], Vector2(r.end.x - 52, r.position.y + 49), 12, Art.INK, true, false, true)
+			art.text("Next: %s" % enemy.attack[0], r.position + Vector2(76, 64), 11, Color("#ffbd4f"))
+			for i in definition[6].size():
+				var move: Array = definition[6][i]
+				art.text("%s  ·  %ds charge" % [move[0], move[1]], r.position + Vector2(18, 90 + i * 20), 12, Art.MUTED)])
+	return blocks
+
+
+func _control_blocks() -> Array:
+	var blocks := [_heading("Controls", "Keyboard bindings", Color("#60a5fa"))]
+	for binding: Array in BINDINGS:
+		blocks.append([46, func(r: Rect2) -> void:
+			art.box(Rect2(r.position, r.size - Vector2(0, 4)), UI_SECOND.darkened(0.15), 9)
+			art.text(binding[0], r.position + Vector2(14, 26), 13, Art.INK, false, true)
+			var x := r.end.x - 10
+			for i in range(binding[1].size() - 1, -1, -1):
+				var label: String = binding[1][i]
+				var w := maxf(44.0, art.width_of(label, 12, true) + 18)
+				x -= w
+				art.box(Rect2(x, r.position.y + 7, w, 28), UI_SECOND, 6, UI_LINE, 2)
+				art.text(label, Vector2(x + w * 0.5, r.position.y + 26), 12, Art.INK, true, true, true)
+				x -= 6])
+	blocks.append([48, func(r: Rect2) -> void:
+		art.box(Rect2(r.position, r.size - Vector2(0, 4)), UI_SECOND.darkened(0.15), 9)
+		art.text("Reduce motion", r.position + Vector2(14, 26), 13, Art.INK, false, true)
+		_ui_button(Rect2(r.end.x - 74, r.position.y + 7, 64, 28), "On" if reduce_motion else "Off", func() -> void: reduce_motion = not reduce_motion, UI_BLUE if reduce_motion else UI_SECOND)])
+	return blocks
 
 
 func _draw_pause() -> void:
-	draw_rect(Rect2(Vector2.ZERO, VIEW), Color(0.02, 0.02, 0.05, 0.76))
-	art.box(Rect2(360, 117, 560, 625), Color("#161627"), 18, Art.BORDER, 2)
-	art.text("Paused", Vector2(640, 186), 42, Art.ACCENT, true, true)
-	var tabs := ["Controls", "Abilities", "Party", "Gear"]
-	for i in tabs.size():
-		var tab: String = tabs[i]
-		_button(Rect2(388 + i * 128, 219, 122, 36), tab, func() -> void: pause_tab = tab, false, true, tab == pause_tab)
-	var lines := []
+	var in_battle := scene == "battle"
+	var panel := Rect2(560, 132, 414, 558) if in_battle else Rect2(433, 112, 414, 590)
+	var bar := Rect2(panel.position.x, panel.end.y + 10, panel.size.x, 52)
+	if not in_battle:
+		draw_rect(Rect2(Vector2.ZERO, VIEW), Color(0.02, 0.02, 0.05, 0.72))
+	art.box(panel, UI_PANEL, 14)
+	var hero_index := _viewed()
+	var hero: Dictionary = route.party[hero_index]
+	var center := panel.get_center().x
+	var title := _hero_name(hero_index)
+	var hint := "  (Press Q to switch)" if not in_battle and route.party.size() > 1 else ""
+	var title_w := art.width_of(title, 16, true) + art.width_of(hint, 11)
+	var tx := center - (title_w + 26) * 0.5
+	art.portrait(Rect2(tx, panel.position.y + 20, 20, 20), "frog-wizard" if hero_index == 0 else "warrior", title, Color.TRANSPARENT)
+	art.text(title, Vector2(tx + 26, panel.position.y + 36), 16, Art.INK, false, true)
+	if not hint.is_empty():
+		art.text(hint, Vector2(tx + 26 + art.width_of(title, 16, true), panel.position.y + 36), 11, Art.MUTED)
+	var hp := "%d / %d" % [hero.hp, hero.max_hp]
+	var gold := str(route.gold)
+	var row_y := panel.position.y + 68
+	var hp_w := art.width_of(hp, 14, true) + 22
+	var gold_w := art.width_of(gold, 14, true) + 22
+	var start := center - (hp_w + gold_w + 25) * 0.5
+	art.glyph("heart", Vector2(start + 7, row_y - 5), 7, Color("#ef4444"))
+	art.text(hp, Vector2(start + 20, row_y), 14, Art.INK, false, true)
+	art.line(Vector2(start + hp_w + 12, row_y - 13), Vector2(start + hp_w + 12, row_y + 3), UI_LINE, 1)
+	var coin := Vector2(start + hp_w + 32, row_y - 5)
+	draw_circle(coin, 7, UI_GOLD, true, -1, true)
+	draw_circle(coin, 4, UI_GOLD.darkened(0.25), true, -1, true)
+	art.text(gold, Vector2(coin.x + 13, row_y), 14, Art.INK, false, true)
+	var tabs := _pause_tabs()
+	var index := tabs.find(pause_tab)
+	if index < 0:
+		pause_tab = "spells"
+		index = 0
+	var visible := [tabs[posmod(index - 1, tabs.size())], pause_tab, tabs[posmod(index + 1, tabs.size())]]
+	var icons := {"spells": "bolt" if hero_index == 0 else "sword", "inventory": "shield", "stats": "spark", "enemy": "stun", "controls": "counter"}
+	for i in 3:
+		var tab: String = visible[i]
+		var rect := Rect2(center - 172 + i * 116, panel.position.y + 90, 112, 40)
+		var active := tab == pause_tab
+		var fill := UI_SECOND.darkened(0.25)
+		if active:
+			fill = {"enemy": Color("#dc2626"), "inventory": UI_PINK, "controls": UI_BLUE}.get(tab, UI_PRIMARY if hero_index == 0 else UI_ORANGE)
+		elif rect.has_point(mouse_point):
+			fill = UI_SECOND
+		art.box(rect, fill, 8)
+		var label: String = "Skills" if tab == "spells" and hero_index == 1 else PAUSE_LABELS[tab]
+		var lw := art.width_of(label, 14, true) + 22
+		var ink := Art.INK if active else Art.MUTED
+		art.glyph(icons[tab], Vector2(rect.get_center().x - lw * 0.5 + 7, rect.get_center().y), 7, ink)
+		art.text(label, Vector2(rect.get_center().x - lw * 0.5 + 22, rect.get_center().y + 5), 14, ink, false, true)
+		toolbar.append([rect, func() -> void: pause_tab = tab; pause_scroll = 0])
+	art.text("‹    Use ← → to switch tabs    ›", Vector2(center, panel.position.y + 152), 11, Art.MUTED, true)
+	var inner := Rect2(panel.position.x + 22, panel.position.y + 166, panel.size.x - 44, panel.size.y - 178)
+	var blocks: Array = []
 	match pause_tab:
-		"Controls":
-			lines = ["Arrows / WASD   Move the cursor", "Space / Enter   Swap across the cursor", "Shift   Raise the stack faster", "1-8   Cast abilities      Z X C   Use potions", "E   Equipment ability   Tab   Pick enemy", "Q (hold)   Switch hero   H   Hint   Esc   Pause"]
-		"Abilities":
-			var active := battle.active if scene == "battle" else 0
-			for id: String in route.party[active].abilities:
-				lines.append(_ability_title(id))
-				lines.append("     " + _ability_text(active, id))
-		"Party":
-			var held := PackedStringArray()
-			for id: String in route.potions:
-				held.append(Data.POTIONS[id][0])
-			lines.append("%d Gold  /  Potions: %s" % [route.gold, ", ".join(held) if not held.is_empty() else "none"])
-			var bonus := route.shrine_bonus()
-			for index in route.party.size():
-				var hero: Dictionary = route.party[index]
-				lines.append("%s   Level %d   %d/%d HP   %d XP" % [_hero_name(index), hero.level, hero.hp, hero.max_hp, hero.xp])
-				var stats := PackedStringArray()
-				for i in 6:
-					stats.append("%s %d" % [Data.STAT_NAMES[i].substr(0, 3), Battle.total_stat(hero, i, bonus)])
-				lines.append("     " + "  ".join(stats))
-				var levels := PackedStringArray()
-				for i in 6:
-					levels.append("%s %d" % [(Data.WIZARD_COLORS if index == 0 else Data.WARRIOR_COLORS)[i], Battle.element_level(hero, i) if index == 0 else hero.max_meters[i]])
-				lines.append("     " + "  ".join(levels))
-			for entry: Dictionary in route.shrines:
-				lines.append("%s  (%d fights left)" % [Data.SHRINES[entry.type][0], entry.fights])
-			for entry: Dictionary in route.events:
-				lines.append("Event: %s %s  (%d fight left)" % [entry.type.replace("_", " "), str(entry.value), entry.fights])
-		"Gear":
-			_gear_tab()
-	for i in lines.size():
-		art.text(lines[i], Vector2(388, 290 + i * (18 if pause_tab == "Abilities" else 22)), 13 if pause_tab == "Abilities" else 14, Art.INK)
-	if pause_tab == "Gear":
-		_button(Rect2(388, 694, 160, 38), "Resume", func() -> void: paused = false, true)
-		return
-	_center_button(600, "Resume", func() -> void: paused = false, true)
-	_center_button(648, "Reduce motion: " + ("On" if reduce_motion else "Off"), func() -> void: reduce_motion = not reduce_motion)
-	_center_button(696, "End practice" if practice else "Save checkpoint & quit", _title)
+		"spells":
+			blocks = _ability_blocks(hero_index, inner.size.x)
+		"inventory":
+			blocks = _inventory_blocks(hero_index, inner.size.x)
+		"stats":
+			blocks = _stat_blocks(hero_index)
+		"enemy":
+			blocks = _enemy_blocks(inner.size.x)
+		"controls":
+			blocks = _control_blocks()
+	pause_blocks = blocks.size()
+	pause_scroll = clampi(pause_scroll, 0, maxi(0, blocks.size() - 1))
+	var y := inner.position.y
+	var shown := pause_scroll
+	while shown < blocks.size() and y + blocks[shown][0] <= inner.end.y:
+		blocks[shown][1].call(Rect2(inner.position.x, y, inner.size.x, blocks[shown][0]))
+		y += blocks[shown][0] + 10
+		shown += 1
+	if pause_scroll > 0:
+		art.text("▲", Vector2(panel.end.x - 16, inner.position.y + 10), 11, Art.MUTED, true)
+	if shown < blocks.size():
+		art.text("▼  ↑↓ to scroll", Vector2(center, panel.end.y - 2), 11, Art.MUTED, true)
+	art.box(bar, UI_PANEL, 12, UI_LINE)
+	var w := (bar.size.x - 36) / 2.0
+	_ui_button(Rect2(bar.position.x + 12, bar.position.y + 11, w, 30), "▶  Resume", func() -> void: paused = false, UI_PRIMARY)
+	_ui_button(Rect2(bar.position.x + 24 + w, bar.position.y + 11, w, 30), "End Practice" if practice else "Save & Quit", _title, UI_RED)

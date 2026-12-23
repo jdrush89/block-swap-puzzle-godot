@@ -108,7 +108,18 @@ func _run() -> void:
 				var before := game.battle.time
 				_tick(90)
 				_check(game.paused and is_equal_approx(game.battle.time, before), "Pause freezes the battle mid-flash")
+				_check(game.pause_tab == "spells", "Pause opens on the Spells tab")
 				await _shot("04-pause.png")
+				_key(KEY_RIGHT)
+				_check(game.pause_tab == "inventory" and game.paused, "Arrow keys switch pause tabs")
+				_key(KEY_RIGHT)
+				await _shot("04b-pause-stats.png")
+				_key(KEY_RIGHT)
+				await _shot("04c-pause-enemy.png")
+				_key(KEY_RIGHT)
+				await _shot("04d-pause-controls.png")
+				_key(KEY_RIGHT)
+				_check(game.pause_tab == "spells", "Pause tabs wrap around")
 				_key(KEY_ESCAPE)
 			_tick(107)
 		else:
@@ -138,7 +149,7 @@ func _run() -> void:
 		saved = Route.restore()
 		_check(game.scene == "map" and saved != null and saved.column == 1 and saved.gold > 0 and saved.party[0].inventory.size() + Battle.equipped(saved.party[0]).size() >= 2, "Victory rewards advance and persist on the route")
 		game.paused = true
-		game.pause_tab = "Gear"
+		game.pause_tab = "inventory"
 		await _shot("07-gear.png")
 		game.paused = false
 
