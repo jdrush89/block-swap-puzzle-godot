@@ -1,0 +1,466 @@
+extends RefCounted
+
+const Data = preload("res://catalog.gd")
+const Battle = preload("res://battle.gd")
+const SAVE := "user://route.save"
+const WIDTH := 6
+const COLUMNS := 25
+const SERVICES := ["Shop", "Bonfire", "Blacksmith", "Shrine", "Event"]
+const BANDS := [Vector2i(2, 5), Vector2i(5, 10), Vector2i(11, 15), Vector2i(16, 20)]
+
+static var save_path := SAVE
+
+var difficulty := 2
+var seed_value := 0
+var order := []
+var columns := []
+var column := 0
+var lane := -1
+var gold := 0
+var party := []
+var potions: Array = []
+var potion_chance := 0.4
+var shrines: Array = []
+var events: Array = []
+var defeated: Array = []
+var attempts := 0
+var rng := RandomNumberGenerator.new()
+var encounters_used := {}
+
+
+func _init(seed_number: int, mode: int) -> void:
+	seed_value = seed_number
+	difficulty = mode
+	rng.seed = seed_value
+	party = [Battle.character(0, mode)]
+	order = [0, 1, 2, 3]
+	for i in range(3, 0, -1):
+		var j := rng.randi_range(0, i)
+		var value: int = order[i]
+		order[i] = order[j]
+		order[j] = value
+	for c in COLUMNS:
+		var nodes := []
+		if c == COLUMNS - 1:
+			var boss: String = Data.BOSSES[order[3]]
+			nodes.append({"lane": 2, "kind": "Boss", "region": order[3], "enemy": boss, "pack": Data.encounter(boss), "links": [], "offset": 0.0})
+		else:
+			var region: int = order[floori(c / float(WIDTH))]
+			for i in rng.randi_range(2, 4):
+				var kind := "Fight"
+				if c == 2:
+					kind = "Ally"
+				elif c % WIDTH == 4 and i % 2 == 0:
+					kind = "Elite"
+				elif c > 2 and rng.randf() < 0.37:
+					kind = SERVICES[rng.randi_range(0, SERVICES.size() - 1)]
+				var pack := _encounter(c, region, kind)
+				nodes.append({
+					"lane": i, "region": region, "kind": kind, "offset": rng.randf_range(-32.0, 32.0),
+					"enemy": pack[0] if not pack.is_empty() else "", "pack": pack, "links": [],
+				})
+		columns.append(nodes)
+	for c in COLUMNS - 1:
+		var following: Array = columns[c + 1]
+		for node: Dictionary in columns[c]:
+			if following.size() == 1:
+				node.links.append(0)
+			else:
+				var nearest := clampi(roundi(node.lane * (following.size() - 1.0) / maxi(1, columns[c].size() - 1)), 0, following.size() - 1)
+				node.links.append(nearest)
+				var extra := nearest + (1 if nearest < following.size() - 1 else -1)
+				if rng.randf() < 0.7:
+					node.links.append(extra)
+
+
+func _encounter(c: int, region: int, kind: String) -> Array:
+	if c == 0:
+		return [Data.STARTERS[region] if region != 0 or rng.randf() < 0.75 else "sprite"]
+	if kind == "Elite":
+		return [Data.ELITES[region][rng.randi_range(0, 1)]]
+	if kind != "Fight":
+		return []
+	var band: Vector2i = BANDS[floori(c / float(WIDTH))]
+	var pool := []
+	for group: Array in Data.POOLS:
+		pool.append_array(group)
+	var fresh := []
+	var repeated := []
+	for i in pool.size():
+		for j in range(i - 1, pool.size()):
+			for k in range(j - 1, pool.size()) if j >= i else [j - 1]:
+				var pack: Array = [pool[i]]
+				if j >= i:
+					pack.append(pool[j])
+					if k >= j:
+						pack.append(pool[k])
+				var threat := 0
+				var regional := false
+				for id: String in pack:
+					threat += Data.ENEMIES[id][2]
+					regional = regional or id in Data.POOLS[region]
+				if not regional or threat < band.x or threat > band.y:
+					continue
+				if encounters_used.has(pack):
+					repeated.append(pack)
+				else:
+					fresh.append(pack)
+	var choices := fresh if not fresh.is_empty() else repeated
+	if choices.is_empty():
+		return [Data.STARTERS[region]]
+	var pack: Array = choices[rng.randi_range(0, choices.size() - 1)]
+	encounters_used[pack] = true
+	return pack
+
+
+func available() -> Array:
+	if column >= COLUMNS:
+		return []
+	if column == 0:
+		return range(columns[0].size())
+	return columns[column - 1][lane].links
+
+
+func finish(index: int) -> void:
+	lane = index
+	column += 1
+	attempts = 0
+
+
+func award(experience: int) -> Array:
+	var levels := []
+	for i in party.size():
+		var hero: Dictionary = party[i]
+		hero.xp += floori(experience * (1.0 + Battle.gear_value(hero, "exp_bonus") / 100.0))
+		while hero.xp >= floori(100.0 * pow(1.2, hero.level - 1)):
+			hero.xp -= floori(100.0 * pow(1.2, hero.level - 1))
+			hero.level += 1
+			var growth: Array = Data.WIZARD_GROWTH if i == 0 else Data.WARRIOR_GROWTH
+			for stat in growth.size():
+				hero.stats[stat] += growth[stat]
+			Battle.refresh(hero)
+			levels.append({"hero": i, "level": hero.level})
+	return levels
+
+
+func choose_level_color(hero_index: int, color: int) -> void:
+	var hero: Dictionary = party[hero_index]
+	hero.elements[color] += 1
+	if hero_index == 1:
+		hero.max_meters[color] += 1
+
+
+func learn_options(hero_index: int) -> Array:
+	var known := []
+	for id: String in party[hero_index].abilities:
+		known.append(id.trim_suffix("-2"))
+	var pool: Array = (Data.LEARNABLE_SPELLS if hero_index == 0 else Data.LEARNABLE_SKILLS).filter(func(id: String) -> bool: return not known.has(id))
+	var options := []
+	while not pool.is_empty() and options.size() < 3:
+		options.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+	return options
+
+
+func learn(hero_index: int, id: String) -> void:
+	if not party[hero_index].abilities.has(id):
+		party[hero_index].abilities.append(id)
+
+
+func upgrade_options(hero_index: int) -> Array:
+	var list := []
+	for id: String in party[hero_index].abilities:
+		var next: String = (Data.SPELLS[id][2] if hero_index == 0 else Data.SKILLS[id][2])
+		if next != "":
+			list.append(id)
+	return list
+
+
+func upgrade(hero_index: int, id: String) -> bool:
+	var list: Array = party[hero_index].abilities
+	var index := list.find(id)
+	if index < 0:
+		return false
+	var next: String = Data.SPELLS[id][2] if hero_index == 0 else Data.SKILLS[id][2]
+	if next == "":
+		return false
+	list[index] = next
+	return true
+
+
+func shrine_bonus() -> Array:
+	var bonus := [0, 0, 0, 0, 0, 0]
+	for entry: Dictionary in shrines:
+		for i in 6:
+			bonus[i] += Data.SHRINES[entry.type][3][i]
+	return bonus
+
+
+func luck() -> int:
+	return Battle.total_stat(party[0], 5, shrine_bonus())
+
+
+# After each victory, shrine and event effects count down one fight.
+func tick_effects() -> void:
+	for list: Array in [shrines, events]:
+		for entry: Dictionary in list:
+			entry.fights -= 1
+		var kept := list.filter(func(entry: Dictionary) -> bool: return entry.fights > 0)
+		list.assign(kept)
+
+
+func roll_rarity(enemy_difficulty: int) -> String:
+	var base := float(luck() + enemy_difficulty)
+	var roll := rng.randf() * 100.0
+	if roll < base / 4.0:
+		return "heroic"
+	if roll < base / 2.0:
+		return "rare"
+	if roll < base:
+		return "uncommon"
+	return "common"
+
+
+func _equipment_pool(rarity: String, exclude: Array) -> Array:
+	var pool := []
+	for id: String in Data.EQUIPMENT:
+		var definition: Dictionary = Data.EQUIPMENT[id]
+		if definition.rarity != rarity or definition.price <= 0 or exclude.has(id):
+			continue
+		if definition.only == "warrior" and party.size() < 2:
+			continue
+		pool.append(id)
+	return pool
+
+
+func _pick_equipment(rarity: String, exclude: Array) -> String:
+	var index: int = Data.RARITIES.find(rarity)
+	while index >= 0:
+		var pool := _equipment_pool(Data.RARITIES[index], exclude)
+		if not pool.is_empty():
+			return pool[rng.randi_range(0, pool.size() - 1)]
+		index -= 1
+	return ""
+
+
+func roll_equipment(enemy_difficulty: int) -> Array:
+	var picks := []
+	for i in 3:
+		var id := _pick_equipment(roll_rarity(enemy_difficulty), picks)
+		if id != "":
+			picks.append(id)
+	return picks
+
+
+func roll_potion(enemy_difficulty: int) -> String:
+	if rng.randf() >= potion_chance:
+		potion_chance = minf(1.0, potion_chance + 0.1)
+		return ""
+	potion_chance = maxf(0.1, potion_chance - 0.1)
+	var rarity := roll_rarity(enemy_difficulty)
+	var pool := []
+	for id: String in Data.POTIONS:
+		if Data.POTIONS[id][1] == rarity:
+			pool.append(id)
+	return pool[rng.randi_range(0, pool.size() - 1)]
+
+
+func shop_stock() -> Array:
+	var stock := []
+	for rarity: String in ["common", "common", "common", "uncommon", "rare"]:
+		var pool := _equipment_pool(rarity, stock)
+		if not pool.is_empty():
+			stock.append(pool[rng.randi_range(0, pool.size() - 1)])
+	var commons := []
+	for id: String in Data.POTIONS:
+		if Data.POTIONS[id][1] == "common":
+			commons.append(id)
+	stock.append(commons[rng.randi_range(0, commons.size() - 1)])
+	return stock
+
+
+func add_potion(id: String) -> bool:
+	if potions.size() >= Data.MAX_POTIONS:
+		return false
+	potions.append(id)
+	return true
+
+
+func give(hero_index: int, id: String) -> void:
+	Battle.equip(party[hero_index], id)
+
+
+# Blacksmith: sacrifice an equipped slot name or an inventory index for a random next-rarity item.
+func forge(hero_index: int, source: Variant) -> String:
+	var hero: Dictionary = party[hero_index]
+	var piece: Variant = null
+	if source is int:
+		piece = hero.inventory[source] if source < hero.inventory.size() else null
+	elif source is String and source.begins_with("trinket"):
+		var index := int(source.trim_prefix("trinket"))
+		piece = hero.trinkets[index] if index < hero.trinkets.size() else null
+	else:
+		piece = hero.gear.get(source)
+	if piece == null:
+		return ""
+	var rarity: String = Data.EQUIPMENT[piece.id].rarity
+	if not Data.FORGE_COSTS.has(rarity) or gold < Data.FORGE_COSTS[rarity]:
+		return ""
+	var next: String = Data.RARITIES[Data.RARITIES.find(rarity) + 1]
+	var pool := _equipment_pool(next, [])
+	if pool.is_empty():
+		return ""
+	gold -= Data.FORGE_COSTS[rarity]
+	if source is int:
+		hero.inventory.remove_at(source)
+	elif source is String and source.begins_with("trinket"):
+		hero.trinkets.remove_at(int(source.trim_prefix("trinket")))
+	else:
+		hero.gear[source] = null
+	Battle.refresh(hero)
+	return pool[rng.randi_range(0, pool.size() - 1)]
+
+
+func rest() -> void:
+	for hero: Dictionary in party:
+		hero.hp = mini(hero.max_hp, hero.hp + floori(hero.max_hp * 0.3))
+
+
+func roll_shrine() -> String:
+	var total := 0.0
+	for id: String in Data.SHRINES:
+		total += Data.SHRINES[id][2]
+	var roll := rng.randf() * total
+	for id: String in Data.SHRINES:
+		roll -= Data.SHRINES[id][2]
+		if roll < 0.0:
+			return id
+	return "luck"
+
+
+func bless(type: String) -> void:
+	shrines.append({"type": type, "fights": 3})
+
+
+func event_for(region: int) -> Dictionary:
+	for event: Dictionary in Data.EVENTS:
+		if event.region == region:
+			return event
+	return Data.EVENTS[0]
+
+
+func choose_event(event: Dictionary, choice: int) -> void:
+	var option: Dictionary = event.choices[choice]
+	gold += option.get("gold", 0)
+	if option.has("element"):
+		party[0].elements[option.element[0]] += option.element[1]
+	for effect: Dictionary in option.get("effects", []):
+		events.append(effect.duplicate())
+
+
+func recruit() -> void:
+	if party.size() < 2:
+		party.append(Battle.character(1, difficulty))
+
+
+func finish_fight(pack_ids: Array) -> void:
+	defeated.append_array(pack_ids)
+	tick_effects()
+	for hero: Dictionary in party:
+		Battle.refresh(hero)
+		if hero.hp > 0:
+			hero.hp = mini(hero.max_hp, hero.hp + int(Battle.gear_value(hero, "heal_after_fight")))
+
+
+func store() -> Error:
+	if column >= COLUMNS:
+		return erase_save()
+	var file := FileAccess.open(save_path + ".tmp", FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_var({
+		"version": 3, "difficulty": difficulty, "seed": seed_value, "column": column, "lane": lane, "gold": gold, "party": party,
+		"potions": potions, "potion_chance": potion_chance, "shrines": shrines, "events": events, "defeated": defeated,
+	})
+	var error := file.get_error()
+	file.close()
+	if error != OK:
+		return error
+	return DirAccess.rename_absolute(save_path + ".tmp", save_path)
+
+
+static func erase_save() -> Error:
+	return DirAccess.remove_absolute(save_path) if FileAccess.file_exists(save_path) else OK
+
+
+static func restore() -> RefCounted:
+	var file := FileAccess.open(save_path, FileAccess.READ)
+	if file == null:
+		return null
+	var saved: Variant = file.get_var(false)
+	if not saved is Dictionary or saved.get("version") != 3 or not saved.get("party") is Array:
+		return null
+	for field in ["difficulty", "seed", "column", "lane", "gold"]:
+		if not saved.get(field) is int:
+			return null
+	for field in ["potions", "shrines", "events", "defeated"]:
+		if not saved.get(field) is Array:
+			return null
+	if not saved.get("potion_chance") is float:
+		return null
+	for id: Variant in saved.potions:
+		if not Data.POTIONS.has(id):
+			return null
+	for entry: Variant in saved.shrines:
+		if not entry is Dictionary or not Data.SHRINES.has(entry.get("type")) or not entry.get("fights") is int:
+			return null
+	for entry: Variant in saved.events:
+		if not entry is Dictionary or not entry.get("type") is String or not entry.get("fights") is int:
+			return null
+	if saved.difficulty not in range(4) or saved.column not in range(COLUMNS):
+		return null
+	var route := new(saved.seed, saved.difficulty)
+	if saved.column > 0 and saved.lane not in range(route.columns[saved.column - 1].size()):
+		return null
+	if saved.party.size() not in [1, 2]:
+		return null
+	for hero: Variant in saved.party:
+		if not _valid_hero(hero):
+			return null
+	route.column = saved.column
+	route.lane = saved.lane
+	route.gold = saved.gold
+	route.party = saved.party
+	route.potions = saved.potions
+	route.potion_chance = saved.potion_chance
+	route.shrines = saved.shrines
+	route.events = saved.events
+	route.defeated = saved.defeated
+	return route
+
+
+static func _valid_item(entry: Variant) -> bool:
+	return entry is Dictionary and Data.EQUIPMENT.has(entry.get("id")) and entry.get("progress") is int and entry.get("used") is bool
+
+
+static func _valid_hero(hero: Variant) -> bool:
+	if not hero is Dictionary or not hero.get("gear") is Dictionary:
+		return false
+	for field in ["stats", "abilities", "elements", "trinkets", "inventory", "max_meters"]:
+		if not hero.get(field) is Array:
+			return false
+	if hero.stats.size() != 6 or hero.elements.size() != 6 or hero.max_meters.size() != 6:
+		return false
+	for field in ["hp", "max_hp", "xp", "level"]:
+		if not hero.get(field) is int:
+			return false
+	for id: Variant in hero.abilities:
+		if not (Data.SPELLS.has(id) or Data.SKILLS.has(id)):
+			return false
+	for slot: String in Battle.SLOTS:
+		if not hero.gear.has(slot) or (hero.gear[slot] != null and not _valid_item(hero.gear[slot])):
+			return false
+	for list: String in ["trinkets", "inventory"]:
+		for entry: Variant in hero[list]:
+			if not _valid_item(entry):
+				return false
+	return true
