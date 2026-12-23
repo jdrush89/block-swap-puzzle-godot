@@ -20,6 +20,7 @@ var pause_scroll := 0.0
 var pause_view: Control
 var pause_buttons := []
 const PAUSE_STEP := 60.0
+const SQUISH_RAMP := 3.0
 const PAUSE_GAP := 10.0
 var pause_hero := 0
 var difficulty := 2
@@ -850,6 +851,10 @@ func _draw_field(glyphs: Array) -> void:
 	art.box(FIELD, Color("#151527"), 14, Color("#33334e"), 2)
 	var board := battle.board
 	var origin := BOARD_POS - Vector2(0, board.rise * TILE)
+	# Top-row squash while pressed against the ceiling (React scales the top row to 0.85).
+	var squish := 0.0
+	if battle.squished():
+		squish = 0.85 if reduce_motion else 0.84 + 0.05 * sin(duration * 16.0)
 	var danger := {}
 	var elemental := []
 	for enemy: Dictionary in battle.living():
@@ -876,8 +881,16 @@ func _draw_field(glyphs: Array) -> void:
 		var p: Vector2i = piece.cells[0]
 		var end: Vector2i = piece.cells.back()
 		var drop: float = piece.get("fall", 0.0) if not reduce_motion else 0.0
-		var rect := _landing(Rect2(origin + Vector2(p) * TILE + Vector2(0, drop * TILE), Vector2(end - p + Vector2i.ONE) * TILE - Vector2(4, 4)), piece.get("land", 0.0))
-		rect = rect.intersection(FIELD.grow(-3))
+		var hidden: int = piece.get("overflow", 0)
+		var rect := _landing(Rect2(origin + Vector2(p) * TILE + Vector2(0, (drop - hidden) * TILE), Vector2(end - p + Vector2i(1, 1 + hidden)) * TILE - Vector2(4, 4)), piece.get("land", 0.0))
+		if hidden > 0:
+			# Rows that do not fit stick out above the board and off the top of the screen.
+			var screen_top := _screen_rect().position.y
+			rect = rect.intersection(Rect2(FIELD.position.x + 3, screen_top, FIELD.size.x - 6, FIELD.end.y - 3 - screen_top))
+		else:
+			if p.y == 0 and squish > 0.0:
+				rect = rect.grow_individual(0, -TILE * (1.0 - squish), 0, 0)
+			rect = rect.intersection(FIELD.grow(-3))
 		if rect.has_area():
 			var color: Color = {"poison": Color("#507d39"), "tough": Color("#676580"), "confusion": Color("#8c5159"), "sand": Color("#b9965a"), "fire": Color("#a44f35"), "slime": Color("#609948"), "egg": Color("#a0809f"), "chest": Color("#cc914a"), "trick": Color("#6f40a6"), "bone": Color("#8a8295")}.get(piece.kind, Color("#5c5b77"))
 			var fill := color.darkened(0.29)
@@ -899,6 +912,8 @@ func _draw_field(glyphs: Array) -> void:
 					shift.x = -TILE * block.slide * block.motion / 0.09
 			var p := origin + Vector2(x, y) * TILE + shift
 			var raw := _landing(Rect2(p, Vector2.ONE * (TILE - 4)), block.get("land", 0.0))
+			if y == 0 and squish > 0.0:
+				raw = raw.grow_individual(0, -raw.size.y * (1.0 - squish), 0, 0)
 			var rect := raw.intersection(FIELD.grow(-3))
 			if not rect.has_area():
 				continue
@@ -929,7 +944,14 @@ func _draw_field(glyphs: Array) -> void:
 	art.box(cursor_rect, Color(0.38, 0.24, 0.85, 0.08), 8, Color("#a67bff"), 3)
 	if hint_time > 0 and hint.x >= 0:
 		art.box(Rect2(origin + Vector2(hint) * TILE, Vector2(2 * TILE - 4, TILE - 4)), Color.TRANSPARENT, 7, Color("#ffd15f"), 3)
-	if (board.top_occupied() or board.overflow) and not battle.bonus:
+	if squish > 0.0:
+		var progress := minf(1.0, battle.squish_time / SQUISH_RAMP)
+		var pulse := 0.6 if reduce_motion else 0.35 + 0.65 * absf(sin(duration * TAU))
+		art.box(FIELD, Color(1.0, 0.27, 0.35, (0.06 + 0.16 * progress) * pulse), 14)
+		var strip := Rect2(FIELD.position.x + 3, FIELD.position.y + 3, FIELD.size.x - 6, 10)
+		draw_polygon(PackedVector2Array([strip.position, Vector2(strip.end.x, strip.position.y), strip.end, Vector2(strip.position.x, strip.end.y)]),
+			PackedColorArray([Color(1, 0.28, 0.4, 0.5 + 0.5 * pulse), Color(1, 0.28, 0.4, 0.5 + 0.5 * pulse), Color(1, 0.28, 0.4, 0), Color(1, 0.28, 0.4, 0)]))
+	if battle.squished():
 		art.box(FIELD, Color.TRANSPARENT, 14, Color("#ff4867"), 2)
 		art.text("CEILING PRESSURE", Vector2(FIELD.get_center().x, FIELD.position.y + 23), 12, Color("#ff8395"), true, true)
 
