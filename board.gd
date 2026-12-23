@@ -150,6 +150,11 @@ func claim_matches(depth: int = 0) -> bool:
 			var other: Variant = cell(p + offset)
 			if other != null and other.has("piece"):
 				adjacent[other.piece] = true
+	for id: int in adjacent:
+		if garbage.has(id) and garbage[id].kind not in ["chest", "trick"] and not garbage[id].has("converting"):
+			garbage[id].hits -= 1
+			if garbage[id].hits <= 0:
+				_convert(id, true)
 	var order := cells.keys()
 	order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
 	waves.append({"groups": groups, "counts": counts, "adjacent": adjacent, "order": order, "index": 0, "time": CLEAR_FLASH, "depth": depth})
@@ -323,7 +328,24 @@ func _flag_above(p: Vector2i) -> void:
 func _supported(id: int) -> bool:
 	for p: Vector2i in garbage[id].cells:
 		var below: Variant = cell(p + Vector2i.DOWN)
-		if p.y >= PLAYABLE - 1 or (below != null and below.get("piece", -1) != id):
+		if p.y >= PLAYABLE - 1 or (below != null and below.get("piece", -1) != id and not _falling(below)):
+			return true
+	return false
+
+
+# Something already dropping this frame; whatever rests on it falls with it instead of hanging.
+func _falling(entry: Variant) -> bool:
+	if entry == null:
+		return false
+	if entry.has("piece"):
+		return garbage.has(entry.piece) and garbage[entry.piece].has("fall")
+	return entry.has("fall")
+
+
+func _riding(id: int) -> bool:
+	for p: Vector2i in garbage[id].cells:
+		var below: Variant = cell(p + Vector2i.DOWN)
+		if below != null and below.get("piece", -1) != id and _falling(below):
 			return true
 	return false
 
@@ -365,13 +387,16 @@ func _gravity(dt: float) -> void:
 
 
 func _block_gravity(block: Dictionary, p: Vector2i, dt: float) -> void:
-	var open := grid[p.y + 1][p.x] == null
+	var open: bool = grid[p.y + 1][p.x] == null or _falling(grid[p.y + 1][p.x])
 	if not block.has("hang") and not block.has("fall"):
-		if open:
+		if not open:
+			return
+		if grid[p.y + 1][p.x] == null:
 			block.hang = HANG_TIME
 			_hang_column(p.x, p.y)
-		return
-	if block.has("hang"):
+			return
+		block.fall = 0.0
+	elif block.has("hang"):
 		if block.erase("fresh"):
 			return
 		block.hang -= dt
@@ -387,7 +412,8 @@ func _block_gravity(block: Dictionary, p: Vector2i, dt: float) -> void:
 		grid[p.y][p.x] = null
 		p.y += 1
 		block.fall -= 1.0
-	if grid[p.y + 1][p.x] != null:
+	block.fall = minf(block.fall, 0.99)
+	if grid[p.y + 1][p.x] != null and not _falling(grid[p.y + 1][p.x]):
 		block.erase("fall")
 		block.land = LAND_TIME
 
@@ -400,13 +426,16 @@ func _piece_gravity(id: int, dt: float) -> void:
 		_convert(id, false)
 		return
 	if not piece.has("hang") and not piece.has("fall"):
-		if not _supported(id):
+		if _supported(id):
+			return
+		if not _riding(id):
 			piece.hang = HANG_TIME
 			for p: Vector2i in piece.cells:
 				if cell(p + Vector2i.UP) == null or cell(p + Vector2i.UP).get("piece", -1) != id:
 					_hang_column(p.x, p.y)
-		return
-	if piece.has("hang"):
+			return
+		piece.fall = 0.0
+	elif piece.has("hang"):
 		if piece.erase("fresh"):
 			return
 		piece.hang -= dt
@@ -417,16 +446,25 @@ func _piece_gravity(id: int, dt: float) -> void:
 			return
 		piece.fall = 0.0
 	piece.fall += FALL_RATE * dt
-	while piece.fall >= 0.99999 and not _supported(id):
+	while piece.fall >= 0.99999 and not _supported(id) and _clear_below(id):
 		for p: Vector2i in piece.cells:
 			grid[p.y][p.x] = null
 		for i in piece.cells.size():
 			piece.cells[i] += Vector2i.DOWN
 			grid[piece.cells[i].y][piece.cells[i].x] = {"id": id, "piece": id}
 		piece.fall -= 1.0
+	piece.fall = minf(piece.fall, 0.99)
 	if _supported(id):
 		piece.erase("fall")
 		piece.land = LAND_TIME
+
+
+func _clear_below(id: int) -> bool:
+	for p: Vector2i in garbage[id].cells:
+		var below: Variant = cell(p + Vector2i.DOWN)
+		if below != null and below.get("piece", -1) != id:
+			return false
+	return true
 
 
 func mark_cells(mark: String, count: int, colors := []) -> void:
@@ -588,11 +626,6 @@ func advance(dt: float, speed: float) -> void:
 			for p: Vector2i in wave.order:
 				_flag_above(p)
 			wave_hit_garbage = not wave.adjacent.is_empty()
-			for id: int in wave.adjacent:
-				if garbage.has(id) and garbage[id].kind not in ["chest", "trick"] and not garbage[id].has("converting"):
-					garbage[id].hits -= 1
-					if garbage[id].hits <= 0:
-						_convert(id, true)
 			cleared.emit(wave.groups, wave.counts, wave.depth)
 	_gravity(dt)
 	claim_matches()
