@@ -2,6 +2,8 @@
 
 A native Godot port of the rising-block puzzle RPG. Swap two neighboring tiles to build horizontal or vertical matches, then spend the resulting mana or combat meters on abilities. The route crosses four shuffled biomes. Recruit the Warrior along the way and fight as either hero on the same board.
 
+**[Play in your browser](https://jdrush89.github.io/block-swap-puzzle-godot/)**. The web build is redeployed to GitHub Pages on every push to `main`.
+
 Open `project.godot` in **Godot 4.5** and press **F6** from `main.tscn` or **F5** from the project. From the command line:
 
 ```sh
@@ -15,7 +17,7 @@ godot --path .
 | Abilities and items | 1–8 use spells or skills, Z/X/C drink potions, E uses an equipment ability. Tab cycles targets. |
 | Switch and pause | Hold Q after recruiting the Warrior. Escape pauses. |
 
-Use **Encyclopedia & Practice** on the title screen to play any of the 35 enemy entries with either character. Cycle **Loadout** to try their other spells or skills. Practice never modifies the campaign checkpoint. Campaign progress is saved locally when you enter the route map; quitting mid-fight resumes at the prior map checkpoint. No Spark account, runtime, browser, or service is required.
+Use **Encyclopedia & Practice** on the title screen to play any of the 35 enemy entries with either character. Cycle **Loadout** to try their other spells or skills. Practice never modifies the campaign checkpoint. Campaign progress is saved locally when you enter the route map; quitting mid-fight resumes at the prior map checkpoint. No Spark account, runtime, or service is required. The browser build saves progress in the browser's local storage.
 
 The port preserves the original portraits where available, class-specific block symbols, regional encounters, summons and boss phases. It ports the React campaign systems: all 31 equipment items with their slot rules, passives and active abilities; 16 potions with drop odds and a three-slot belt; the shop, blacksmith, bonfire, shrines, the Water Mirage event and the Warrior ally; level-up element or meter choices and spell or skill learning every third level; the eight Wizard spells and six Warrior skills with their level 2 upgrades; and the timed Bonus Round after the final boss or a defeat. Manage gear from the pause menu's **Gear** tab between fights.
 
@@ -36,5 +38,7 @@ Run the playthrough without `--headless` and pass `-- --screenshots=/absolute/ou
 ```sh
 godot --headless --path . --export-release macOS /absolute/output/BlockAttack.zip
 ```
+
+The [Pages workflow](.github/workflows/pages.yml) installs Godot 4.5.1 and its Web templates, runs the regression tests, exports the single-threaded `Web` preset (GitHub Pages can't send the cross-origin isolation headers that threaded builds need), and deploys `build/web`. Run it manually from the Actions tab with **Run workflow**.
 
 Portraits reused from the [React original](https://github.com/jdrush89/block-swap-puzzle) retain their [MIT notice](assets/LICENSE).
