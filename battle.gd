@@ -56,6 +56,7 @@ var chain_depth := 0
 var switch_progress := 0.0
 var switch_cooldown := 0.0
 var pressure := 0.0
+var squish_time := 0.0
 var status_tick := 3.0
 var bind := 0
 var bind_damage := 1
@@ -599,6 +600,11 @@ func _garbage(kind := "normal", rows := 0) -> void:
 	board.add_garbage(8 if rows > 0 else 4, maxi(1, rows), kind)
 
 
+# Blocks pressed against the ceiling, or garbage stuck above it.
+func squished() -> bool:
+	return not bonus and (board.top_occupied() or board.overflow_rows() > 0)
+
+
 func _attack(enemy: Dictionary) -> void:
 	var attack: Array = enemy.attack
 	var damage: int = attack[3] if attack.size() > 3 else 0
@@ -1054,10 +1060,10 @@ func advance(fast: bool, switching: bool) -> void:
 	_check_victory()
 	if not result.is_empty():
 		return
-	if (board.top_occupied() or board.overflow) and not board.busy():
+	squish_time = squish_time + STEP if squished() else 0.0
+	if squished() and not board.busy():
 		var interval := 0.5 * 100.0 / maxf(1.0, 100.0 - gear_value(party[active], "squish_reduction"))
-		if board.overflow:
-			interval /= 1.2
+		interval *= maxf(0.1, 1.0 - 0.2 * board.overflow_rows())
 		pressure += STEP
 		if pressure >= interval:
 			pressure -= interval

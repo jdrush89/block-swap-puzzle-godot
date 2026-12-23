@@ -233,8 +233,32 @@ func _physics() -> void:
 	check(revealed.call() == 4 and board.garbage.has(200), "Revealed blocks hold position until the whole piece converts")
 	_steps(board, roundi(Board.GARBAGE_REVEAL / Battle.STEP) + 1)
 	check(not board.garbage.has(200) and board.grid[9][0] != null and board.grid[9][0].has("hang") and board.grid[9][0].has("chain"), "Converted blocks then hover as chain-eligible blocks")
-	_steps(board, hang_steps + 2)
+	check(board.grid[9][0].hang > Board.GARBAGE_HANG - 2 * Battle.STEP and Board.GARBAGE_HANG > Board.HANG_TIME, "Converted garbage hangs longer than a normal block")
+	_steps(board, roundi(Board.GARBAGE_HANG / Battle.STEP) - 2)
+	check(board.grid[9][0] != null and board.grid[10][0] == null, "Converted blocks still hang just before the garbage hang ends")
+	_steps(board, 4)
 	check(board.grid[10].slice(0, 4).all(func(entry: Variant) -> bool: return entry != null and entry.has("color")) and board.grid[9].slice(0, 4).all(func(entry: Variant) -> bool: return entry == null), "Converted blocks then fall into the gap")
+
+	board = empty_board()
+	_floor(board)
+	for y in range(2, Board.PLAYABLE):
+		for x in Board.COLS:
+			board.grid[y][x] = board._block((x + y * 2) % 6)
+	board.add_garbage(8, 3, "normal", "wolf")
+	board.queued[0].x = 0
+	_steps(board, 1)
+	var spilled: Dictionary = board.garbage.values()[0] if not board.garbage.is_empty() else {}
+	check(board.queued.is_empty() and spilled.get("overflow", -1) == 1 and spilled.cells.size() == 16 and spilled.cells.all(func(p: Vector2i) -> bool: return p.y < 2), "Garbage that does not fit enters its bottom two rows and keeps one row above the ceiling")
+	check(board.overflow_rows() == 1, "The board reports one overflowing row")
+	board.add_garbage(4, 1, "normal", "bat")
+	_steps(board, 1)
+	check(board.blocked_rows == 1 and board.overflow_rows() == 2, "Garbage with no room at all counts as overflow without being dropped")
+	for x in Board.COLS:
+		board.grid[2][x] = null
+	board.queued.clear()
+	board.blocked_rows = 0
+	_steps(board, hang_steps + 2)
+	check(spilled.overflow == 0 and spilled.cells.size() == 24 and spilled.cells[0].y == 0 and spilled.cells.back().y == 2, "As the garbage falls its hidden row enters the board")
 
 	board = empty_board()
 	_floor(board)
@@ -432,6 +456,28 @@ func _systems() -> void:
 	Route.erase_save()
 
 	# Bonus round.
+	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	battle.enemies[0].charge = -9999.0
+	for y in Board.PLAYABLE:
+		for x in Board.COLS:
+			battle.board.grid[y][x] = null
+	for y in range(0, Board.PLAYABLE):
+		for x in Board.COLS:
+			battle.board.grid[y][x] = battle.board._block((x + y * 2 + (y % 2) * 3) % 6)
+	battle.board.garbage.clear()
+	var squish_hp: int = battle.party[0].hp
+	for i in 31:
+		battle.advance(false, false)
+	check(battle.squished() and battle.party[0].hp == squish_hp - 1, "A full stack squishes for 1 damage every 0.5s")
+	battle.board.add_garbage(8, 2, "normal", "golem")
+	battle.advance(false, false)
+	battle.pressure = 0.0
+	squish_hp = battle.party[0].hp
+	for i in 19:
+		battle.advance(false, false)
+	check(battle.board.overflow_rows() == 2 and battle.party[0].hp == squish_hp - 1, "Two overflowing rows make squish damage 40% faster")
+	check(battle.squish_time > 0.8, "Squish time accumulates while pressed against the ceiling")
+
 	battle = Battle.new([], [Battle.character(0, 2)], 2, 3, 1.0, {"bonus": ["wolf", "trex"]})
 	check(battle.bonus_total == 14.0 and battle.living().is_empty() and battle.board.queued.size() == 2, "Bonus round places trophies and sets 7s per foe")
 	check(battle.board.queued[1].width == 8 and battle.board.queued[1].height == 3, "T-Rex trophy is 8x3 garbage")
