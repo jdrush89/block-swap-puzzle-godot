@@ -50,6 +50,26 @@ func line(from: Vector2, to: Vector2, color: Color, width := 2.0) -> void:
 	canvas.draw_line(from, to, color, width, true)
 
 
+func wrap(value: String, width: float, height := 13, heavy := false) -> PackedStringArray:
+	var face := bold if heavy else font
+	var lines := PackedStringArray()
+	var current := ""
+	for word in value.split(" ", false):
+		var next := word if current.is_empty() else current + " " + word
+		if not current.is_empty() and face.get_string_size(next, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x > width:
+			lines.append(current)
+			current = word
+		else:
+			current = next
+	if not current.is_empty():
+		lines.append(current)
+	return lines
+
+
+func width_of(value: String, height := 13, heavy := false) -> float:
+	return (bold if heavy else font).get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x
+
+
 func _poly(center: Vector2, scale: float, points: Array, color: Color) -> void:
 	var polygon := PackedVector2Array()
 	for p: Vector2 in points:
