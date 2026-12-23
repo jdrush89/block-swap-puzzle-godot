@@ -199,6 +199,20 @@ func _physics() -> void:
 
 	board = empty_board()
 	_floor(board)
+	var tower := []
+	for y in [6, 5, 4]:
+		tower.append(board._block(y % 5))
+		board.grid[y][2] = tower.back()
+	_steps(board, hang_steps + 1)
+	var rows := func() -> Array: return tower.map(func(entry: Dictionary) -> int: return range(Board.ROWS).filter(func(y: int) -> bool: return board.grid[y][2] == entry)[0])
+	check(rows.call() == [7, 6, 5] and tower.all(func(entry: Dictionary) -> bool: return entry.has("fall")), "A stack over a tall gap starts falling as one column")
+	_steps(board, 2)
+	check(rows.call() == [9, 8, 7] and tower.all(func(entry: Dictionary) -> bool: return entry.has("fall")), "Blocks ride the falling block below without a second hang")
+	_steps(board, 1)
+	check(rows.call() == [10, 9, 8] and tower.all(func(entry: Dictionary) -> bool: return entry.has("land")), "The whole column lands on the same frame")
+
+	board = empty_board()
+	_floor(board)
 	for x in 3:
 		board.grid[10][x] = board._block(0)
 	var piece_cells := []
@@ -206,11 +220,11 @@ func _physics() -> void:
 		piece_cells.append(Vector2i(x, 9))
 		board.grid[9][x] = {"id": 200, "piece": 200}
 	board.garbage[200] = {"kind": "normal", "source": "wolf", "cells": piece_cells, "hits": 1}
-	var clear_steps := roundi((Board.CLEAR_FLASH + 3 * Board.CLEAR_POP) / Battle.STEP) + 2
-	_steps(board, clear_steps)
-	check(board.garbage.has(200) and board.garbage[200].has("converting") and board.garbage[200].converting.index == 0, "Touched garbage flashes before converting")
-	check(board.grid[9].slice(0, 4).all(func(entry: Variant) -> bool: return entry != null), "Flashing garbage keeps its place over the cleared gap")
-	_steps(board, roundi(Board.GARBAGE_FLASH / Battle.STEP))
+	_steps(board, 1)
+	check(board.waves.size() == 1 and board.garbage[200].has("converting") and board.garbage[200].converting.index == 0, "Adjacent garbage starts flashing on the frame the match is claimed")
+	_steps(board, roundi(Board.GARBAGE_FLASH / Battle.STEP) - 1)
+	check(board.grid[9].slice(0, 4).all(func(entry: Variant) -> bool: return entry != null and entry.has("piece")), "Flashing garbage keeps its place over the clearing match")
+	_steps(board, 1)
 	var revealed := func() -> int: return board.grid[9].slice(0, 4).filter(func(entry: Variant) -> bool: return entry != null and entry.has("pending")).size()
 	check(revealed.call() == 1, "Garbage reveals its first block after the flash")
 	_steps(board, roundi(Board.GARBAGE_REVEAL / Battle.STEP))
