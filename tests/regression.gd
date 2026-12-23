@@ -3,6 +3,7 @@ extends SceneTree
 const Board = preload("res://board.gd")
 const Battle = preload("res://battle.gd")
 const Data = preload("res://catalog.gd")
+const Route = preload("res://route.gd")
 
 var failures := 0
 
@@ -133,5 +134,200 @@ func _initialize() -> void:
 		first.advance(i < 100, false)
 		second.advance(i < 100, false)
 	check(first.board.grid == second.board.grid and first.enemies == second.enemies, "Identical seeds and input replay identically")
+	_systems()
 	print("Gameplay regressions: %d failures" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+func _cells(count: int) -> Dictionary:
+	var cells := {}
+	for i in count:
+		cells[Vector2i(i % 8, i / 8)] = true
+	return cells
+
+
+func _wave(battle: RefCounted, counts: Array, depth := 1) -> void:
+	var total := 0
+	for value: int in counts:
+		total += value
+	battle._on_clear([{"cells": _cells(total), "runs": []}], counts, depth)
+
+
+func _systems() -> void:
+	# Resources are awarded once at chain end from the accumulated counts, using the chain multiplier.
+	var battle := Battle.new(["golem"], [Battle.character(0, 2)], 2, 5)
+	for row: Array in battle.board.grid:
+		row.fill(null)
+	var board: RefCounted = battle.board
+	for x in 4:
+		board.grid[11][x] = board._block((x + 1) % 4)
+	for x in 3:
+		board.grid[10][x] = board._block(0)
+	board.grid[9][0] = board._block(1)
+	board.grid[9][1] = board._block(1)
+	board.grid[9][3] = board._block(1)
+	board.grid[10][3] = board._block(2)
+	var mid_chain := []
+	var mana: Array = battle.resources[0]
+	board.cleared.connect(func(_groups: Array, _counts: Array, _depth: int) -> void: mid_chain.append(mana.duplicate()))
+	board.cursor = Vector2i(2, 9)
+	board.swap()
+	for i in 180:
+		battle.advance(false, false)
+	check(mid_chain == [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], "No mana is granted mid-chain")
+	check(battle.resources[0] == [6, 6, 0, 0, 0, 0], "A two-step chain grants count x chain for each color at chain end")
+	battle.chain_waves = 0
+	_wave(battle, [3, 0, 0, 0, 0, 0])
+	battle._on_chain_end(1)
+	check(battle.resources[0][0] == 7, "A lone match-3 grants exactly 1 mana")
+	_wave(battle, [0, 0, 0, 4, 0, 0])
+	battle._on_chain_end(1)
+	check(battle.resources[0][3] == 4, "A single four-block match grants its block count")
+
+	# Equipment slot rules mirror React equipItem.
+	var wizard := Battle.character(0, 2)
+	check(wizard.gear.weapon1.id == "gnarled-staff" and wizard.max_hp == 30, "Wizard starts with the Gnarled Staff")
+	Battle.equip(wizard, "wand-of-fire")
+	check(wizard.gear.weapon1.id == "wand-of-fire" and wizard.inventory[0].id == "gnarled-staff", "A one-hander replaces an equipped two-hander")
+	Battle.equip(wizard, "wand-of-sun")
+	Battle.equip(wizard, "wand-of-water")
+	check(wizard.gear.weapon2.id == "wand-of-water" and wizard.inventory.size() == 2, "Third one-hander replaces the off hand")
+	check(Battle.element_level(wizard, 0) == 5 and Battle.element_level(wizard, 1) == 5, "Wands add element power")
+	Battle.equip(wizard, "gnarled-fire-staff")
+	check(wizard.gear.weapon2 == null and wizard.inventory.size() == 4, "A two-hander clears both weapon slots")
+	for id: String in ["ring-of-purity", "ring-of-potions", "mana-ring-of-3s"]:
+		Battle.equip(wizard, id)
+	check(wizard.gear.ring1.id == "ring-of-purity" and wizard.gear.ring2.id == "mana-ring-of-3s", "Rings fill both slots then replace the second")
+	Battle.equip(wizard, "breastplate-of-vitality")
+	check(wizard.max_hp == 45 and wizard.hp == 45, "Vitality gear raises max HP")
+	Battle.unequip(wizard, "chest")
+	check(wizard.max_hp == 30 and wizard.hp == 30, "Unequipping lowers max HP and clamps health")
+	check(not Battle.can_equip(0, "fire-sword") and Battle.can_equip(1, "fire-sword") and not Battle.can_equip(1, "wand-of-fire"), "Character restrictions are enforced")
+
+	# Spells use source formulas, costs, upgrades and cooldown timing.
+	battle = Battle.new(["wolf"], [Battle.character(0, 2)], 2, 9)
+	battle.resources[0] = [9, 9, 9, 9, 9, 9]
+	check(battle.cast(0) and battle.enemies[0].hp == 7, "Fireball deals Fire level damage")
+	check(absf(battle.cooldown_left(0) - 7.0 * 0.96) < 0.01, "Fireball cooldown is ceil(20 / Sun) reduced by Speed")
+	check(battle.cast(1) and battle.cooldown_left(1) < 0.0 and battle.current_armor() == 3, "Leaf Shield grants Leaf armor and waits to start its cooldown")
+	battle.effects["Leaf Shield"] = battle.time
+	battle.advance(false, false)
+	check(battle.cooldown_left(1) > 9.0, "Leaf Shield cooldown starts when the shield ends")
+	var route := Route.new(4, 2)
+	check(route.upgrade(0, "fireball") and route.party[0].abilities[0] == "fireball-2", "Bonfire upgrades a spell to level 2")
+	battle = Battle.new(["golem"], route.party, 2, 9)
+	battle.resources[0] = [9, 9, 9, 9, 9, 9]
+	check(battle.cast(0) and battle.enemies[0].hp == 25 and battle.resources[0][0] == 5, "Fireball lv 2 costs 4/4 and deals 5")
+	Battle.equip(route.party[0], "breastplate-of-mana-burning")
+	check(battle.spell_cost("fireball") == {0: 2, 3: 2}, "Mana Burning halves spell costs")
+	battle.status_tick = 0.0
+	battle.advance(false, false)
+	check(battle.resources[0][1] == 8, "Mana Burning drains mana over time")
+	route.party[0].abilities = ["void-out-2"]
+	battle = Battle.new(["golem"], route.party, 2, 9)
+	battle.resources[0][5] = 9
+	battle.board.cursor.y = 10
+	var purple := 0
+	for block: Variant in battle.board.grid[10]:
+		if block.color == 5:
+			purple += 1
+	check(battle.cast(0) and battle.resources[0][5] == 9 - battle.spell_cost("void-out-2")[5] + purple * 2 and battle.board.grid[10].all(func(block: Variant) -> bool: return block == null), "Void Out lv 2 erases the row and refunds Moon mana")
+	check(battle.board.chain == 0, "Void Out lv 2 has no combo bonus")
+
+	# Warrior skills.
+	battle = Battle.new(["golem"], [Battle.character(0, 2), Battle.character(1, 2)], 2, 9)
+	battle.active = 1
+	battle.resources[1] = [0, 0, 3, 0, 0, 0]
+	check(battle.cast(0) and battle.enemies[0].hp == 22 and battle.resources[1][2] == 0, "Slash adds double Power and spends it")
+	battle.party[1].abilities = ["shield-bash"]
+	battle.resources[1] = [0, 2, 3, 0, 0, 0]
+	check(battle.cast(0) and battle.enemies[0].hp == 15 and battle.resources[1][2] == 3, "Shield Bash adds Power and Shield and keeps Power")
+	battle.party[1].abilities = ["riposte"]
+	check(battle.cast(0) and battle.has_effect("Riposte") and battle.cooldown_left(0) < 0.0, "Riposte is a timed buff with deferred cooldown")
+	battle.resources[1][4] = 2
+	battle.resources[1][2] = 3
+	battle.party[1].stats[2] = 0
+	var before: int = battle.enemies[0].hp
+	battle._player_damage(1, false, battle.enemies[0])
+	check(before - battle.enemies[0].hp == 5 and battle.resources[1][4] == 0, "Counter adds Power while Riposte is active")
+
+	# Potions, equipment passives and actives.
+	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3, 1.0, {"potions": ["health_potion", "mana_potion", "armor_potion"]})
+	Battle.equip(battle.party[0], "ring-of-potions")
+	battle.party[0].hp = 5
+	check(battle.use_potion(0) and battle.party[0].hp == 20 and battle.potions.size() == 2, "Health potion heals and Ring of Potions adds 5")
+	check(battle.use_potion(0) and battle.mana_bonus == 5, "Mana potion boosts the next match")
+	_wave(battle, [3, 0, 0, 0, 0, 0])
+	battle._on_chain_end(1)
+	check(battle.resources[0][0] == 6 and battle.mana_bonus == 0, "Mana potion bonus applies to one match")
+	check(battle.use_potion(0) and battle.current_armor() == 5, "Armor potion grants temporary armor")
+	battle = Battle.new(["wolf"], [Battle.character(0, 2)], 2, 3)
+	Battle.equip(battle.party[0], "necklace-of-second-chances")
+	battle._player_damage(99, true)
+	check(battle.result.is_empty() and battle.party[0].hp == 3, "Necklace of Second Chances prevents one death")
+	battle._player_damage(99, true)
+	check(battle.result == "defeat", "Second chance works once per fight")
+	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	Battle.equip(battle.party[0], "breastplate-of-thorns")
+	Battle.equip(battle.party[0], "spiked-helmet")
+	battle.party[0].stats[2] = 0
+	battle._player_damage(10, false, battle.enemies[0])
+	check(battle.enemies[0].hp == 26, "Spiked Helmet doubles thorns")
+	Battle.equip(battle.party[0], "frog-boots")
+	check(battle.use_gear() and battle.has_effect("Leap") and battle.gear_wait() > 100.0, "Frog Boots Leap starts its cooldown")
+	var hp: int = battle.party[0].hp
+	battle._player_damage(10, false, battle.enemies[0])
+	check(battle.party[0].hp == hp, "Leap dodges attacks")
+	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	_wave(battle, [0, 0, 5, 0, 0, 0])
+	check(battle.enemies[0].hp == 29, "Gnarled Staff hits on a five-block combo")
+	battle = Battle.new(["golem"], [Battle.character(0, 2), Battle.character(1, 2)], 2, 3)
+	battle.active = 1
+	_wave(battle, [4, 3, 3, 0, 0, 0])
+	check(battle.enemies[0].hp == 29 and battle.party[1].gear.weapon1.progress == 0, "Rusty Sword strikes every 10 blocks")
+
+	# Route services, loot and save.
+	route = Route.new(8, 2)
+	for i in 20:
+		var picks := route.roll_equipment(5)
+		check(picks.size() == 3 and picks[0] != picks[1] and picks[1] != picks[2] and picks[0] != picks[2], "Equipment drops are unique")
+		check(picks.all(func(id: String) -> bool: return Data.EQUIPMENT[id].only != "warrior" and Data.EQUIPMENT[id].price > 0), "Solo drops exclude warrior gear and starters")
+	route.bless("strength")
+	check(route.shrine_bonus()[1] == 15, "Shrine bonuses apply to stats")
+	route.choose_event(Data.EVENTS[0], 0)
+	check(route.gold == 200 and route.events[0].type == "damage_reduction", "Water Mirage first choice")
+	battle = Battle.new(["golem"], route.party, 2, 3, 1.0, {"events": route.events, "shrine": route.shrine_bonus()})
+	battle.strike(battle.enemies[0], 4)
+	check(battle.enemies[0].hp == 27 and battle.stat(1) == 16, "Event damage reduction and shrine strength apply in battle")
+	route.finish_fight(["golem"])
+	check(route.events.is_empty() and route.shrines[0].fights == 2 and route.defeated == ["golem"], "Effects tick down after a victory")
+	var levels := route.award(100)
+	check(levels.size() == 1 and route.party[0].level == 2 and route.party[0].stats[3] == 12, "Level up grows stats")
+	route.choose_level_color(0, 4)
+	check(route.party[0].elements[4] == 4, "Level-up element choice")
+	route.recruit()
+	route.choose_level_color(1, 2)
+	check(route.party[1].max_meters[2] == 7, "Warrior level choice raises the meter max")
+	check(route.learn_options(0).size() == 3 and route.learn_options(1).size() == 3, "Learnable choices offer three abilities")
+	route.potions = ["time_potion"]
+	Battle.equip(route.party[0], "rabbits-foot")
+	route.column = 3
+	route.lane = 0
+	Route.save_path = "user://regression.save"
+	check(route.store() == OK, "Save v3")
+	var restored: RefCounted = Route.restore()
+	check(restored != null and restored.party[0].trinkets[0].id == "rabbits-foot" and restored.potions == ["time_potion"] and restored.shrines.size() == 1, "Save v3 restores gear, potions and shrines")
+	Route.erase_save()
+
+	# Bonus round.
+	battle = Battle.new([], [Battle.character(0, 2)], 2, 3, 1.0, {"bonus": ["wolf", "trex"]})
+	check(battle.bonus_total == 14.0 and battle.living().is_empty() and battle.board.queued.size() == 2, "Bonus round places trophies and sets 7s per foe")
+	check(battle.board.queued[1].width == 8 and battle.board.queued[1].height == 3, "T-Rex trophy is 8x3 garbage")
+	battle._player_damage(50, true)
+	check(battle.party[0].hp == 30, "No damage during the bonus round")
+	_wave(battle, [3, 0, 0, 0, 0, 0])
+	battle._on_chain_end(1)
+	check(battle.bonus_mana[0] == 1 and battle.resources[0][0] == 0, "Bonus mana is tallied separately")
+	for i in 900:
+		battle.advance(false, false)
+	check(battle.result == "bonus", "Bonus round ends on its timer without a victory")

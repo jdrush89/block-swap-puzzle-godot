@@ -4,6 +4,7 @@ signal cleared(groups: Array, counts: Array, chain: int)
 signal garbage_removed(kind: String)
 signal hazardous_swap(kind: String)
 signal row_raised
+signal chain_ended(chain: int)
 
 const COLS := 8
 const ROWS := 12
@@ -23,6 +24,7 @@ var falling := 0.0
 var overflow := false
 var queued: Array = []
 var pending_hazards: Array[Callable] = []
+var wave_hit_garbage := false
 
 
 func _init(random: RandomNumberGenerator) -> void:
@@ -362,12 +364,34 @@ func mark_count(mark: String) -> int:
 	return total
 
 
-func erase_row() -> void:
+func erase_row(combo := true) -> Array:
+	var erased := []
 	for x in COLS:
 		var block: Variant = grid[cursor.y][x]
 		if block != null and block.has("color") and not block.has("claimed"):
+			erased.append(block.color)
 			grid[cursor.y][x] = null
-	chain = maxi(chain, 1)
+	if combo:
+		chain = maxi(chain, 1)
+	return erased
+
+
+func setup_bonus(pieces: Array) -> void:
+	grid.clear()
+	for y in ROWS:
+		grid.append(_empty_row())
+	for y in range(ROWS - 7, ROWS):
+		grid[y] = _fresh_row(y)
+	for size: Vector2i in pieces:
+		add_garbage(size.x, size.y)
+
+
+func filled_rows() -> int:
+	var total := 0
+	for y in PLAYABLE:
+		if grid[y].any(func(block: Variant) -> bool: return block != null and not block.has("claimed")):
+			total += 1
+	return total
 
 
 func top_occupied(rows := 1) -> bool:
@@ -415,6 +439,7 @@ func advance(dt: float, speed: float) -> void:
 			wave.time += 0.08
 		if wave.index >= wave.order.size() and wave.time <= 0.00001:
 			waves.erase(wave)
+			wave_hit_garbage = not wave.adjacent.is_empty()
 			for id: int in wave.adjacent:
 				if garbage.has(id) and garbage[id].kind not in ["chest", "trick"]:
 					garbage[id].hits -= 1
@@ -431,7 +456,10 @@ func advance(dt: float, speed: float) -> void:
 		return
 	if not waves.is_empty() or grid.any(func(row: Array) -> bool: return row.any(func(block: Variant) -> bool: return block != null and block.get("motion", 0.0) > 0.0)):
 		return
-	chain = 0
+	if chain > 0:
+		var finished := chain
+		chain = 0
+		chain_ended.emit(finished)
 	if not pending_hazards.is_empty():
 		pending_hazards.pop_front().call()
 		return

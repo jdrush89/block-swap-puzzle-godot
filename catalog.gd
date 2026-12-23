@@ -17,13 +17,134 @@ const WIZARD_COLORS := ["Fire", "Water", "Leaf", "Sun", "Wind", "Moon"]
 const WARRIOR_COLORS := ["Crit", "Shield", "Power", "Speed", "Counter", "Stun"]
 const ELEMENT_GLYPHS := ["fire", "water", "leaf", "sun", "wind", "moon"]
 const WARRIOR_GLYPHS := ["spark", "shield", "sword", "bolt", "counter", "stun"]
-const GEAR := {
-	"oak": ["Oak Staff", "weapon", 0, 1],
-	"iron": ["Iron Blade", "weapon", 0, 1],
-	"cloak": ["Woven Cloak", "armor", 1, 0],
-	"shield": ["Round Shield", "armor", 1, 0],
-	"sun": ["Sunstone Ring", "trinket", 0, 1],
-	"jade": ["Jade Talisman", "trinket", 1, 0],
+const STAT_NAMES := ["Vitality", "Strength", "Dexterity", "Mana", "Speed", "Luck"]
+const STAT_KEYS := ["vitality", "strength", "dexterity", "mana", "speed", "luck"]
+const WIZARD_STATS := [6, 1, 3, 10, 4, 5]
+const WARRIOR_STATS := [8, 5, 2, 5, 3, 4]
+const WIZARD_GROWTH := [1, 1, 1, 2, 1, 1]
+const WARRIOR_GROWTH := [2, 2, 1, 1, 1, 1]
+const RARITIES := ["common", "uncommon", "rare", "heroic"]
+const RARITY_COLORS := {"common": Color("#a9a6bd"), "uncommon": Color("#4ade80"), "rare": Color("#60a5fa"), "heroic": Color("#c084fc")}
+const SLOT_NAMES := {"helmet": "Helmet", "boots": "Boots", "chest": "Chest", "ring": "Ring", "trinket": "Trinket", "1h_weapon": "One-Handed", "2h_weapon": "Two-Handed"}
+const FORGE_COSTS := {"common": 10, "uncommon": 25, "rare": 50}
+const MAX_POTIONS := 3
+const POTION_PRICE := 30
+const BONUS_SECONDS_PER_ENEMY := 7.0
+
+# Equipment record mirrors React lib/equipment.ts. Passive triggers:
+# combo_score, combo_with_fire, element_combo, match_3, garbage_cleared_match,
+# sun_moon_match, blocks_cleared, element_blocks_cleared, single_row, potion_use, would_die.
+const EQUIPMENT := {
+	"gnarled-staff": {"name": "Gnarled Staff", "slot": "2h_weapon", "rarity": "common", "price": 0, "only": "wizard", "stats": {},
+		"text": "1 damage to a random enemy on combos of 5 or more.",
+		"passives": [{"trigger": "combo_score", "threshold": 5, "effect": "damage", "amount": 1}]},
+	"rusty-sword": {"name": "Rusty Sword", "slot": "1h_weapon", "rarity": "common", "price": 0, "only": "", "stats": {},
+		"text": "Strikes a random enemy for 1 for every 10 blocks cleared.",
+		"passives": [{"trigger": "blocks_cleared", "threshold": 10, "effect": "damage", "amount": 1}]},
+	"sturdy-helmet": {"name": "Sturdy Helmet", "slot": "helmet", "rarity": "common", "price": 40, "only": "", "stats": {"defense": 1}, "text": "Provides 1 defense.", "passives": []},
+	"boots-of-agility": {"name": "Boots of Agility", "slot": "boots", "rarity": "common", "price": 40, "only": "", "stats": {"dexterity": 3}, "text": "Raises Dexterity by 3.", "passives": []},
+	"running-boots": {"name": "Running Boots", "slot": "boots", "rarity": "common", "price": 40, "only": "", "stats": {"speed": 3}, "text": "Speed +3.", "passives": []},
+	"breastplate-of-vitality": {"name": "Breastplate of Vitality", "slot": "chest", "rarity": "common", "price": 45, "only": "", "stats": {"vitality": 3}, "text": "Gives +3 Vitality.", "passives": []},
+	"tabard-of-wizardry": {"name": "Tabard of Wizardry", "slot": "chest", "rarity": "common", "price": 40, "only": "", "stats": {"mana": 3}, "text": "Gives +3 Mana.", "passives": []},
+	"rabbits-foot": {"name": "Rabbit's Foot", "slot": "trinket", "rarity": "common", "price": 40, "only": "", "stats": {"luck": 5}, "text": "Increases Luck by 5.", "passives": []},
+	"wand-of-fire": {"name": "Wand of Fire", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "stats": {"fire_power": 2},
+		"text": "1 damage for Fire combos of 5 or more. +2 Fire power.",
+		"passives": [{"trigger": "element_combo", "threshold": 5, "color": 0, "effect": "damage", "amount": 1}]},
+	"wand-of-sun": {"name": "Wand of Sun", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "stats": {"sun_power": 2},
+		"text": "1 damage for Sun combos of 5 or more. +2 Sun power.",
+		"passives": [{"trigger": "element_combo", "threshold": 5, "color": 3, "effect": "damage", "amount": 1}]},
+	"wand-of-water": {"name": "Wand of Water", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "stats": {"water_power": 2},
+		"text": "1 damage for Water combos of 5 or more. +2 Water power.",
+		"passives": [{"trigger": "element_combo", "threshold": 5, "color": 1, "effect": "damage", "amount": 1}]},
+	"breastplate-of-thorns": {"name": "Breastplate of Thorns", "slot": "chest", "rarity": "common", "price": 50, "only": "", "stats": {"thorns": 1}, "text": "Deals 1 damage to attackers when they hurt you.", "passives": []},
+	"fire-sword": {"name": "Fire Sword", "slot": "1h_weapon", "rarity": "common", "price": 55, "only": "warrior", "stats": {},
+		"text": "1 fire damage to a random enemy for every 5 red blocks cleared.",
+		"passives": [{"trigger": "element_blocks_cleared", "threshold": 5, "color": 0, "effect": "fire_damage", "amount": 1}]},
+	"frog-boots": {"name": "Frog Boots", "slot": "boots", "rarity": "common", "price": 45, "only": "", "stats": {}, "passives": [],
+		"text": "Active (E): Leap, dodging all attacks for 5 seconds. 120s cooldown.",
+		"active": {"name": "Leap", "kind": "dodge_all", "duration": 5.0, "cooldown": 120.0}},
+	"ring-of-purity": {"name": "Ring of Purity", "slot": "ring", "rarity": "common", "price": 45, "only": "", "stats": {},
+		"text": "+1 base mana from matches that clear garbage.",
+		"passives": [{"trigger": "garbage_cleared_match", "effect": "bonus_mana", "amount": 1}]},
+	"boots-of-growth": {"name": "Boots of Growth", "slot": "boots", "rarity": "common", "price": 50, "only": "", "stats": {"exp_bonus": 10}, "text": "Gain +10% experience.", "passives": []},
+	"ring-of-potions": {"name": "Ring of Potions", "slot": "ring", "rarity": "uncommon", "price": 70, "only": "", "stats": {},
+		"text": "Heals 5 HP when a potion is used.",
+		"passives": [{"trigger": "potion_use", "effect": "heal", "amount": 5}]},
+	"gnarled-fire-staff": {"name": "Gnarled Fire Staff", "slot": "2h_weapon", "rarity": "uncommon", "price": 60, "only": "wizard", "stats": {},
+		"text": "1 damage on combos of 5 or more; 2 extra if the combo included Fire.",
+		"passives": [{"trigger": "combo_with_fire", "threshold": 5, "effect": "damage", "amount": 1, "bonus": 2}]},
+	"relic-of-peace": {"name": "Relic of Peace", "slot": "trinket", "rarity": "uncommon", "price": 50, "only": "", "stats": {},
+		"text": "Once per fight, 10 damage to a random enemy when the board is down to a single row.",
+		"passives": [{"trigger": "single_row", "effect": "damage", "amount": 10, "once": true}]},
+	"unsquishable-breastplate": {"name": "Unsquishable Breastplate", "slot": "chest", "rarity": "uncommon", "price": 60, "only": "", "stats": {"squish_reduction": 50}, "text": "Halves the rate of ceiling squish damage.", "passives": []},
+	"necklace-of-regeneration": {"name": "Necklace of Regeneration", "slot": "trinket", "rarity": "uncommon", "price": 70, "only": "", "stats": {"heal_after_fight": 5}, "text": "Heals 5 HP after each fight.", "passives": []},
+	"spiked-helmet": {"name": "Spiked Helmet", "slot": "helmet", "rarity": "uncommon", "price": 70, "only": "", "stats": {"thorns": 1}, "text": "+1 thorns and doubles thorn damage.", "passives": []},
+	"alpha-crown": {"name": "Alpha Crown", "slot": "helmet", "rarity": "uncommon", "price": 65, "only": "", "stats": {"vitality": 2, "strength": 2, "dexterity": 2, "mana": 2, "speed": 2, "luck": 2}, "text": "Raises all stats by 2.", "passives": []},
+	"dire-axe": {"name": "Dire Axe", "slot": "2h_weapon", "rarity": "uncommon", "price": 85, "only": "warrior", "stats": {"crit_damage": 1.5}, "text": "Critical hits deal 1.5x damage.", "passives": []},
+	"mana-ring-of-3s": {"name": "Mana Ring of 3s", "slot": "ring", "rarity": "rare", "price": 90, "only": "", "stats": {},
+		"text": "Gives an extra mana when matching 3.",
+		"passives": [{"trigger": "match_3", "effect": "bonus_mana", "amount": 1}]},
+	"boots-of-quickening": {"name": "Boots of Quickening", "slot": "boots", "rarity": "rare", "price": 90, "only": "", "stats": {}, "passives": [],
+		"text": "Active (E): +60 Dexterity for 30 seconds. Once per fight.",
+		"active": {"name": "Quickening", "kind": "stat_boost", "stat": 2, "amount": 60, "duration": 30.0, "uses": 1}},
+	"rainbow-boots": {"name": "Rainbow Boots", "slot": "boots", "rarity": "rare", "price": 165, "only": "", "stats": {"rainbow": 30}, "text": "For the first 30 seconds of each fight, every match counts as all mana types.", "passives": []},
+	"concussive-hammer": {"name": "Concussive Hammer", "slot": "2h_weapon", "rarity": "rare", "price": 200, "only": "warrior", "stats": {"stun_chance": 1.5, "stun_damage": 1.5}, "text": "1.5x stun chance. Attacks that stun do 1.5x damage.", "passives": []},
+	"necklace-of-second-chances": {"name": "Necklace of Second Chances", "slot": "trinket", "rarity": "rare", "price": 180, "only": "", "stats": {},
+		"text": "Once per fight, prevent death and restore 10% max HP.",
+		"passives": [{"trigger": "would_die", "effect": "heal", "amount": 10, "once": true}]},
+	"breastplate-of-mana-burning": {"name": "Breastplate of Mana Burning", "slot": "chest", "rarity": "rare", "price": 200, "only": "wizard", "stats": {"mana_burn": 1}, "text": "Mana constantly drains. Spells require half mana.", "passives": []},
+	"staff-of-dreams-and-nightmares": {"name": "Staff of Dreams and Nightmares", "slot": "2h_weapon", "rarity": "heroic", "price": 300, "only": "wizard", "stats": {},
+		"text": "2 damage on combos of 5 or more. Sun or Moon matches grant mana of all colors.",
+		"passives": [{"trigger": "combo_score", "threshold": 5, "effect": "damage", "amount": 2}, {"trigger": "sun_moon_match", "effect": "all_mana", "amount": 1}]},
+}
+const STARTER_GEAR := ["gnarled-staff", "rusty-sword"]
+
+# Potion record: name, rarity, description, effect.
+const POTIONS := {
+	"health_potion": ["Health Potion", "common", "Heals 10 HP", {"heal": 10}],
+	"mana_potion": ["Mana Potion", "common", "+5 mana to the next match", {"mana": 5, "matches": 1}],
+	"time_potion": ["Time Potion", "common", "Slows board and enemies 50% for 20s", {"slow": 50, "duration": 20.0}],
+	"armor_potion": ["Armor Potion", "common", "5 armor for 30s", {"armor": 5, "duration": 30.0}],
+	"greater_health_potion": ["Greater Health Potion", "uncommon", "Heals 20 HP", {"heal": 20}],
+	"greater_mana_potion": ["Greater Mana Potion", "uncommon", "+5 mana for the next 2 matches", {"mana": 5, "matches": 2}],
+	"greater_time_potion": ["Greater Time Potion", "uncommon", "Slows board and enemies 60% for 30s", {"slow": 60, "duration": 30.0}],
+	"greater_armor_potion": ["Greater Armor Potion", "uncommon", "10 armor for 45s", {"armor": 10, "duration": 45.0}],
+	"rare_health_potion": ["Rare Health Potion", "rare", "Heals 40 HP", {"heal": 40}],
+	"rare_mana_potion": ["Rare Mana Potion", "rare", "+10 mana for the next 2 matches", {"mana": 10, "matches": 2}],
+	"rare_time_potion": ["Rare Time Potion", "rare", "Slows board and enemies 75% for 45s", {"slow": 75, "duration": 45.0}],
+	"rare_armor_potion": ["Rare Armor Potion", "rare", "15 armor for 90s", {"armor": 15, "duration": 90.0}],
+	"heroic_health_potion": ["Heroic Health Potion", "heroic", "Heals 60 HP", {"heal": 60}],
+	"heroic_mana_potion": ["Heroic Mana Potion", "heroic", "+10 to all mana for the next 2 matches", {"mana": 10, "matches": 2, "all": true}],
+	"heroic_time_potion": ["Heroic Time Potion", "heroic", "Stops board and enemies for 60s", {"slow": 100, "duration": 60.0}],
+	"heroic_armor_potion": ["Heroic Armor Potion", "heroic", "30 armor for 120s", {"armor": 30, "duration": 120.0}],
+}
+
+# Shrine record: name, description, weight, stat bonuses indexed like STAT_KEYS.
+const SHRINES := {
+	"luck": ["Shrine of Luck", "+20 Luck for the next 3 fights", 1.0, [0, 0, 0, 0, 0, 20]],
+	"vitality": ["Shrine of Vitality", "+10 Vitality for the next 3 fights", 1.0, [10, 0, 0, 0, 0, 0]],
+	"mana": ["Shrine of Mana", "+20 Mana for the next 3 fights", 1.0, [0, 0, 0, 20, 0, 0]],
+	"dexterity": ["Shrine of Dexterity", "+20 Dexterity for the next 3 fights", 1.0, [0, 0, 20, 0, 0, 0]],
+	"strength": ["Shrine of Strength", "+15 Strength for the next 3 fights", 1.0, [0, 15, 0, 0, 0, 0]],
+	"speed": ["Shrine of Speed", "+30 Speed for the next 3 fights", 1.0, [0, 0, 0, 0, 30, 0]],
+	"hero": ["Shrine of the Hero", "+5 to all stats for the next 3 fights", 0.3, [5, 5, 5, 5, 5, 5]],
+}
+
+const EVENTS := [
+	{"id": "water-mirage", "name": "Water Mirage", "region": 1,
+		"text": "You see what looks like a spring in the middle of the desert.",
+		"choices": [
+			{"label": "Check it out", "text": "The spring vanishes into a blue gem. Gain 200 gold, but deal 25% less damage next fight.",
+				"gold": 200, "effects": [{"type": "damage_reduction", "value": 0.75, "fights": 1}]},
+			{"label": "Ignore it", "text": "You harvest water from a cactus. Gain +3 Water element level, but lose 4 speed next fight.",
+				"element": [1, 3], "effects": [{"type": "speed_reduction", "value": 4, "fights": 1}]},
+		]},
+]
+
+const BONUS_GARBAGE := {
+	"shadow": Vector2i(8, 1), "flameo": Vector2i(8, 1), "mantis": Vector2i(8, 1), "blob": Vector2i(8, 1), "utahraptor": Vector2i(8, 1),
+	"magma_snake": Vector2i(8, 1), "velociraptor": Vector2i(8, 1), "goblin_boss": Vector2i(8, 2), "giant": Vector2i(8, 2),
+	"giant_worm": Vector2i(8, 2), "bull": Vector2i(8, 3), "trex": Vector2i(8, 3),
 }
 
 # Enemy record: name, HP, difficulty, XP, gold, art, attack records.
@@ -67,30 +188,115 @@ const ENEMIES := {
 }
 
 const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_ant": 3}
-const WIZARD := [
-	["Fireball", 7.0, {0: 3, 3: 3}, "Hurl fire at the selected enemy."],
-	["Leaf Shield", 10.0, {2: 3, 4: 3}, "Gain armor. Wind matches extend the shield."],
-	["Cleanse", 25.0, {1: 3, 5: 3}, "Remove status effects and protect against new ones."],
-	["Lightning Ball", 30.0, {3: 5, 4: 3}, "Strike all enemies; Sun matches call more lightning."],
-	["Fire Storm", 35.0, {0: 5, 4: 4}, "Fire matches deal damage to all enemies."],
-	["Void Out", 28.0, {5: 5}, "Erase the cursor row, then resolve falling chains."],
-	["Slow", 60.0, {1: 5, 5: 5}, "Slow enemy charges and board rise for 30 seconds."],
-	["Rainbow Blast", 120.0, {0: 4, 1: 4, 2: 4, 3: 4, 4: 4, 5: 4}, "Six elemental hits across random enemies."],
-	["Brambles", 25.0, {2: 5}, "Return damage to attackers."],
-	["Storm", 35.0, {1: 5, 4: 4}, "Hit all enemies and recolor blocks to Water."],
-	["Hydro Cannon", 40.0, {1: 5}, "Spend all Water for a stronger hit."],
-	["Magic Missile", 22.0, {5: 4}, "Random hits scale with Moon blocks on the board."],
-]
-const WARRIOR := [
-	["Slash", 40.0, {}, "Strike for 2 plus double Power."],
-	["Concussion", 60.0, {}, "Strike for 1 with triple Stun chance."],
-	["Wild Strike", 70.0, {}, "Strike all enemies with triple Crit chance; costs 2 HP."],
-	["Shield Bash", 60.0, {}, "Attack using Power and Shield without spending Power."],
-	["Riposte", 60.0, {}, "Add Power to counters for 60 seconds."],
-	["Energize", 120.0, {}, "Increase meter caps and stop decay for 60 seconds."],
-	["Barricade", 90.0, {}, "Reverse rising pressure and prevent ceiling damage."],
-]
+# Wizard spell record: name, mana costs by color, upgrade id. Formulas live in spell_* helpers.
+const SPELLS := {
+	"fireball": ["Fireball", {0: 3, 3: 3}, "fireball-2"],
+	"fireball-2": ["Fireball lv 2", {0: 4, 3: 4}, ""],
+	"leaf-shield": ["Leaf Shield", {2: 3, 4: 3}, "leaf-shield-2"],
+	"leaf-shield-2": ["Leaf Shield lv 2", {2: 4, 4: 4}, ""],
+	"cleanse": ["Cleanse", {1: 4, 5: 3}, "cleanse-2"],
+	"cleanse-2": ["Cleanse lv 2", {1: 7, 5: 3}, ""],
+	"lightning-ball": ["Lightning Ball", {3: 5, 4: 3}, "lightning-ball-2"],
+	"lightning-ball-2": ["Lightning Ball lv 2", {3: 7, 4: 5}, ""],
+	"fire-storm": ["Fire Storm", {0: 5, 4: 3}, "fire-storm-2"],
+	"fire-storm-2": ["Fire Storm lv 2", {0: 5, 4: 5}, ""],
+	"void-out": ["Void Out", {5: 5}, "void-out-2"],
+	"void-out-2": ["Void Out lv 2", {5: 7}, ""],
+	"slow": ["Slow", {5: 5}, "slow-2"],
+	"slow-2": ["Slow lv 2", {5: 7}, ""],
+	"rainbow-blast": ["Rainbow Blast", {0: 3, 1: 3, 2: 3, 3: 3, 4: 3, 5: 3}, "rainbow-blast-2"],
+	"rainbow-blast-2": ["Rainbow Blast lv 2", {0: 4, 1: 4, 2: 4, 3: 4, 4: 4, 5: 4}, ""],
+}
+const STARTING_SPELLS := ["fireball", "leaf-shield"]
+const LEARNABLE_SPELLS := ["cleanse", "lightning-ball", "fire-storm", "void-out", "slow", "rainbow-blast"]
 
+# Warrior skill record: name, cooldown seconds, upgrade id, description, flags.
+const SKILLS := {
+	"slash": ["Slash", 40.0, "slash-2", "Deals 2 damage. Attack Power bonus is doubled.", {"base": 2, "power_mult": 2}],
+	"slash-2": ["Slash lv 2", 40.0, "", "Deals 2 damage. Attack Power bonus is doubled and the Crit meter is added.", {"base": 2, "power_mult": 2, "add_crit": true}],
+	"concussion": ["Concussion", 60.0, "concussion-2", "Deals 1 damage with 3x stun chance.", {"base": 1, "stun_mult": 3}],
+	"concussion-2": ["Concussion lv 2", 60.0, "", "Deals 1 damage with 3x stun chance. Stuns last twice as long.", {"base": 1, "stun_mult": 3, "stun_time": 2}],
+	"wild-strike": ["Wild Strike", 70.0, "wild-strike-2", "Deals 1 damage to ALL enemies but costs 2 HP. 3x crit chance.", {"base": 1, "self": 2, "crit_mult": 3, "all": true}],
+	"wild-strike-2": ["Wild Strike lv 2", 70.0, "", "Deals 1 damage to ALL enemies but costs 2 HP. 3x crit chance. Spends all armor as extra damage.", {"base": 1, "self": 2, "crit_mult": 3, "all": true, "armor": true}],
+	"shield-bash": ["Shield Bash", 60.0, "shield-bash-2", "Deals 2 damage plus Power, Shield and equipment defense. Power is not spent.", {"base": 2, "bash": true, "keep_power": true}],
+	"shield-bash-2": ["Shield Bash lv 2", 60.0, "", "Deals 2 damage plus Power, Shield and defense, which also add stun chance. Power and Stun are not spent.", {"base": 2, "bash": true, "keep_power": true, "bash_stun": true, "keep_stun": true}],
+	"riposte": ["Riposte", 60.0, "riposte-2", "For 60s, Attack Power is added to counterattacks.", {"buff": 60.0}],
+	"riposte-2": ["Riposte lv 2", 60.0, "", "For 60s, Attack Power is added to counterattacks, and counters spend no meters.", {"buff": 60.0, "keep": true}],
+	"energize": ["Energize", 120.0, "energize-2", "For 60s, meters stop draining and their max rises by 20%.", {"buff": 60.0, "energize": 1.2}],
+	"energize-2": ["Energize lv 2", 120.0, "", "For 60s, meters stop draining and their max rises by 50%.", {"buff": 60.0, "energize": 1.5}],
+}
+const STARTING_SKILLS := ["slash", "concussion", "wild-strike"]
+const LEARNABLE_SKILLS := ["shield-bash", "riposte", "energize"]
+
+
+static func speed_reduction(speed: float) -> float:
+	var value := maxf(0.0, speed)
+	return minf(100.0, minf(value, 50.0) + clampf(value - 50.0, 0.0, 50.0) * 0.5 + maxf(value - 100.0, 0.0) * 0.2)
+
+
+static func cooldown(base: float, speed: float, minimum := 0.0) -> float:
+	return maxf(minimum, roundf(base * 1000.0 * (1.0 - speed_reduction(speed) / 100.0)) / 1000.0)
+
+
+static func _scaled(base: float, level: int, threshold: int, floor_value: float, after: float) -> float:
+	var value := base - (level - 3) if level <= threshold else after - floorf((level - threshold) * 0.3)
+	return maxf(floor_value, value)
+
+
+static func spell_cooldown(id: String, levels: Array) -> float:
+	match id.trim_suffix("-2"):
+		"fireball":
+			return 7.0 if id.ends_with("-2") else ceilf(20.0 / maxi(1, levels[3]))
+		"leaf-shield":
+			return 10.0
+		"cleanse":
+			return _scaled(25, levels[5], 18, 5, 10)
+		"lightning-ball":
+			return _scaled(30, levels[4], 23, 5, 10)
+		"fire-storm":
+			return _scaled(60, levels[4], 33, 15, 30)
+		"void-out":
+			return maxf(7.0, 30.0 - floorf((levels[5] - 3) / 2.0))
+		"slow":
+			return 60.0
+	return 120.0
+
+
+static func spell_text(id: String, levels: Array) -> String:
+	var cd := spell_cooldown(id, levels)
+	match id:
+		"fireball":
+			return "Deals %d fire damage. %ds cooldown (Sun lowers it)." % [levels[0], cd]
+		"fireball-2":
+			return "Deals 5 fire damage; 50% chance to burn for 15s. Fire matches extend burning 3s."
+		"leaf-shield":
+			return "%d armor for %ds. Wind matches extend it by %ds." % [levels[2], 7 * levels[4], levels[4]]
+		"leaf-shield-2":
+			return "%d armor for %ds; Wind matches add 3s. Attackers take 2 damage." % [levels[2], 7 * levels[4]]
+		"cleanse":
+			return "Immune to negative effects for %ds. %ds cooldown." % [25 + levels[1] - 3, cd]
+		"cleanse-2":
+			return "Immune for %ds; heal 1 HP per Water block cleared. %ds cooldown." % [25 + levels[1] - 3, cd]
+		"lightning-ball":
+			var damage: int = 5 + levels[3] - 3
+			return "%d damage to all. For 10s Sun matches strike a random enemy for %d (2x). %ds cooldown." % [damage, ceili(damage / 2.0), cd]
+		"lightning-ball-2":
+			return "%d damage to all. For 10s Sun matches strike ALL enemies for 3 (3x). %ds cooldown." % [5 + levels[3] - 3, cd]
+		"fire-storm", "fire-storm-2":
+			var which := "Fire" if id == "fire-storm" else "Fire or Wind"
+			return "For %ds, %s blocks cleared deal 1 damage each to all enemies. %ds cooldown." % [30 + (levels[0] - 3) * 2, which, cd]
+		"void-out":
+			return "Erase the cursor row. Falling matches start at a 2x combo. %ds cooldown." % cd
+		"void-out-2":
+			return "Erase the cursor row and gain 2 Moon mana per Moon block erased. %ds cooldown." % cd
+		"slow":
+			return "Slows board rising and enemy attacks by 50% for 30s."
+		"slow-2":
+			return "Stops board rising and enemy attacks for 30s."
+		"rainbow-blast", "rainbow-blast-2":
+			var base := 2 if id == "rainbow-blast" else 3
+			return "Six elemental hits on random enemies for %d + half each element level." % base
+	return ""
 
 static func encounter(id: String) -> Array:
 	if id == "spider_wolf":

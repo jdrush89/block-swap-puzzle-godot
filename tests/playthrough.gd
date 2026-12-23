@@ -87,8 +87,8 @@ func _run() -> void:
 	for i in 190:
 		if game.scene != "battle":
 			break
-		if game.battle.party[0].hp <= 12 and game.route.potions > 0:
-			_key(KEY_5)
+		if game.battle.party[0].hp <= 12 and not game.battle.potions.is_empty():
+			_key(KEY_Z)
 		if game.battle.can_cast(0):
 			_key(KEY_1)
 			_tick(1)
@@ -117,11 +117,30 @@ func _run() -> void:
 	_check(paused_once, "Observed a real match before checking pause")
 	_check(game.scene == "victory", "First encounter can be won with actual matches and Fireball (%s at %.1fs, mana %s, enemies %s)" % [game.scene, game.battle.time, game.battle.resources[0], game.battle.living().map(func(e: Dictionary) -> int: return e.hp)])
 	if game.scene == "victory":
+		_check(not game.steps.is_empty() and game.steps[0].kind == "loot", "Victory offers an equipment choice")
 		await _shot("05-victory.png")
-		_key(KEY_1)
+		var guard := 0
+		while not game.steps.is_empty() and guard < 20:
+			guard += 1
+			var step: Dictionary = game.steps[0]
+			match step.kind:
+				"level":
+					game._choose_color(0)
+				"learn":
+					game._choose_learn(step.options[0])
+				"loot":
+					game._choose_loot(step.items[0])
+				"assign":
+					game._assign(0)
+				"potion":
+					game._swap_potion(-1)
 		_key(KEY_ENTER)
 		saved = Route.restore()
-		_check(game.scene == "map" and saved != null and saved.column == 1 and saved.gold > 0 and saved.party[0].gear.get("weapon") == "oak", "Victory rewards advance and persist on the route")
+		_check(game.scene == "map" and saved != null and saved.column == 1 and saved.gold > 0 and saved.party[0].inventory.size() + Battle.equipped(saved.party[0]).size() >= 2, "Victory rewards advance and persist on the route")
+		game.paused = true
+		game.pause_tab = "Gear"
+		await _shot("07-gear.png")
+		game.paused = false
 
 	game.difficulty = 2
 	game.practice = true
@@ -144,6 +163,46 @@ func _run() -> void:
 	game._start_battle("wolf", 93)
 	_tick(60)
 	_check(previous != game.battle and is_equal_approx(game.battle.time, 1.0), "Replacing a fight discards its pending state")
+
+	game.practice = false
+	game.route = Route.new(11, 2)
+	game.route.recruit()
+	game.route.gold = 400
+	game.node = {"kind": "Shop", "region": 0, "pack": []}
+	game._open_service()
+	_check(game.scene == "service" and game.service.stock.size() == 6, "Shop stocks three commons, an uncommon, a rare and a potion")
+	await _shot("08-shop.png")
+	var gold: int = game.route.gold
+	game._buy(game.service.stock.size() - 1)
+	_check(game.route.gold == gold - Data.POTION_PRICE and game.route.potions.size() == 1, "Shop sells potions")
+	game.node = {"kind": "Blacksmith", "region": 0, "pack": []}
+	game._open_service()
+	game._forge(1, "weapon1")
+	_check(game.service.has("result") and Data.EQUIPMENT[game.service.result].rarity == "uncommon", "Blacksmith forges the next rarity")
+	await _shot("09-blacksmith.png")
+	game._take_forged(true)
+	game.node = {"kind": "Event", "region": 1, "pack": []}
+	game._open_service()
+	await _shot("10-event.png")
+
+	game.route.defeated = ["wolf", "trex", "golem", "giant", "sprite"]
+	game._start_bonus()
+	_tick(150)
+	var bonus_swaps := 0
+	for i in 60:
+		if game.scene != "battle":
+			break
+		var bonus_hint := game.battle.board.match_hint([], true)
+		if bonus_hint.x >= 0:
+			_swap_hint(bonus_hint)
+			bonus_swaps += 1
+			if bonus_swaps == 3:
+				_tick(20)
+				await _shot("11-bonus.png")
+		_tick(70)
+	_tick(3000)
+	_check(game.scene == "bonus" and game.battle.bonus_mana.max() > 0, "Bonus round ends on its timer and tallies mana")
+	await _shot("12-bonus-complete.png")
 	Route.erase_save()
 	print("Godot playthrough: %d clear-producing swaps attempted, %d failures." % [swaps, failures])
 	quit(0 if failures == 0 else 1)
