@@ -806,6 +806,8 @@ func _draw_battle() -> void:
 		art.text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, Art.INK if selected else Art.MUTED, true, true)
 		var rect := Rect2(x, y + 18, s, s)
 		art.portrait(rect, definition[5], definition[0], Color("#eb5366") if selected else Art.BORDER, _pose(enemy.hp, enemy.hurt > battle.time))
+		if enemy.armor > 0 and enemy.armor_until > battle.time:
+			_armor_badge(rect.end - Vector2(14, 14), minf(1.0, (enemy.armor_until - battle.time) / 20.0), enemy.armor, multiple)
 		_bar(Rect2(x, y + s + 26, s, 9), float(enemy.hp) / enemy.max_hp, Color("#ff3057"))
 		art.text("%d / %d HP" % [enemy.hp, enemy.max_hp], Vector2(x + s * 0.5, y + s + 51), 11, Art.INK, true, false, true)
 		var charge: float = enemy.charge / enemy.attack[1]
@@ -888,7 +890,7 @@ func _draw_field(glyphs: Array) -> void:
 			var screen_top := _screen_rect().position.y
 			rect = rect.intersection(Rect2(FIELD.position.x + 3, screen_top, FIELD.size.x - 6, FIELD.end.y - 3 - screen_top))
 		else:
-			if p.y == 0:
+			if p.y == 0 and board._settled(board.grid[p.y][p.x]):
 				rect = _squash_top(rect, squish)
 			rect = rect.intersection(FIELD.grow(-3))
 		if rect.has_area():
@@ -899,7 +901,7 @@ func _draw_field(glyphs: Array) -> void:
 				fill = fill.lerp(Color.WHITE, flash if piece.converting.index == 0 else 0.12)
 			art.box(rect, fill, 7, color.lightened(0.25), 2)
 			var mark_rect := rect
-			if p.y == 0 and squish > 0.0 and hidden == 0:
+			if p.y == 0 and squish > 0.0 and hidden == 0 and board._settled(board.grid[p.y][p.x]):
 				# Pressed top row: a squashed band (with a crease on taller pieces), like the blocks beside it.
 				var band := Rect2(rect.position, Vector2(rect.size.x, (TILE - 4.0) * squish)).grow(-3.0)
 				art.box(band, fill.lightened(0.16), 5)
@@ -920,7 +922,7 @@ func _draw_field(glyphs: Array) -> void:
 					shift.x = -TILE * block.slide * block.motion / 0.09
 			var p := origin + Vector2(x, y) * TILE + shift
 			var raw := _landing(Rect2(p, Vector2.ONE * (TILE - 4)), block.get("land", 0.0))
-			if y == 0:
+			if y == 0 and board._settled(block):
 				raw = _squash_top(raw, squish)
 			var rect := raw.intersection(FIELD.grow(-3))
 			if not rect.has_area():
@@ -962,6 +964,17 @@ func _draw_field(glyphs: Array) -> void:
 	if battle.squished():
 		art.box(FIELD, Color.TRANSPARENT, 14, Color("#ff4867"), 2)
 		art.text("CEILING PRESSURE", Vector2(FIELD.get_center().x, FIELD.position.y + 23), 12, Color("#ff8395"), true, true)
+
+
+# Temporary enemy armor (Armadillo's Curl): shield with a ring that drains as it wears off.
+func _armor_badge(center: Vector2, left: float, amount: int, small: bool) -> void:
+	var radius := 11.0 if small else 15.0
+	draw_circle(center, radius + 2.0, Color("#10182a"))
+	draw_arc(center, radius, 0.0, TAU, 32, Color("#253247"), 3.0, true)
+	draw_arc(center, radius, -PI / 2.0, -PI / 2.0 + TAU * left, 32, Color("#4ea4ff"), 3.0, true)
+	var w := radius * 0.62
+	draw_colored_polygon(PackedVector2Array([center + Vector2(-w, -w * 1.1), center + Vector2(w, -w * 1.1), center + Vector2(w, 0.1 * w), center + Vector2(0, w * 1.2), center + Vector2(-w, 0.1 * w)]), Color("#6fb6ff"))
+	art.text(str(amount), center + Vector2(0, w * 0.45), 9 if small else 11, Color("#0d1f3a"), true, true)
 
 
 # Top-out squish: the top row is pressed down by the ceiling. Garbage squashes only its top row,
