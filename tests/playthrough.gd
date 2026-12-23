@@ -198,6 +198,17 @@ func _run() -> void:
 	_check(game.battle.enemies[0].hp < hp, "Warrior keyboard skill hits selected enemy")
 	_tick(24)
 	await _shot("06-warrior.png")
+	game._start_battle("golem", 61)
+	var board: RefCounted = game.battle.board
+	board.add_garbage(4, 1, "normal", "wolf")
+	board.add_garbage(3, 1, "poison", "bat")
+	board.add_garbage(8, 2, "normal", "goblin_boss")
+	board.add_garbage(3, 1, "confusion", "imp")
+	board.add_garbage(4, 1, "tough", "golem")
+	_tick(160)
+	var sources: Array = board.garbage.values().map(func(piece: Dictionary) -> String: return piece.source)
+	_check(["wolf", "bat", "goblin_boss", "imp", "golem"].all(func(id: String) -> bool: return id in sources), "Landed garbage keeps each sender's symbol")
+	await _shot("13-garbage-symbols.png")
 	var previous := game.battle
 	game._start_battle("wolf", 93)
 	_tick(60)

@@ -223,7 +223,7 @@ func _init(pack: Array, combat_party: Array, mode: int, seed_value: int, elite_s
 		bonus = true
 		var sizes := []
 		for id: String in options.bonus:
-			sizes.append(Data.BONUS_GARBAGE.get(id, Vector2i(4, 1)))
+			sizes.append([Data.BONUS_GARBAGE.get(id, Vector2i(4, 1)), id])
 		board.setup_bonus(sizes)
 		bonus_total = maxf(Data.BONUS_SECONDS_PER_ENEMY, options.bonus.size() * Data.BONUS_SECONDS_PER_ENEMY)
 		bonus_time = bonus_total
@@ -329,7 +329,7 @@ func _on_garbage_removed(kind: String) -> void:
 func _on_row() -> void:
 	raised += 1
 	if raised >= next_chest and not bonus:
-		board.add_garbage(2, 2, "chest")
+		board.add_garbage(2, 2, "chest", "chest")
 		next_chest += 12
 
 
@@ -480,7 +480,7 @@ func _on_chain_end(_chain: int) -> void:
 				enemy.matches += chain_waves
 				while enemy.matches >= 3:
 					enemy.matches -= 3
-					board.add_garbage(8, 1)
+					board.add_garbage(8, 1, "normal", "shaman")
 		if board.filled_rows() == 1:
 			for entry: Dictionary in equipped(party[active]):
 				for passive: Dictionary in Data.EQUIPMENT[entry.id].passives:
@@ -605,6 +605,7 @@ func _attack(enemy: Dictionary) -> void:
 	var parameter: int = attack[4] if attack.size() > 4 else 0
 	var magic := false
 	var hits := damage > 0
+	board.attacker = enemy.id
 	_tell("%s  /  %s" % [Data.ENEMIES[enemy.id][0], attack[0]])
 	match attack[2]:
 		"damage":
@@ -659,7 +660,7 @@ func _attack(enemy: Dictionary) -> void:
 		"blight":
 			board.mark_color("ignite", [0, 5])
 		"graveyard":
-			board.pending_hazards.append(board.replace_bottom_with_bone)
+			board.pending_hazards.append(board.replace_bottom_with_bone.bind(enemy.id))
 		"egg":
 			board.add_garbage(2, 2, "egg")
 		"web":
@@ -1084,4 +1085,5 @@ func advance(fast: bool, switching: bool) -> void:
 			enemy.charge += STEP * speed
 			if enemy.charge + 0.00001 >= enemy.attack[1]:
 				_attack(enemy)
+				board.attacker = ""
 	_check_victory()
