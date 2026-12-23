@@ -602,7 +602,7 @@ func _garbage(kind := "normal", rows := 0) -> void:
 
 # Blocks pressed against the ceiling, or garbage stuck above it.
 func squished() -> bool:
-	return not bonus and (board.top_occupied() or board.overflow_rows() > 0)
+	return not bonus and (board.pressed() or board.settled_overflow() > 0)
 
 
 func _attack(enemy: Dictionary) -> void:
@@ -1063,7 +1063,7 @@ func advance(fast: bool, switching: bool) -> void:
 	squish_time = squish_time + STEP if squished() else 0.0
 	if squished() and not board.busy():
 		var interval := 0.5 * 100.0 / maxf(1.0, 100.0 - gear_value(party[active], "squish_reduction"))
-		interval *= maxf(0.1, 1.0 - 0.2 * board.overflow_rows())
+		interval *= maxf(0.1, 1.0 - 0.2 * board.settled_overflow())
 		pressure += STEP
 		if pressure >= interval:
 			pressure -= interval

@@ -509,6 +509,45 @@ func _systems() -> void:
 	check(squashed_block.position.y > 6.0 and is_equal_approx(squashed_garbage.position.y, squashed_block.position.y) and squashed_garbage.end.y == garbage_rect.end.y, "Garbage squashes its top row by the same amount as blocks and keeps its bottom edge")
 	check(Game._squash_top(garbage_rect, 0.0) == garbage_rect, "No squash when the stack is not pressed against the ceiling")
 
+	# Garbage hanging or falling in from the top is not pressed against the ceiling (Armadillo's Curl).
+	battle = Battle.new(["armadillo"], [Battle.character(0, 2)], 2, 3)
+	var curl_hp: int = battle.party[0].hp
+	battle.enemies[0].charge = battle.enemies[0].attack[1] - 0.02
+	var spawned := false
+	var spawn_squish := false
+	var landed_at := -1
+	for i in 90:
+		battle.advance(false, false)
+		if not battle.board.garbage.is_empty():
+			spawned = true
+			spawn_squish = spawn_squish or battle.squished()
+			var curl_piece: Dictionary = battle.board.garbage.values()[0]
+			if landed_at < 0 and curl_piece.cells[0].y > 0 and not curl_piece.has("fall") and not curl_piece.has("hang"):
+				landed_at = i
+	check(spawned and not spawn_squish and battle.squish_time == 0.0 and battle.party[0].hp == curl_hp, "Curl's garbage spawning at the top never squishes or flashes ceiling pressure")
+	check(landed_at > 0 and battle.enemies[0].armor_until > battle.time, "Curl's garbage keeps dropping and lands while the Armadillo gains armor")
+	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	battle.enemies[0].charge = -9999.0
+	battle.board.garbage.clear()
+	for y in Board.PLAYABLE:
+		for x in Board.COLS:
+			battle.board.grid[y][x] = battle.board._block((x + y * 2 + (y % 2) * 3) % 6) if y >= 3 else null
+	battle.board.add_garbage(8, 5, "normal", "golem")
+	battle.advance(false, false)
+	var overflow_piece: Dictionary = battle.board.garbage.values()[0]
+	check(overflow_piece.overflow == 2 and battle.squished(), "Overflowing garbage resting on the stack squishes")
+	for y in range(3, 6):
+		for x in Board.COLS:
+			battle.board.grid[y][x] = null
+	var falling_squish := false
+	var fell := false
+	for i in 40:
+		battle.advance(false, false)
+		if overflow_piece.has("hang") or overflow_piece.has("fall"):
+			fell = true
+			falling_squish = falling_squish or battle.squished()
+	check(fell and not falling_squish and overflow_piece.overflow == 0 and not battle.squished(), "Overflowing garbage does not squish while it falls into view")
+
 	battle = Battle.new([], [Battle.character(0, 2)], 2, 3, 1.0, {"bonus": ["wolf", "trex"]})
 	check(battle.bonus_total == 14.0 and battle.living().is_empty() and battle.board.queued.size() == 2, "Bonus round places trophies and sets 7s per foe")
 	check(battle.board.queued[1].width == 8 and battle.board.queued[1].height == 3, "T-Rex trophy is 8x3 garbage")

@@ -587,6 +587,32 @@ func top_occupied(rows := 1) -> bool:
 	return false
 
 
+# Pressed against the ceiling: something settled sits in the top row. Garbage or blocks still
+# hanging or dropping in from above the board do not count until they come to rest.
+func pressed() -> bool:
+	for entry: Variant in grid[0]:
+		if entry != null and _settled(entry):
+			return true
+	return false
+
+
+# Overflow rows that are stuck above the board (not those still falling into view).
+func settled_overflow() -> int:
+	var rows := blocked_rows
+	for id: int in garbage:
+		var piece: Dictionary = garbage[id]
+		if piece.get("overflow", 0) > 0 and not piece.has("hang") and not piece.has("fall") and _supported(id):
+			rows += piece.overflow
+	return rows
+
+
+func _settled(entry: Dictionary) -> bool:
+	if entry.has("piece"):
+		var piece: Dictionary = garbage.get(entry.piece, {})
+		return not piece.is_empty() and not piece.has("hang") and not piece.has("fall") and _supported(entry.piece)
+	return not entry.has("hang") and not entry.has("fall")
+
+
 func busy() -> bool:
 	return not waves.is_empty() or _moving()
 
