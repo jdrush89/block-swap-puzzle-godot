@@ -875,27 +875,30 @@ func _draw_field(glyphs: Array) -> void:
 		var piece: Dictionary = board.garbage[id]
 		var p: Vector2i = piece.cells[0]
 		var end: Vector2i = piece.cells.back()
-		var drop := float(board.cell(p).get("motion", 0.0)) / 0.1 if board.cell(p).get("drop", false) else 0.0
-		var rect := Rect2(origin + Vector2(p) * TILE - Vector2(0, drop * TILE), Vector2(end - p + Vector2i.ONE) * TILE - Vector2(4, 4))
+		var drop: float = piece.get("fall", 0.0) if not reduce_motion else 0.0
+		var rect := _landing(Rect2(origin + Vector2(p) * TILE + Vector2(0, drop * TILE), Vector2(end - p + Vector2i.ONE) * TILE - Vector2(4, 4)), piece.get("land", 0.0))
 		rect = rect.intersection(FIELD.grow(-3))
 		if rect.has_area():
 			var color: Color = {"poison": Color("#507d39"), "tough": Color("#676580"), "confusion": Color("#8c5159"), "sand": Color("#b9965a"), "fire": Color("#a44f35"), "slime": Color("#609948"), "egg": Color("#a0809f"), "chest": Color("#cc914a"), "trick": Color("#6f40a6"), "bone": Color("#8a8295")}.get(piece.kind, Color("#5c5b77"))
-			art.box(rect, color.darkened(0.29), 7, color.lightened(0.25), 2)
-			if rect.size.y > 21:
+			var fill := color.darkened(0.29)
+			if piece.has("converting"):
+				var flash: float = 0.6 if reduce_motion else 0.35 + 0.35 * sin(duration * 30.0)
+				fill = fill.lerp(Color.WHITE, flash if piece.converting.index == 0 else 0.12)
+			art.box(rect, fill, 7, color.lightened(0.25), 2)
+			if rect.size.y > 21 and not piece.has("converting"):
 				_garbage_mark(piece, rect, color.darkened(0.29))
 	for y in Board.ROWS:
 		for x in Board.COLS:
 			var block: Variant = board.grid[y][x]
-			if block == null or block.has("piece"):
+			if block == null or block.has("piece") or block.has("popped"):
 				continue
 			var shift := Vector2.ZERO
-			if not reduce_motion and block.has("motion"):
-				if block.get("drop", false):
-					shift.y = -TILE * block.motion / 0.1
-				elif block.has("slide"):
+			if not reduce_motion:
+				shift.y = TILE * block.get("fall", 0.0)
+				if block.has("motion") and block.has("slide"):
 					shift.x = -TILE * block.slide * block.motion / 0.09
 			var p := origin + Vector2(x, y) * TILE + shift
-			var raw := Rect2(p, Vector2.ONE * (TILE - 4))
+			var raw := _landing(Rect2(p, Vector2.ONE * (TILE - 4)), block.get("land", 0.0))
 			var rect := raw.intersection(FIELD.grow(-3))
 			if not rect.has_area():
 				continue
@@ -904,6 +907,8 @@ func _draw_field(glyphs: Array) -> void:
 				color = Color("#c39962")
 			if block.has("claimed"):
 				color = color.lerp(Color.WHITE, 0.55 if reduce_motion else snappedf(0.5 + 0.28 * sin(duration * 27.0), 0.05))
+			elif block.has("pending"):
+				color = color.lerp(Color.WHITE, 0.25)
 			if y == Board.PLAYABLE:
 				color = color.darkened(0.68)
 			art.box(rect, color.darkened(0.24), 7, color.lightened(0.13))
@@ -927,6 +932,14 @@ func _draw_field(glyphs: Array) -> void:
 	if (board.top_occupied() or board.overflow) and not battle.bonus:
 		art.box(FIELD, Color.TRANSPARENT, 14, Color("#ff4867"), 2)
 		art.text("CEILING PRESSURE", Vector2(FIELD.get_center().x, FIELD.position.y + 23), 12, Color("#ff8395"), true, true)
+
+
+# Landing squash: the block briefly flattens against what it landed on.
+func _landing(rect: Rect2, land: float) -> Rect2:
+	if land <= 0.0 or reduce_motion:
+		return rect
+	var squash := 0.14 * sin(PI * (1.0 - land / Board.LAND_TIME))
+	return Rect2(rect.position.x - rect.size.x * squash * 0.25, rect.end.y - rect.size.y * (1.0 - squash), rect.size.x * (1.0 + squash * 0.5), rect.size.y * (1.0 - squash))
 
 
 func _draw_library() -> void:
