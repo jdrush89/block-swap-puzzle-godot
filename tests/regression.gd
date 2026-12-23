@@ -4,6 +4,7 @@ const Board = preload("res://board.gd")
 const Battle = preload("res://battle.gd")
 const Data = preload("res://catalog.gd")
 const Route = preload("res://route.gd")
+const Symbols = preload("res://symbols.gd")
 
 var failures := 0
 
@@ -115,7 +116,18 @@ func _initialize() -> void:
 	battle._attack(battle.enemies[0])
 	for i in 100:
 		battle.advance(false, false)
-	check(battle.board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "tough" and piece.hits == 2), "Boulder resolves into two-hit garbage")
+	check(battle.board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "tough" and piece.hits == 2 and piece.source == "golem"), "Boulder resolves into two-hit garbage marked with the Golem")
+
+	check(Data.ENEMIES.keys().all(func(id: String) -> bool: return Symbols.has(id)), "Every enemy has a garbage symbol")
+	battle = Battle.new(["shaman"], [Battle.character(0, 2)], 2, 4)
+	battle.board.attacker = ""
+	battle.living()[0].matches = 2
+	_wave(battle, [3, 0, 0, 0, 0, 0])
+	battle._on_chain_end(1)
+	check(battle.board.queued.size() == 1 and battle.board.queued[0].source == "shaman", "Shaman chain garbage carries the Shaman symbol")
+	var bones := empty_board()
+	bones.replace_bottom_with_bone("bone_dragon")
+	check(not bones.garbage.is_empty() and bones.garbage.values().all(func(piece: Dictionary) -> bool: return piece.source == "bone_dragon"), "Graveyard bones carry their sender")
 
 	check(Data.ENEMIES.size() == 35, "All 35 source enemy definitions are available")
 	for id: String in Data.ENEMIES:
@@ -323,6 +335,7 @@ func _systems() -> void:
 	battle = Battle.new([], [Battle.character(0, 2)], 2, 3, 1.0, {"bonus": ["wolf", "trex"]})
 	check(battle.bonus_total == 14.0 and battle.living().is_empty() and battle.board.queued.size() == 2, "Bonus round places trophies and sets 7s per foe")
 	check(battle.board.queued[1].width == 8 and battle.board.queued[1].height == 3, "T-Rex trophy is 8x3 garbage")
+	check(battle.board.queued.map(func(entry: Dictionary) -> String: return entry.source) == ["wolf", "trex"], "Bonus trophies show the defeated enemy's symbol")
 	battle._player_damage(50, true)
 	check(battle.party[0].hp == 30, "No damage during the bonus round")
 	_wave(battle, [3, 0, 0, 0, 0, 0])

@@ -24,6 +24,8 @@ var falling := 0.0
 var overflow := false
 var queued: Array = []
 var pending_hazards: Array[Callable] = []
+# Enemy whose attack is resolving; garbage queued meanwhile shows its symbol.
+var attacker := ""
 var wave_hit_garbage := false
 
 
@@ -223,8 +225,8 @@ func match_hint(preferred := [], allow_setup := false) -> Vector2i:
 	return best
 
 
-func add_garbage(width: int, height: int, kind := "normal") -> void:
-	queued.append({"width": width, "height": height, "kind": kind, "x": rng.randi_range(0, COLS - width)})
+func add_garbage(width: int, height: int, kind := "normal", source := "") -> void:
+	queued.append({"width": width, "height": height, "kind": kind, "source": source if not source.is_empty() else attacker, "x": rng.randi_range(0, COLS - width)})
 
 
 func _place_garbage() -> void:
@@ -237,7 +239,7 @@ func _place_garbage() -> void:
 					overflow = true
 					return
 		next_id += 1
-		var piece := {"kind": entry.kind, "cells": [], "hits": 3 if entry.kind == "egg" else (2 if entry.kind == "tough" else 1)}
+		var piece := {"kind": entry.kind, "source": entry.get("source", ""), "cells": [], "hits": 3 if entry.kind == "egg" else (2 if entry.kind == "tough" else 1)}
 		if entry.kind == "egg":
 			piece.fuse = 15.0
 		for y in entry.height:
@@ -341,7 +343,7 @@ func destroy_top_color(color: int) -> bool:
 	return false
 
 
-func replace_bottom_with_bone() -> void:
+func replace_bottom_with_bone(source := "") -> void:
 	var row := PLAYABLE - 1
 	for y in range(PLAYABLE - 1, -1, -1):
 		if grid[y].any(func(block: Variant) -> bool: return block != null):
@@ -352,7 +354,7 @@ func replace_bottom_with_bone() -> void:
 		if block == null or block.has("color"):
 			next_id += 1
 			grid[row][x] = {"id": next_id, "piece": next_id}
-			garbage[next_id] = {"kind": "bone", "cells": [Vector2i(x, row)], "hits": 1}
+			garbage[next_id] = {"kind": "bone", "source": source, "cells": [Vector2i(x, row)], "hits": 1}
 
 
 func mark_count(mark: String) -> int:
@@ -382,8 +384,8 @@ func setup_bonus(pieces: Array) -> void:
 		grid.append(_empty_row())
 	for y in range(ROWS - 7, ROWS):
 		grid[y] = _fresh_row(y)
-	for size: Vector2i in pieces:
-		add_garbage(size.x, size.y)
+	for entry: Array in pieces:
+		add_garbage(entry[0].x, entry[0].y, "normal", entry[1])
 
 
 func filled_rows() -> int:

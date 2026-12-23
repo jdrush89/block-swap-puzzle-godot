@@ -5,6 +5,7 @@ const Board = preload("res://board.gd")
 const Battle = preload("res://battle.gd")
 const Route = preload("res://route.gd")
 const Art = preload("res://art.gd")
+const Symbols = preload("res://symbols.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -860,8 +861,7 @@ func _draw_field(glyphs: Array) -> void:
 			var color: Color = {"poison": Color("#507d39"), "tough": Color("#676580"), "confusion": Color("#8c5159"), "sand": Color("#b9965a"), "fire": Color("#a44f35"), "slime": Color("#609948"), "egg": Color("#a0809f"), "chest": Color("#cc914a"), "trick": Color("#6f40a6"), "bone": Color("#8a8295")}.get(piece.kind, Color("#5c5b77"))
 			art.box(rect, color.darkened(0.29), 7, color.lightened(0.25), 2)
 			if rect.size.y > 21:
-				var name: String = piece.kind.to_upper() if piece.kind != "normal" else "GARBAGE"
-				art.text(name + ("  %d" % ceili(piece.fuse) if piece.has("fuse") else ""), rect.get_center() + Vector2(0, 4), 11, Art.INK, true, true)
+				_garbage_mark(piece, rect, color.darkened(0.29))
 	for y in Board.ROWS:
 		for x in Board.COLS:
 			var block: Variant = board.grid[y][x]
@@ -1490,6 +1490,26 @@ func _pause_layout() -> Dictionary:
 
 func _scroll_pause(delta: float) -> void:
 	pause_scroll = clampf(pause_scroll + delta, 0.0, _pause_layout().max_scroll)
+
+
+# Garbage shows the sender's symbol; special kinds keep a short label when there is room.
+func _garbage_mark(piece: Dictionary, rect: Rect2, fill: Color) -> void:
+	var source: String = piece.get("source", "")
+	var label: String = "" if piece.kind in ["normal", "chest", "bone"] else piece.kind.to_upper()
+	if piece.has("fuse"):
+		label = ("%s  %d" % [label, ceili(piece.fuse)]).strip_edges()
+	if not Symbols.has(source):
+		art.text(label if not label.is_empty() else "GARBAGE", rect.get_center() + Vector2(0, 4), 11, Art.INK, true, true)
+		return
+	var size := minf(minf(rect.size.x, rect.size.y) * 0.36, 20.0)
+	var label_w := art.width_of(label, 10, true) if not label.is_empty() else 0.0
+	if label_w > 0.0 and rect.size.x < size * 2.0 + label_w + 22.0:
+		label_w = 0.0
+	var width := size * 2.0 + (label_w + 8.0 if label_w > 0.0 else 0.0)
+	var mark := Vector2(rect.get_center().x - width * 0.5 + size, rect.get_center().y)
+	Symbols.draw(art.canvas, source, mark, size, Art.INK.lerp(fill, 0.12), fill)
+	if label_w > 0.0:
+		art.text(label, Vector2(mark.x + size + 8.0, mark.y + 4.0), 10, Art.INK, false, true)
 
 
 func _draw_pause_content() -> void:
