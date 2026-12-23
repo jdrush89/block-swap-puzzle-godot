@@ -171,7 +171,52 @@ func _floor(board: RefCounted) -> void:
 		board.grid[Board.PLAYABLE][x] = board._block(x % 6)
 
 
+func _landing_shake() -> void:
+	var landings := []
+	var board := empty_board()
+	_floor(board)
+	board.garbage_landed.connect(func(id: int, cells: int) -> void: landings.append(cells))
+	board.add_garbage(6, 2, "normal", "wolf")
+	_steps(board, 120)
+	check(landings == [12], "A falling garbage piece reports one landing with its size")
+	landings.clear()
+	board.grid[2][7] = board._block(0)
+	_steps(board, 120)
+	check(board.grid[Board.PLAYABLE - 1][7] != null and landings.is_empty(), "A falling block landing does not shake the board")
+	board = empty_board()
+	for y in range(2, Board.PLAYABLE + 1):
+		for x in Board.COLS:
+			board.grid[y][x] = board._block((x + y * 2 + (y % 2) * 3) % 6)
+	board.garbage_landed.connect(func(id: int, cells: int) -> void: landings.append(cells))
+	board.add_garbage(8, 4, "normal", "wolf")
+	_steps(board, 2)
+	check(board.overflow_rows() == 2 and landings.is_empty(), "Garbage placed straight onto the stack does not shake")
+	for y in range(2, 5):
+		for x in Board.COLS:
+			board.grid[y][x] = null
+	var entered := 0
+	for i in 120:
+		var before: int = board.overflow_rows()
+		_steps(board, 1)
+		if board.overflow_rows() < before and landings.is_empty():
+			entered += 1
+	check(entered == 2 and landings == [32], "Hidden overflow rows entering do not shake; only the final landing does")
+	var Game = load("res://game.gd")
+	var game = Game.new()
+	game._on_garbage_landed(0, 4)
+	var small: float = game.shake_power
+	check(small > 0.0 and game.shake_time == 0.0 and Game.shake_offset(0.0, small) > 0.0, "A garbage landing starts the shake with a downward jolt")
+	check(Game.shake_offset(Game.SHAKE_TIME, small) == 0.0, "The shake settles within SHAKE_TIME")
+	game._on_garbage_landed(0, 24)
+	check(game.shake_power > small, "Bigger garbage shakes harder")
+	for i in 6:
+		game._on_garbage_landed(0, 48)
+	check(game.shake_power == Game.SHAKE_MAX, "Several landings together don't stack past SHAKE_MAX")
+	game.free()
+
+
 func _physics() -> void:
+	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
 	var board := empty_board()
 	_floor(board)

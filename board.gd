@@ -5,6 +5,8 @@ signal garbage_removed(kind: String)
 signal hazardous_swap(kind: String)
 signal row_raised
 signal chain_ended(chain: int)
+# A garbage piece hit the stack after dropping at least one row (drives the board shake).
+signal garbage_landed(id: int, cells: int)
 
 const COLS := 8
 const ROWS := 12
@@ -476,11 +478,15 @@ func _piece_gravity(id: int, dt: float) -> void:
 				grid[0][x] = {"id": id, "piece": id}
 			piece.cells = top + piece.cells
 			piece.overflow -= 1
+		piece.dropped = piece.get("dropped", 0) + 1
 		piece.fall -= 1.0
 	piece.fall = minf(piece.fall, 0.99)
 	if _supported(id):
 		piece.erase("fall")
 		piece.land = LAND_TIME
+		if piece.get("dropped", 0) > 0:
+			garbage_landed.emit(id, piece.cells.size() + piece.get("overflow", 0) * piece.get("width", 1))
+		piece.erase("dropped")
 
 
 func _clear_below(id: int) -> bool:
