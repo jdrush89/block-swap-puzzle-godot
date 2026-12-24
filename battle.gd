@@ -2,6 +2,8 @@ extends RefCounted
 
 # Visual only: an ability was used against living enemy `focus` of `count` at the time of casting.
 signal ability_used(id: String, focus: int, count: int)
+# A filled weapon meter struck the living enemy at `focus` (of `count`); `weapon` indexes weapons(hero).
+signal weapon_struck(weapon: int, focus: int, count: int, damage: int)
 signal enemy_moved(focus: int, count: int, enemy_id: String, move: String)
 
 const Board = preload("res://board.gd")
@@ -23,6 +25,9 @@ var party: Array
 var active := 0
 var difficulty: int
 var target := 0
+# Weapon meters hit the selected target (the first enemy unless Tab/click picked another), or the
+# enemy with the lowest HP when the Controls targeting option says so. They never wait for input.
+var weapon_lowest := false
 var result := ""
 var message := ""
 var message_time := 0.0
@@ -110,6 +115,16 @@ static func equipped(hero: Dictionary) -> Array:
 		if hero.gear.get(slot) != null:
 			list.append(hero.gear[slot])
 	list.append_array(hero.trinkets)
+	return list
+
+
+# Equipped weapons that fill a weapon meter, main hand first.
+static func weapons(hero: Dictionary) -> Array:
+	var list := []
+	for slot: String in ["weapon1", "weapon2"]:
+		var entry: Variant = hero.gear.get(slot)
+		if entry != null and Data.EQUIPMENT[entry.id].has("strike"):
+			list.append(entry)
 	return list
 
 
@@ -447,6 +462,7 @@ func _on_clear(groups: Array, counts: Array, depth: int) -> void:
 
 func _wave_passives(groups: Array, counts: Array, depth: int, total: int) -> void:
 	var hero: Dictionary = party[active]
+	_weapon_meters(hero, total)
 	var combo_score: int = chain_blocks * depth if depth > 1 else total
 	var staff_bonus := floori(stat(1) / 5.0) if active == 0 else 0
 	var three := groups.any(func(group: Dictionary) -> bool: return group.cells.size() == 3)
@@ -482,6 +498,28 @@ func _wave_passives(groups: Array, counts: Array, depth: int, total: int) -> voi
 					while entry.progress >= passive.threshold:
 						entry.progress -= passive.threshold
 						_hit_random(passive.amount, 0 if fire else -1)
+
+
+# Each cleared block from the active hero's matches (chains included) fills their weapon meters; a
+# full meter strikes and keeps the leftover blocks.
+func _weapon_meters(hero: Dictionary, total: int) -> void:
+	var list := weapons(hero)
+	for k in list.size():
+		var entry: Dictionary = list[k]
+		var info: Array = Data.EQUIPMENT[entry.id].strike
+		entry.meter = entry.get("meter", 0) + total
+		while entry.meter >= info[0]:
+			var alive := living()
+			if alive.is_empty():
+				break
+			entry.meter -= info[0]
+			var focus := weapon_target(alive)
+			weapon_struck.emit(k, focus, alive.size(), info[1])
+			strike(alive[focus], info[1])
+
+
+func weapon_target(alive: Array) -> int:
+	return lowest_hp(alive) if weapon_lowest else clampi(target, 0, alive.size() - 1)
 
 
 func _hit_random(amount: int, element := -1) -> void:

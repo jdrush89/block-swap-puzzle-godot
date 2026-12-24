@@ -284,7 +284,7 @@ func _resource_meters() -> void:
 	var clear := true
 	for color in 6:
 		var meter: Rect2 = Game.resource_meter_rect(color)
-		var box := Rect2(445, 349 + color * 37, 106, 31)
+		var box: Rect2 = Game.resource_row_rect(color)
 		clear = clear and box.encloses(meter) and not meter.intersects(Game.FIELD)
 		for slot in 8:
 			clear = clear and not box.intersects(Game.ability_rect(slot, 8))
@@ -359,6 +359,87 @@ func _difficulty_tiers() -> void:
 		migrated.append(restored.difficulty if restored != null else -1)
 	check(migrated == [1, 2, 3, 4], "Old Very Easy/Easy/Medium/Hard saves load as Easy/Medium/Hard/Wizard: %s" % [migrated])
 	Route.erase_save()
+
+
+func _weapon_meters() -> void:
+	var Game = load("res://game.gd")
+	var weapons := []
+	var bad := []
+	var rank := {"common": 0, "uncommon": 1, "rare": 2, "heroic": 3}
+	for id: String in Data.EQUIPMENT:
+		var definition: Dictionary = Data.EQUIPMENT[id]
+		if not definition.slot.ends_with("_weapon"):
+			continue
+		weapons.append(id)
+		var info: Array = definition.get("strike", [])
+		if info.size() != 2 or info[0] <= 0 or info[1] <= 0 or not definition.text.ends_with(Data.strike_text(info)):
+			bad.append(id)
+	check(weapons.size() == 10 and bad.is_empty(), "Every weapon has a block threshold and damage shown in its description: %s" % [bad])
+	check(Data.EQUIPMENT["gnarled-staff"].strike == [12, 1], "The starting staff deals 1 damage every 12 blocks")
+	var unfair := []
+	for a: String in weapons:
+		for b: String in weapons:
+			var ra: int = rank[Data.EQUIPMENT[a].rarity]
+			var rb: int = rank[Data.EQUIPMENT[b].rarity]
+			var ia: Array = Data.EQUIPMENT[a].strike
+			var ib: Array = Data.EQUIPMENT[b].strike
+			if ra > rb and (ia[0] > ib[0] or ia[1] < ib[1]):
+				unfair.append([a, b])
+	check(unfair.is_empty(), "Higher rarity weapons need no more blocks and deal no less damage: %s" % [unfair])
+	# Clearing blocks fills the meter, strikes the selected target and carries the remainder over.
+	# (The Dire Axe has no other passive, so enemy HP changes come from the meter alone.)
+	var axe_hero := Battle.character(1, 3)
+	Battle.equip(axe_hero, "dire-axe")
+	var battle := Battle.new(["golem", "golem"], [Battle.character(0, 3), axe_hero], 3, 6)
+	battle.active = 1
+	var axe: Dictionary = axe_hero.gear.weapon1
+	var hits := []
+	var record := func(weapon: int, focus: int, count: int, damage: int) -> void: hits.append([weapon, focus, count, damage])
+	battle.weapon_struck.connect(record)
+	_wave(battle, [7, 0, 0, 0, 0, 0])
+	check(axe.meter == 7 and hits.is_empty(), "7 cleared blocks fill the Dire Axe meter to 7/10 without striking")
+	battle.target = 1
+	var before: int = battle.enemies[1].hp
+	_wave(battle, [0, 0, 8, 0, 0, 0])
+	check(hits == [[0, 1, 2, 2]] and axe.meter == 5 and battle.enemies[1].hp == before - 2 and battle.enemies[0].hp == battle.enemies[0].max_hp, "At 10 blocks the axe hits the selected enemy for 2 and keeps the 5 extra")
+	_wave(battle, [20, 0, 0, 0, 0, 0], 2)
+	check(hits.size() == 3 and axe.meter == 5, "A big chain wave can fill the meter twice")
+	battle.weapon_lowest = true
+	battle.enemies[0].hp = 5
+	hits.clear()
+	_wave(battle, [5, 0, 0, 0, 0, 0])
+	check(hits.size() == 1 and hits[0][1] == 0 and battle.enemies[0].hp == 3, "With Lowest HP targeting the weapon hits the weakest enemy")
+	var staff_hero := Battle.character(0, 3)
+	var staff_battle := Battle.new(["golem"], [staff_hero], 3, 6)
+	_wave(staff_battle, [7, 0, 0, 0, 0, 0])
+	check(staff_hero.gear.weapon1.meter == 7, "The starting staff fills toward 12 as well")
+	battle.weapon_struck.disconnect(record)
+	# Only the active hero's weapons fill; dual-wielded one-handers each have their own meter.
+	var warrior := Battle.character(1, 3)
+	Battle.equip(warrior, "fire-sword")
+	check(Battle.weapons(warrior).size() == 2, "The Warrior can dual-wield the Rusty Sword and Fire Sword")
+	battle = Battle.new(["golem"], [Battle.character(0, 3), warrior], 3, 6)
+	battle.active = 1
+	_wave(battle, [5, 0, 0, 0, 0, 0])
+	check(warrior.gear.weapon1.meter == 5 and warrior.gear.weapon2.meter == 5 and battle.party[0].gear.weapon1.get("meter", 0) == 0, "Each wielded weapon fills from the active hero's clears only")
+	# Garbage reveals clear no blocks, so they don't fill meters; the bonus round doesn't either.
+	battle.bonus = true
+	_wave(battle, [9, 0, 0, 0, 0, 0])
+	check(warrior.gear.weapon1.meter == 5, "Bonus round clears don't fill weapon meters")
+	# The HUD row fits under the HP readout without touching the board, ability boxes or mana rows.
+	var overlaps := []
+	for count in [1, 2]:
+		for rect: Rect2 in Game.weapon_meter_rects(count):
+			if rect.position.y < 312 or rect.intersects(Game.FIELD) or rect.intersects(Game.resource_row_rect(0)) or Rect2(445, RESOURCE_HEADING_TOP, 106, 14).intersects(rect):
+				overlaps.append([count, rect])
+			for slot in 8:
+				if rect.intersects(Game.ability_rect(slot, 8)):
+					overlaps.append([count, slot])
+	check(overlaps.is_empty() and not Game.weapon_meter_rects(2)[0].intersects(Game.weapon_meter_rects(2)[1]), "Weapon meters fit below the portrait without overlapping the HUD: %s" % [overlaps])
+	check(Game.resource_row_rect(5).end.y < 586, "The shifted mana rows still end above the ally portrait")
+
+
+const RESOURCE_HEADING_TOP := 343.0
 
 
 func _xp_curve() -> void:
@@ -1306,6 +1387,7 @@ func _physics() -> void:
 	_fast_raise()
 	_chainable_swap()
 	_xp_curve()
+	_weapon_meters()
 	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()

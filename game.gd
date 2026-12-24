@@ -58,6 +58,9 @@ var effects: Array = []
 var move_effects: Array = []
 # Stone breaking off revealed garbage cells: {cell, kind, t}.
 var shards: Array = []
+# Weapon meter strikes in flight: {weapon, from, to, damage, color, t}.
+var weapon_hits: Array = []
+const WEAPON_HIT_TIME := 0.55
 const SHARD_TIME := 0.45
 var shake_power := 0.0
 var accumulator := 0.0
@@ -123,6 +126,8 @@ func _process(dt: float) -> void:
 		xp_time += dt
 	if targeting >= 0 and not can_target(targeting):
 		targeting = -1
+	if battle != null:
+		battle.weapon_lowest = target_mode == 2
 	if scene == "battle" and not paused:
 		shake_time = minf(SHAKE_TIME, shake_time + dt)
 		_age_effects(dt)
@@ -214,6 +219,8 @@ func _enter_battle() -> void:
 	battle.enemy_moved.connect(_on_enemy_moved)
 	battle.board.garbage_revealed.connect(_on_garbage_revealed)
 	battle.ability_used.connect(_on_ability_used)
+	battle.weapon_struck.connect(_on_weapon_struck)
+	weapon_hits.clear()
 	effects.clear()
 	move_effects.clear()
 	shards.clear()
@@ -1099,13 +1106,14 @@ func _draw_battle() -> void:
 	art.glyph("heart", Vector2(455, 288), 7, Color("#ff435e"))
 	_bar(Rect2(468, 282, 79, 10), float(hero.hp) / hero.max_hp, Color("#32c46c"))
 	art.text("%d / %d" % [hero.hp, hero.max_hp], Vector2(506, 308), 12, Art.MUTED, true, false, true)
-	art.text("MANA" if battle.active == 0 else "METERS", Vector2(498, 334), 13, Art.MUTED, true, true)
+	_draw_weapon_meters(hero)
+	art.text("MANA" if battle.active == 0 else "METERS", Vector2(498, RESOURCE_Y - 11), 13, Art.MUTED, true, true)
 	for i in 6:
-		var y := 349 + i * 37
+		var y := RESOURCE_Y + i * RESOURCE_STEP
 		var value: int = battle.resources[battle.active][i]
 		var cap := resource_max(i)
 		var full := value >= cap
-		art.box(Rect2(445, y, 106, 31), Art.PANEL, 7, Art.COLORS[i].darkened(0.2) if full else Art.BORDER)
+		art.box(resource_row_rect(i), Art.PANEL, 7, Art.COLORS[i].darkened(0.2) if full else Art.BORDER)
 		art.box(Rect2(451, y + 4, 23, 23), Art.COLORS[i].darkened(0.17), 5)
 		art.glyph(glyphs[i], Vector2(462, y + 15.5), 8)
 		art.text(names[i], Vector2(479, y + 14), 10, Art.MUTED)
@@ -1163,6 +1171,7 @@ func _draw_battle() -> void:
 		EnemyFx.draw_move(self, fx, reduce_motion)
 	for fx: Dictionary in effects:
 		AbilityFx.draw_effect(self, fx, reduce_motion)
+	_draw_weapon_hits()
 	_draw_end_wall(phase)
 	if battle.message_time > 0.0:
 		art.text(battle.message, Vector2(765, ATTACK_NAME_Y), 17, Art.ACCENT, true, true)
@@ -1207,8 +1216,89 @@ func resource_max(color: int) -> int:
 	return battle.max_mana() if battle.active == 0 else battle.meter_max(color)
 
 
+const RESOURCE_Y := 366.0
+const RESOURCE_STEP := 34.0
+
+
+static func resource_row_rect(color: int) -> Rect2:
+	return Rect2(445, RESOURCE_Y + color * RESOURCE_STEP, 106, 30)
+
+
 static func resource_meter_rect(color: int) -> Rect2:
-	return Rect2(479, 349 + color * 37 + 19, 67, 6)
+	return Rect2(479, RESOURCE_Y + color * RESOURCE_STEP + 19, 67, 6)
+
+
+# Weapon meters sit in one row under the hero's HP: one full-width cell, or two halves when dual-wielding.
+static func weapon_meter_rects(count: int) -> Array:
+	if count <= 1:
+		return [Rect2(445, 314, 106, 22)] if count == 1 else []
+	return [Rect2(445, 314, 52, 22), Rect2(499, 314, 52, 22)]
+
+
+func _draw_weapon_meters(hero: Dictionary) -> void:
+	var list := Battle.weapons(hero)
+	var rects := weapon_meter_rects(list.size())
+	for k in list.size():
+		var entry: Dictionary = list[k]
+		var definition: Dictionary = Data.EQUIPMENT[entry.id]
+		var info: Array = definition.strike
+		var rect: Rect2 = rects[k]
+		var tint: Color = Data.RARITY_COLORS[definition.rarity]
+		var flash := 0.0
+		for hit: Dictionary in weapon_hits:
+			if hit.weapon == k:
+				flash = maxf(flash, 1.0 - hit.t / WEAPON_HIT_TIME)
+		art.box(rect, Art.PANEL.lerp(tint, 0.25 * flash), 6, tint.darkened(0.2).lerp(Color.WHITE, 0.5 * flash), 1)
+		var bar := Rect2(rect.position.x + 22, rect.end.y - 6, rect.size.x - 26, 3)
+		art.box(bar, Color("#0d0c18"), 1)
+		var fill := clampf(float(entry.get("meter", 0)) / info[0], 0.0, 1.0)
+		if fill > 0.0:
+			art.box(Rect2(bar.position, Vector2(maxf(2.0, bar.size.x * fill), bar.size.y)), tint.lightened(0.2), 1)
+		GearIcons.draw(art.canvas, entry.id, Rect2(rect.position + Vector2(3, 3), Vector2(16, 16)))
+		var count := "%d/%d" % [entry.get("meter", 0), info[0]]
+		var size := 10 if list.size() == 1 else 9
+		art.text(count, Vector2(rect.end.x - 4 - art.width_of(count, size, true), rect.position.y + 12), size, Art.INK, false, true, true)
+		if list.size() == 1:
+			art.text("%d dmg" % info[1], Vector2(rect.position.x + 23, rect.position.y + 12), 9, tint)
+
+
+func _on_weapon_struck(weapon: int, focus: int, count: int, damage: int) -> void:
+	var rects := weapon_meter_rects(Battle.weapons(battle.party[battle.active]).size())
+	var from: Vector2 = rects[weapon].get_center() if weapon < rects.size() else HERO_CENTER
+	var entry: Dictionary = Battle.weapons(battle.party[battle.active])[weapon]
+	weapon_hits.append({"weapon": weapon, "from": from, "to": enemy_rect(focus, count).get_center(), "damage": damage, "color": Data.RARITY_COLORS[Data.EQUIPMENT[entry.id].rarity], "t": 0.0})
+
+
+# A weapon strike: a spinning blade flies to the enemy, then a cross slash and the damage number.
+# Reduce motion shows only the impact ring and number.
+func _draw_weapon_hits() -> void:
+	for hit: Dictionary in weapon_hits:
+		var p: float = hit.t / WEAPON_HIT_TIME
+		var color: Color = hit.color.lightened(0.3)
+		var to: Vector2 = hit.to
+		var fly := 0.0 if reduce_motion else 0.4
+		if p < fly:
+			var q := p / fly
+			var head: Vector2 = hit.from.lerp(to, q * q) + Vector2(0, -60.0 * sin(q * PI))
+			var spin := q * TAU * 2.0
+			for k in 4:
+				var lag := maxf(0.0, q - k * 0.025)
+				var back: Vector2 = hit.from.lerp(to, lag * lag) + Vector2(0, -60.0 * sin(lag * PI))
+				draw_circle(back, 5.0 - k, Color(color, 0.5 - k * 0.1), true, -1, true)
+			var arm := Vector2(cos(spin), sin(spin)) * 9.0
+			draw_line(head - arm, head + arm, Color.WHITE, 3.0, true)
+			draw_line(head - arm.orthogonal(), head + arm.orthogonal(), color, 3.0, true)
+			continue
+		var r := clampf((p - fly) / (1.0 - fly), 0.0, 1.0)
+		var fade := 1.0 - r
+		draw_arc(to, 18.0 + 26.0 * r, 0.0, TAU, 28, Color(color, 0.8 * fade), 3.0, true)
+		if not reduce_motion:
+			var reach := 26.0 * minf(1.0, r * 3.0)
+			draw_line(to + Vector2(-reach, -reach), to + Vector2(reach, reach), Color(Color.WHITE, fade), 4.0, true)
+			draw_line(to + Vector2(reach, -reach), to + Vector2(-reach, reach), Color(color, fade), 4.0, true)
+		var number := to + Vector2(0, 8.0 - (0.0 if reduce_motion else 16.0 * r))
+		art.text("-%d" % hit.damage, number + Vector2(1.5, 1.5), 22, Color(0, 0, 0, 0.8 * fade), true, true)
+		art.text("-%d" % hit.damage, number, 22, Color(Color("#ffdf6b"), fade), true, true)
 
 
 const EFFECTS_X := 40.0
@@ -1464,6 +1554,9 @@ func _age_effects(dt: float) -> void:
 	for shard: Dictionary in shards:
 		shard.t += dt
 	shards = shards.filter(func(shard: Dictionary) -> bool: return shard.t < SHARD_TIME)
+	for hit: Dictionary in weapon_hits:
+		hit.t += dt
+	weapon_hits = weapon_hits.filter(func(hit: Dictionary) -> bool: return hit.t < WEAPON_HIT_TIME)
 	move_effects = move_effects.filter(func(fx: Dictionary) -> bool: return fx.t < fx.life)
 
 
