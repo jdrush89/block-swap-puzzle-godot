@@ -39,6 +39,17 @@ func _wheel(button: MouseButton) -> void:
 	game._input(event)
 
 
+func _click_at(point: Vector2) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = game.render_origin + point * game.render_scale
+	event.pressed = true
+	game._input(event)
+	event = event.duplicate()
+	event.pressed = false
+	game._input(event)
+
+
 func _shot(name: String) -> void:
 	if output.is_empty():
 		return
@@ -121,6 +132,8 @@ func _run() -> void:
 	var swaps := 0
 	var paused_once := false
 	for i in 190:
+		if game.scene == "battle" and game.ending_phase()[0] == "hold":
+			_key(KEY_ENTER)
 		if game.scene != "battle":
 			break
 		if game.battle.party[0].hp <= 12 and not game.battle.potions.is_empty():
@@ -286,7 +299,9 @@ func _run() -> void:
 				await _shot("06d-victory-wall.png")
 		_tick(1)
 		frames += 1
-	_check(phases == ["settle", "flash", "drop", "hold"] and game.scene == "victory" and frames > 120, "Victory plays settle, flash, wall drop and hold before the victory screen (%s after %d frames)" % [phases, frames])
+	_check(phases == ["settle", "flash", "drop", "hold"] and game.scene == "battle" and frames == 600, "Victory plays settle, flash and wall drop, then the wall stays up (%s, %s after %d frames)" % [phases, game.scene, frames])
+	_click_at(game.FIELD.get_center())
+	_check(game.scene == "victory", "A click on the Victory wall continues to the victory screen")
 	game._start_battle("wolf", 82)
 	for hero: Dictionary in game.battle.party:
 		hero.hp = 1 if hero == game.battle.party[game.battle.active] else 0
@@ -297,9 +312,11 @@ func _run() -> void:
 	_check(game.scene == "battle" and game.battle.result == "defeat" and game.ending.result == "defeat", "Defeat also plays its sequence before the defeat screen (%s %s %s)" % [game.scene, game.battle.result, game.battle.party.map(func(h: Dictionary) -> int: return h.hp)])
 	while game.ending_phase()[0] != "hold":
 		_tick(1)
+	_tick(600)
+	_check(game.scene == "battle" and game.ending_phase()[0] == "hold", "The Defeat wall waits for the player")
 	await _shot("06e-defeat-wall.png")
 	_key(KEY_ENTER)
-	_check(game.scene == "defeat", "Enter skips straight to the result once the wall is down")
+	_check(game.scene == "defeat", "Enter continues to the defeat screen")
 	game._start_battle("golem", 61)
 	var board: RefCounted = game.battle.board
 	board.add_garbage(4, 1, "normal", "wolf")
