@@ -580,6 +580,123 @@ func _ignite_glow() -> void:
 var made_games: Array = []
 
 
+# Column 0 holds 3 / 0 0 0 / 3 (bottom to top) and (1, 9) holds a 3: clearing the 0s leaves the top 3
+# hovering over a gap that the player can fill by swapping the side 3 in.
+func _gap_board(board: RefCounted) -> void:
+	for row: Array in board.grid:
+		row.fill(null)
+	for x in Board.COLS:
+		board.grid[Board.PLAYABLE][x] = board._block(x % 5 + 1)
+	board.grid[10][0] = board._block(3)
+	for y in [7, 8, 9]:
+		board.grid[y][0] = board._block(0)
+	board.grid[6][0] = board._block(3)
+	board.grid[10][1] = board._block(4)
+	board.grid[9][1] = board._block(3)
+
+
+# Clears the 0s, swaps the side 3 into the gap `delay` steps after the clear ends (-1: never), and
+# returns [clear depths, finished chains].
+func _gap_chain(board: RefCounted, delay: int, swap_top := false) -> Array:
+	var depths := []
+	var ends := []
+	board.cleared.connect(func(_groups: Array, _counts: Array, depth: int) -> void: depths.append(depth))
+	board.chain_ended.connect(func(finished: int) -> void: ends.append(finished))
+	board.claim_matches()
+	var since := -1
+	for i in 240:
+		board.advance(Battle.STEP, 0)
+		if since < 0 and board.waves.is_empty() and depths.size() == 1:
+			since = 0
+		elif since >= 0:
+			since += 1
+		if delay >= 0 and since == delay:
+			board.cursor = Vector2i(0, 9)
+			check(board.swap(), "The side block can be swapped into the gap (delay %d)" % delay)
+			if swap_top:
+				check(board.grid[9][0].get("chain", false) == false, "A swapped-in block is not chainable itself")
+	return [depths, ends]
+
+
+func _chainable_swap() -> void:
+	# The user's case: clear, swap into the gap, the hovering block lands on it and matches = chain 2,
+	# whether the swap happens at once or late enough that the swapped block is still sliding on landing.
+	var late := []
+	for delay in range(0, 14):
+		var board := empty_board()
+		_gap_board(board)
+		var result := _gap_chain(board, delay, delay == 0)
+		if result != [[1, 2], [2]]:
+			late.append([delay, result])
+	check(late.is_empty(), "Clear, swap into the gap, then the falling block matches: chain 2 at every swap timing: %s" % [late])
+	# Without the clear first, the same final match is an ordinary match, not a chain.
+	var board := empty_board()
+	_gap_board(board)
+	board.grid[7][0] = null
+	board.grid[8][0] = null
+	board.grid[9][0] = null
+	board.grid[6][0] = null
+	board.grid[8][0] = board._block(3)
+	var depths := []
+	var ends := []
+	board.cleared.connect(func(_groups: Array, _counts: Array, depth: int) -> void: depths.append(depth))
+	board.chain_ended.connect(func(finished: int) -> void: ends.append(finished))
+	board.cursor = Vector2i(0, 9)
+	check(board.swap(), "Swap the side block under a resting stack")
+	_steps(board, 120)
+	check(depths == [1] and ends == [1], "An ordinary match with no chainable blocks is not a chain: %s %s" % [depths, ends])
+	# A chainable block that lands without matching loses the mark once its neighbours settle.
+	board = empty_board()
+	_gap_board(board)
+	board.grid[9][1] = board._block(5)
+	var result := _gap_chain(board, -1)
+	check(result == [[1], [1]] and board.grid[9][0] != null and not board.grid[9][0].has("chain"), "A chainable block that lands without a match stops being chainable and the chain ends")
+	# The mark doesn't linger past the grace window even if something nearby keeps moving.
+	board = empty_board()
+	_floor(board)
+	var lone: Dictionary = board._block(2)
+	lone.chain = true
+	board.grid[10][3] = lone
+	var mover: Dictionary = board._block(4)
+	board.grid[10][4] = mover
+	for i in 40:
+		mover.motion = 0.09
+		board.advance(Battle.STEP, 0)
+	check(not lone.has("chain"), "A landed chainable block keeps its mark for at most CHAIN_GRACE")
+	# Swapping a chainable block clears its mark.
+	board = empty_board()
+	_floor(board)
+	var marked: Dictionary = board._block(2)
+	marked.chain = true
+	board.grid[10][3] = marked
+	board.cursor = Vector2i(3, 10)
+	board.swap()
+	check(not marked.has("chain"), "Swapping a chainable block clears its mark")
+	# In battle, the late-swap chain is one chain of two waves at depth 2, so rewards, chain garbage
+	# and mana all use chain 2.
+	var battle := Battle.new(["golem"], [Battle.character(0, 3)], 3, 8)
+	battle.enemies[0].charge = -9999.0
+	_gap_board(battle.board)
+	var seen := []
+	var watch := func(_groups: Array, _counts: Array, _depth: int) -> void: seen.append([battle.chain_waves, battle.chain_depth])
+	battle.board.cleared.connect(watch)
+	var finished := []
+	battle.board.chain_ended.connect(func(chain: int) -> void: finished.append(chain))
+	battle.board.claim_matches()
+	var since := -1
+	for i in 240:
+		battle.advance(false, false)
+		if since < 0 and battle.board.waves.is_empty() and seen.size() == 1:
+			since = 0
+		elif since >= 0:
+			since += 1
+		if since == 10:
+			battle.board.cursor = Vector2i(0, 9)
+			battle.board.swap()
+	battle.board.cleared.disconnect(watch)
+	check(seen == [[1, 1], [2, 2]] and finished == [2], "Battle counts the late-swap chain as two waves at chain 2: %s %s" % [seen, finished])
+
+
 # A quiet board on the given difficulty, ready to rise.
 func _rise_battle(mode: int) -> Battle:
 	var battle := Battle.new(["golem"], [Battle.character(0, mode)], mode, 5)
@@ -1147,6 +1264,7 @@ func _physics() -> void:
 	_full_meter_glow()
 	_ability_targeting()
 	_fast_raise()
+	_chainable_swap()
 	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()

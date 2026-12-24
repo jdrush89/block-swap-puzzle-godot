@@ -19,6 +19,9 @@ const HANG_TIME := 0.2
 const FALL_RATE := 60.0
 const LAND_TIME := 0.16
 const CLEAR_FLASH := 0.4
+# A landed chainable block stays chainable this long while a block next to it is still moving, so a
+# block swapped into the gap that is still sliding (or dropping) can complete the chain.
+const CHAIN_GRACE := 0.35
 const CLEAR_POP := 0.08
 const GARBAGE_FLASH := 0.9
 const GARBAGE_REVEAL := 0.15
@@ -184,6 +187,8 @@ func swap() -> bool:
 	for i in 2:
 		var block: Variant = sides[i]
 		if block != null:
+			block.erase("chain")
+			block.erase("grace")
 			if block.get("mark") == "curse":
 				hazardous_swap.emit("curse")
 			block.slide = 1 if i == 0 else -1
@@ -654,6 +659,19 @@ func busy() -> bool:
 	return not waves.is_empty() or _moving()
 
 
+# True when no block within two cells along the row or column is still sliding, hovering or falling.
+func _settled_near(p: Vector2i) -> bool:
+	for direction: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		for k in [1, 2]:
+			var q: Vector2i = p + direction * k
+			if q.x < 0 or q.x >= COLS or q.y < 0 or q.y >= PLAYABLE:
+				break
+			var other: Variant = grid[q.y][q.x]
+			if other != null and not other.has("piece") and not _resting(other):
+				return false
+	return true
+
+
 func _moving() -> bool:
 	for piece: Dictionary in garbage.values():
 		if piece.has("converting") or piece.has("hang") or piece.has("fall"):
@@ -719,9 +737,14 @@ func advance(dt: float, speed: float) -> void:
 	_gravity(dt)
 	claim_matches()
 	for y in PLAYABLE:
-		for block: Variant in grid[y]:
-			if block != null and block.has("chain") and _resting(block):
+		for x in COLS:
+			var block: Variant = grid[y][x]
+			if block == null or not block.has("chain") or not _resting(block):
+				continue
+			block.grace = block.get("grace", CHAIN_GRACE) - dt
+			if block.grace <= 0.00001 or _settled_near(Vector2i(x, y)):
 				block.erase("chain")
+				block.erase("grace")
 	if not waves.is_empty() or _moving():
 		return
 	if chain > 0:
