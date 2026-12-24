@@ -171,6 +171,27 @@ func _floor(board: RefCounted) -> void:
 		board.grid[Board.PLAYABLE][x] = board._block(x % 6)
 
 
+func _incoming_garbage() -> void:
+	var board := empty_board()
+	_floor(board)
+	board.add_garbage(4, 2, "normal", "wolf")
+	var warn_steps := roundi(Board.GARBAGE_WARN / Battle.STEP)
+	_steps(board, warn_steps - 1)
+	check(board.garbage.is_empty() and board.queued.size() == 1 and board.queued[0].warn > 0.0, "Incoming garbage waits above the board as a warning first")
+	_steps(board, 1)
+	var piece: Dictionary = board.garbage.values()[0] if not board.garbage.is_empty() else {}
+	check(not piece.is_empty() and piece.cells.all(func(p: Vector2i) -> bool: return p.y == 0) and piece.overflow == 1 and piece.has("fall") and not piece.has("hang"), "After the warning, garbage enters the top row from above already falling")
+	var rows := []
+	for i in 6:
+		_steps(board, 1)
+		rows.append(piece.cells.back().y)
+	check(rows.slice(0, 4) == [1, 2, 3, 4] and not piece.has("hang"), "Dropped garbage falls a row per frame without pausing at the top")
+	_steps(board, 30)
+	check(piece.cells.back().y == Board.PLAYABLE - 1 and piece.overflow == 0 and piece.cells.size() == 8, "Its hidden row follows it in and it lands as a whole piece")
+	var Game = load("res://game.gd")
+	check(Game.incoming_rect({"width": 8, "height": 1}, 0).size.x > Game.incoming_rect({"width": 3, "height": 1}, 0).size.x and Game.incoming_rect({"width": 3, "height": 1}, 0).end.y <= Game.FIELD.position.y, "Warning icons sit above the board and are sized by width")
+
+
 func _landing_shake() -> void:
 	var landings := []
 	var board := empty_board()
@@ -188,9 +209,11 @@ func _landing_shake() -> void:
 		for x in Board.COLS:
 			board.grid[y][x] = board._block((x + y * 2 + (y % 2) * 3) % 6)
 	board.garbage_landed.connect(func(id: int, cells: int) -> void: landings.append(cells))
+	board.warn_time = 0.0
 	board.add_garbage(8, 4, "normal", "wolf")
-	_steps(board, 2)
-	check(board.overflow_rows() == 2 and landings.is_empty(), "Garbage placed straight onto the stack does not shake")
+	_steps(board, 4)
+	check(board.overflow_rows() == 2 and landings == [32], "Garbage dropping onto a high stack lands with rows above the ceiling and shakes")
+	landings.clear()
 	for y in range(2, 5):
 		for x in Board.COLS:
 			board.grid[y][x] = null
@@ -216,6 +239,7 @@ func _landing_shake() -> void:
 
 
 func _physics() -> void:
+	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
 	var board := empty_board()
@@ -295,9 +319,10 @@ func _physics() -> void:
 	for y in range(2, Board.PLAYABLE):
 		for x in Board.COLS:
 			board.grid[y][x] = board._block((x + y * 2) % 6)
+	board.warn_time = 0.0
 	board.add_garbage(8, 3, "normal", "wolf")
 	board.queued[0].x = 0
-	_steps(board, 1)
+	_steps(board, 3)
 	var spilled: Dictionary = board.garbage.values()[0] if not board.garbage.is_empty() else {}
 	check(board.queued.is_empty() and spilled.get("overflow", -1) == 1 and spilled.cells.size() == 16 and spilled.cells.all(func(p: Vector2i) -> bool: return p.y < 2), "Garbage that does not fit enters its bottom two rows and keeps one row above the ceiling")
 	check(board.overflow_rows() == 1, "The board reports one overflowing row")
@@ -520,6 +545,7 @@ func _systems() -> void:
 	for i in 31:
 		battle.advance(false, false)
 	check(battle.squished() and battle.party[0].hp == squish_hp - 1, "A full stack squishes for 1 damage every 0.5s")
+	battle.board.warn_time = 0.0
 	battle.board.add_garbage(8, 2, "normal", "golem")
 	battle.advance(false, false)
 	battle.pressure = 0.0
@@ -583,8 +609,10 @@ func _systems() -> void:
 	for y in Board.PLAYABLE:
 		for x in Board.COLS:
 			battle.board.grid[y][x] = battle.board._block((x + y * 2 + (y % 2) * 3) % 6) if y >= 3 else null
+	battle.board.warn_time = 0.0
 	battle.board.add_garbage(8, 5, "normal", "golem")
-	battle.advance(false, false)
+	for i in 5:
+		battle.advance(false, false)
 	var overflow_piece: Dictionary = battle.board.garbage.values()[0]
 	check(overflow_piece.overflow == 2 and battle.squished(), "Overflowing garbage resting on the stack squishes")
 	for y in range(3, 6):

@@ -22,6 +22,8 @@ const GARBAGE_FLASH := 0.9
 const GARBAGE_REVEAL := 0.15
 # Revealed garbage blocks wait this long before gravity takes them.
 const GARBAGE_HANG := 0.45
+# Incoming garbage waits this long as a warning icon above the board, then drops straight in.
+const GARBAGE_WARN := 1.2
 
 var grid: Array = []
 var rng: RandomNumberGenerator
@@ -35,6 +37,7 @@ var next_id := 0
 # Rows of the queued garbage that cannot enter the board at all.
 var blocked_rows := 0
 var queued: Array = []
+var warn_time := GARBAGE_WARN
 var pending_hazards: Array[Callable] = []
 # Enemy whose attack is resolving; garbage queued meanwhile shows its symbol.
 var attacker := ""
@@ -257,35 +260,29 @@ func match_hint(preferred := [], allow_setup := false) -> Vector2i:
 
 
 func add_garbage(width: int, height: int, kind := "normal", source := "") -> void:
-	queued.append({"width": width, "height": height, "kind": kind, "source": source if not source.is_empty() else attacker, "x": rng.randi_range(0, COLS - width)})
+	queued.append({"width": width, "height": height, "kind": kind, "source": source if not source.is_empty() else attacker, "x": rng.randi_range(0, COLS - width), "warn": warn_time})
 
 
-# Garbage that does not fit enters with its bottom rows on the board and the rest above the ceiling.
+# Garbage drops in from above the board: its bottom row enters the top row already falling and
+# the rest follows from above. A piece that does not fit stops with the extra rows above the ceiling.
 func _place_garbage() -> void:
 	blocked_rows = 0
-	while not queued.is_empty():
-		var entry: Dictionary = queued[0]
-		var fit: int = entry.height
-		for y in entry.height:
-			for x in range(entry.x, entry.x + entry.width):
-				if grid[y][x] != null:
-					fit = mini(fit, y)
-		if fit == 0:
+	if queued.is_empty() or queued[0].get("warn", 0.0) > 0.00001:
+		return
+	var entry: Dictionary = queued[0]
+	for x in range(entry.x, entry.x + entry.width):
+		if grid[0][x] != null:
 			blocked_rows = entry.height
 			return
-		next_id += 1
-		var piece := {"kind": entry.kind, "source": entry.get("source", ""), "cells": [], "x": entry.x, "width": entry.width, "overflow": entry.height - fit, "hits": 3 if entry.kind == "egg" else (2 if entry.kind == "tough" else 1)}
-		if entry.kind == "egg":
-			piece.fuse = 15.0
-		for y in fit:
-			for x in range(entry.x, entry.x + entry.width):
-				var p := Vector2i(x, y)
-				piece.cells.append(p)
-				grid[y][x] = {"id": next_id, "piece": next_id}
-		garbage[next_id] = piece
-		queued.pop_front()
-		if piece.overflow > 0 or not _supported(next_id):
-			return
+	next_id += 1
+	var piece := {"kind": entry.kind, "source": entry.get("source", ""), "cells": [], "x": entry.x, "width": entry.width, "overflow": entry.height - 1, "fall": 0.0, "dropped": 1, "hits": 3 if entry.kind == "egg" else (2 if entry.kind == "tough" else 1)}
+	if entry.kind == "egg":
+		piece.fuse = 15.0
+	for x in range(entry.x, entry.x + entry.width):
+		piece.cells.append(Vector2i(x, 0))
+		grid[0][x] = {"id": next_id, "piece": next_id}
+	garbage[next_id] = piece
+	queued.pop_front()
 
 
 func overflow_rows() -> int:
@@ -330,7 +327,7 @@ func _advance_conversion(id: int, dt: float) -> void:
 		block.fresh = true
 		_flag_above(p)
 	if piece.get("overflow", 0) > 0:
-		queued.push_front({"width": piece.width, "height": piece.overflow, "kind": piece.kind, "source": piece.source, "x": piece.x})
+		queued.push_front({"width": piece.width, "height": piece.overflow, "kind": piece.kind, "source": piece.source, "x": piece.x, "warn": 0.0})
 	garbage.erase(id)
 	garbage_removed.emit(piece.kind)
 
@@ -635,6 +632,8 @@ func _moving() -> bool:
 
 
 func advance(dt: float, speed: float) -> void:
+	for entry: Dictionary in queued:
+		entry.warn = maxf(0.0, entry.get("warn", 0.0) - dt)
 	for y in PLAYABLE:
 		for x in COLS:
 			var block: Variant = grid[y][x]
