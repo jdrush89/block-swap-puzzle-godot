@@ -577,6 +577,36 @@ func _ignite_glow() -> void:
 	check(Game.ignite_glow(true, 0.1) == Game.ignite_glow(true, 0.6) and Game.ignite_glow(false, 0.25) != Game.ignite_glow(false, 0.75), "Reduce motion keeps a steady red glow; otherwise it pulses")
 
 
+func _full_meter_glow() -> void:
+	var Game = load("res://game.gd")
+	var missing: Array = []
+	for id: String in Data.SKILLS:
+		if not Data.SKILL_METERS.has(id):
+			missing.append(id)
+	check(missing.is_empty(), "Every Warrior skill has a meter mapping: %s" % [missing])
+	var battle := Battle.new(["golem"], [Battle.character(0, 3), Battle.character(1, 3)], 3, 4)
+	battle.active = 1
+	battle.resources[1] = [0, 0, 0, 0, 0, 0]
+	check(battle.full_meters("slash").is_empty(), "No glow while the Power meter isn't full")
+	battle.resources[1][2] = battle.meter_max(2) - 1
+	check(battle.full_meters("slash").is_empty(), "One short of full still doesn't glow")
+	battle.resources[1][2] = battle.meter_max(2)
+	check(battle.full_meters("slash") == [2] and battle.full_meters("concussion").is_empty(), "A full Power meter makes Slash glow, but not Concussion")
+	check(battle.full_meters("shield-bash") == [2] and battle.full_meters("riposte") == [2], "Multi-meter skills glow when any of their meters is full")
+	battle.resources[1][5] = battle.meter_max(5)
+	check(battle.full_meters("shield-bash-2") == [2, 5] and battle.full_meters("concussion") == [5], "Every full meter of a skill is reported")
+	battle.resources[1][2] = 0
+	check(battle.full_meters("slash").is_empty(), "The glow turns off as soon as the meter drops")
+	battle.effects["Energize"] = battle.time + 30.0
+	battle.energize_mult = 1.5
+	check(battle.full_meters("concussion").is_empty(), "Energize raising the max un-fills the meter, so the glow stops")
+	battle.active = 0
+	battle.resources[1][5] = 99
+	check(battle.full_meters("concussion").is_empty() and battle.full_meters("fireball").is_empty(), "No meter glow while the Wizard is active or for spells")
+	check(Game.full_glow_strength(0.1, true) == Game.full_glow_strength(0.4, true) and Game.full_glow_strength(0.1, false) != Game.full_glow_strength(0.25, false), "Reduce motion keeps a steady glow; otherwise it pulses")
+	check(Game.full_glow_color([2], 3.0, false) == load("res://art.gd").COLORS[2] and Game.full_glow_color([2, 5], 0.1, false) != Game.full_glow_color([2, 5], 0.9, false), "The glow uses the meter colour and cycles between several full meters")
+
+
 static func _internal_match(colors: Dictionary) -> bool:
 	for p: Vector2i in colors:
 		for axis: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
@@ -850,6 +880,7 @@ func _physics() -> void:
 	_resource_meters()
 	_stone_crack()
 	_garbage_no_match()
+	_full_meter_glow()
 	_ignite_glow()
 	_pause_fit()
 	_enemy_intent()

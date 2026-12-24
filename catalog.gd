@@ -275,6 +275,12 @@ const SKILLS := {
 	"energize": ["Energize", 120.0, "energize-2", "For 60s, meters stop draining and their max rises by 20%.", {"buff": 60.0, "energize": 1.2}],
 	"energize-2": ["Energize lv 2", 120.0, "", "For 60s, meters stop draining and their max rises by 50%.", {"buff": 60.0, "energize": 1.5}],
 }
+# Meters each Warrior skill draws on (0 Crit, 1 Shield, 2 Power, 3 Speed, 4 Counter, 5 Stun), from
+# _use_skill: its box glows while any of them is full. Energize affects every meter, so it has none.
+const SKILL_METERS := {
+	"slash": [2], "slash-2": [2, 0], "concussion": [5], "concussion-2": [5], "wild-strike": [0], "wild-strike-2": [0],
+	"shield-bash": [2, 1], "shield-bash-2": [2, 1, 5], "riposte": [4, 2], "riposte-2": [4, 2], "energize": [], "energize-2": [],
+}
 const STARTING_SKILLS := ["slash", "concussion", "wild-strike"]
 const LEARNABLE_SKILLS := ["shield-bash", "riposte", "energize"]
 
