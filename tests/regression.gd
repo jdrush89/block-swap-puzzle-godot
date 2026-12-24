@@ -310,7 +310,7 @@ func _difficulty_tiers() -> void:
 	check(strength == [20, 15, 10, 5, 4], "Other stats scale x4 / x3 / x2 / x1 / x0.75")
 	check(Data.SPEED_SCALE == [0.5, 0.5, 0.667, 1.0, 1.25], "Enemy and rise speed: Very Easy matches Easy, the others keep their old speeds")
 	check(Data.DEFAULT_DIFFICULTY == 3 and Data.RETRY_DIFFICULTY == 3 and Data.FULL_HP_RETRY == 1, "Hard is the default; Very Easy to Medium retry, Very Easy and Easy at full HP")
-	# Mana from one match: 3 blocks pay 3 on Very Easy to Medium (1 on Hard and Wizard), bigger matches pay per block.
+	# Mana from one match, before the Mana-stat bonus: the same on every tier.
 	var paid := []
 	for mode in 5:
 		var row := []
@@ -320,11 +320,11 @@ func _difficulty_tiers() -> void:
 			battle.chain_blocks = size
 			battle.chain_waves = 1
 			battle.chain_depth = 1
-			var stat_bonus := floori(battle.unscaled_stat(3) / 15.0)
+			var stat_bonus := floori(battle.stat(3) / 15.0)
 			battle._on_chain_end(1)
 			row.append(battle.resources[0][0] - stat_bonus)
 		paid.append(row)
-	check(paid == [[3, 5, 7, 9], [3, 5, 7, 9], [3, 5, 6, 7], [1, 4, 5, 6], [1, 4, 5, 6]], "Mana per 3/4/5/6-block match by tier: %s" % [paid])
+	check(paid == [[1, 4, 5, 6], [1, 4, 5, 6], [1, 4, 5, 6], [1, 4, 5, 6], [1, 4, 5, 6]], "Base mana per 3/4/5/6-block match is the same on every tier: %s" % [paid])
 	# Squish: Very Easy keeps the squish but takes no damage from it.
 	var hp_lost := []
 	for mode in [0, 1]:
@@ -610,12 +610,13 @@ func _fresh_match_mana(mode: int, count: int, extra_mana_stat := 0) -> int:
 	return battle.resources[0][0]
 
 
-func _mana_stat_unscaled() -> void:
+func _mana_stat_scaled() -> void:
 	var got := []
 	for mode in Data.DIFFICULTIES.size():
-		got.append([_fresh_match_mana(mode, 3), _fresh_match_mana(mode, 4)])
-	check(got == [[3, 5], [3, 5], [3, 5], [1, 4], [1, 4]], "A fresh Wizard's 3/4-block match mana ignores the difficulty stat multiplier: %s" % [got])
-	check(_fresh_match_mana(0, 3, 5) == 4 and _fresh_match_mana(3, 3, 5) == 2, "Mana stat gained beyond the start (+5 to 15) still adds +1 per match on every tier")
+		got.append([_fresh_match_mana(mode, 3), _fresh_match_mana(mode, 4), _fresh_match_mana(mode, 5), _fresh_match_mana(mode, 6)])
+	print("Fresh Wizard mana per 3/4/5/6 match by tier: %s" % [got])
+	check(got == [[3, 6, 7, 8], [3, 6, 7, 8], [2, 5, 6, 7], [1, 4, 5, 6], [1, 4, 5, 6]], "A fresh Wizard's extra match mana comes only from the tier-scaled Mana stat: %s" % [got])
+	check(_fresh_match_mana(3, 3, 5) == 2, "Raising Mana to 15 adds +1 per match")
 
 
 func _fast_raise() -> void:
@@ -1109,7 +1110,7 @@ func _physics() -> void:
 	_full_meter_glow()
 	_ability_targeting()
 	_fast_raise()
-	_mana_stat_unscaled()
+	_mana_stat_scaled()
 	_ignite_glow()
 	_pause_fit()
 	_enemy_intent()
