@@ -305,14 +305,16 @@ func _gear_compare() -> void:
 	Battle.equip(warrior, "ring-of-purity")
 	var party := [wizard, warrior]
 	var helmet: Array = Game.compare_entries(party, "alpha-crown")
-	check(helmet.size() == 2 and helmet[0].hero == 0 and helmet[0].items == ["sturdy-helmet"] and helmet[1].items.is_empty(), "Helmet reward compares the Wizard's helmet and shows the Warrior has none")
+	check(helmet.size() == 1 and helmet[0].hero == 0 and helmet[0].items == ["sturdy-helmet"], "Helmet reward lists only the hero who has a helmet")
+	check(Game.compare_entries(party, "rainbow-boots").is_empty(), "No popup when no eligible hero has anything in the slot")
 	var axe: Array = Game.compare_entries(party, "dire-axe")
 	check(axe.size() == 1 and axe[0].hero == 1 and axe[0].items == ["rusty-sword"], "Warrior-only weapon lists only the Warrior and his current weapon")
 	var wand: Array = Game.compare_entries(party, "wand-of-fire")
 	check(wand.size() == 1 and wand[0].hero == 0 and wand[0].items == ["gnarled-staff"], "Wizard-only wand lists only the Wizard's staff")
 	check(Game.compare_entries([wizard], "dire-axe").is_empty(), "No eligible hero gives an empty comparison")
 	Battle.equip(warrior, "mana-ring-of-3s")
-	check(Game.compare_entries(party, "ring-of-purity")[1].items == ["ring-of-purity", "mana-ring-of-3s"], "Rings compare both ring slots")
+	var rings: Array = Game.compare_entries(party, "ring-of-purity")
+	check(rings.size() == 1 and rings[0].hero == 1 and rings[0].items == ["ring-of-purity", "mana-ring-of-3s"], "Rings compare both ring slots")
 	var clear := true
 	var cards: Array = []
 	for i in 3:
