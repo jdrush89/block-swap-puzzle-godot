@@ -314,7 +314,7 @@ func _difficulty_tiers() -> void:
 	var paid := []
 	for mode in 5:
 		var row := []
-		for size in [3, 4, 5]:
+		for size in [3, 4, 5, 6]:
 			var battle := Battle.new(["golem"], [Battle.character(0, 3)], mode, 3)
 			battle.chain_counts = [size, 0, 0, 0, 0, 0]
 			battle.chain_blocks = size
@@ -324,7 +324,7 @@ func _difficulty_tiers() -> void:
 			battle._on_chain_end(1)
 			row.append(battle.resources[0][0] - stat_bonus)
 		paid.append(row)
-	check(paid == [[3, 4, 5], [3, 4, 5], [3, 4, 5], [1, 4, 5], [1, 4, 5]], "Mana per 3/4/5-block match by tier: %s" % [paid])
+	check(paid == [[3, 5, 7, 9], [3, 5, 7, 9], [3, 5, 6, 7], [1, 4, 5, 6], [1, 4, 5, 6]], "Mana per 3/4/5/6-block match by tier: %s" % [paid])
 	# Squish: Very Easy keeps the squish but takes no damage from it.
 	var hp_lost := []
 	for mode in [0, 1]:

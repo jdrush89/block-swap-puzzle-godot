@@ -19,8 +19,11 @@ const DEFAULT_DIFFICULTY := 3 # Hard: the standard experience
 const RETRY_DIFFICULTY := 3 # tiers below this retry a lost fight instead of ending the run
 const FULL_HP_RETRY := 1 # tiers up to this retry at full HP
 const NO_SQUISH_DAMAGE := 0 # tiers up to this take no squish damage
-# Mana for a lone 3-block match, and whether bigger matches still pay one per block.
+# Mana for a lone 3-block match.
 const MATCH3_MANA := [3, 3, 3, 1, 1]
+# Extra mana on top of the one-per-block payout for a 4+ match: Very Easy and Easy add 1 per block
+# past 3, Medium adds a flat 1, Hard and Wizard add nothing.
+const BIG_MATCH_BONUS := [-1, -1, 1, 0, 0] # -1 means "one per block past 3"
 const WIZARD_COLORS := ["Fire", "Water", "Leaf", "Sun", "Wind", "Moon"]
 const WARRIOR_COLORS := ["Crit", "Shield", "Power", "Speed", "Counter", "Stun"]
 const ELEMENT_GLYPHS := ["fire", "water", "leaf", "sun", "wind", "moon"]
