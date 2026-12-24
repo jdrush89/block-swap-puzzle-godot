@@ -577,6 +577,73 @@ func _ignite_glow() -> void:
 	check(Game.ignite_glow(true, 0.1) == Game.ignite_glow(true, 0.6) and Game.ignite_glow(false, 0.25) != Game.ignite_glow(false, 0.75), "Reduce motion keeps a steady red glow; otherwise it pulses")
 
 
+static func _internal_match(colors: Dictionary) -> bool:
+	for p: Vector2i in colors:
+		for axis: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
+			if colors.get(p + axis, -1) == colors[p] and colors.get(p + axis * 2, -1) == colors[p]:
+				return true
+	return false
+
+
+func _garbage_no_match() -> void:
+	# Every piece size, many seeds: colours picked in reveal order never form 3 in a row inside the piece.
+	var bad := 0
+	var pieces := 0
+	for seed_value in 200:
+		var random := RandomNumberGenerator.new()
+		random.seed = seed_value
+		for width in range(1, Board.COLS + 1):
+			for height in range(1, 5):
+				var cells: Array = []
+				for y in height:
+					for x in width:
+						cells.append(Vector2i(x, 8 + y))
+				var colors := {}
+				for p: Vector2i in Board.reveal_order(cells):
+					colors[p] = Board.reveal_color(colors, p, random)
+				pieces += 1
+				if _internal_match(colors):
+					bad += 1
+	check(pieces == 6400 and bad == 0, "No revealed garbage piece has a ready-made match (%d pieces, %d bad)" % [pieces, bad])
+	# The real board conversion uses those colours, keeps the reveal schedule and stays deterministic per seed.
+	var runs: Array = []
+	var real_bad := 0
+	for seed_value in [3, 11]:
+		var seen: Array = []
+		for size: Vector2i in [Vector2i(8, 1), Vector2i(8, 3), Vector2i(3, 2), Vector2i(6, 4)]:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = seed_value
+			var board := Board.new(rng)
+			for y in Board.ROWS:
+				for x in Board.COLS:
+					board.grid[y][x] = null
+			board.queued.clear()
+			board.warn_time = 0.0
+			board.add_garbage(size.x, size.y, "normal", "wolf")
+			for i in 400:
+				board.advance(Battle.STEP, 0.0)
+			var id: int = board.garbage.keys()[0]
+			var cells: Array = board.garbage[id].cells.duplicate()
+			board._convert(id, true)
+			var steps := 0
+			while board.garbage.has(id) and steps < 2000:
+				board.advance(Battle.STEP, 0.0)
+				steps += 1
+			var colors := {}
+			for p: Vector2i in cells:
+				colors[p] = board.grid[p.y][p.x].color
+			if _internal_match(colors) or absi(steps - roundi((Board.GARBAGE_FLASH + cells.size() * Board.GARBAGE_REVEAL) / Battle.STEP)) > 2:
+				real_bad += 1
+			seen.append(colors.values())
+		runs.append(seen)
+	check(real_bad == 0, "Board-revealed garbage has no internal match and keeps its reveal timing")
+	var again := RandomNumberGenerator.new()
+	again.seed = 3
+	var first := RandomNumberGenerator.new()
+	first.seed = 3
+	check(Board.reveal_color({}, Vector2i.ZERO, first) == Board.reveal_color({}, Vector2i.ZERO, again), "Reveal colours are deterministic per seed")
+
+
 func _stone_crack() -> void:
 	check(is_equal_approx(Board.GARBAGE_FLASH, 0.9) and is_equal_approx(Board.GARBAGE_REVEAL, 0.15), "Garbage flash and reveal timings are unchanged by the stone crack visuals")
 	var board := empty_board()
@@ -782,6 +849,7 @@ func _physics() -> void:
 	_gear_icons()
 	_resource_meters()
 	_stone_crack()
+	_garbage_no_match()
 	_ignite_glow()
 	_pause_fit()
 	_enemy_intent()
