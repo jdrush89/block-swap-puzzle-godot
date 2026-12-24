@@ -7,6 +7,8 @@ signal row_raised
 signal chain_ended(chain: int)
 # A garbage piece hit the stack after dropping at least one row (drives the board shake).
 signal garbage_landed(id: int, cells: int)
+# Visual only: a converting garbage cell just turned back into a block.
+signal garbage_revealed(cell: Vector2i, kind: String)
 
 const COLS := 8
 const ROWS := 12
@@ -323,6 +325,7 @@ func _advance_conversion(id: int, dt: float) -> void:
 		if piece.kind == "sand":
 			block.mark = "sand"
 		grid[p.y][p.x] = block
+		garbage_revealed.emit(p, piece.kind)
 		state.index += 1
 		state.time += GARBAGE_REVEAL
 	if state.index < piece.cells.size() or state.time > 0.00001:

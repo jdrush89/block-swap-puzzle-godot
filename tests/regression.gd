@@ -297,6 +297,35 @@ func _resource_meters() -> void:
 	game.free()
 
 
+func _stone_crack() -> void:
+	check(is_equal_approx(Board.GARBAGE_FLASH, 0.9) and is_equal_approx(Board.GARBAGE_REVEAL, 0.15), "Garbage flash and reveal timings are unchanged by the stone crack visuals")
+	var board := empty_board()
+	board.add_garbage(3, 2, "normal", "wolf")
+	for i in 300:
+		board.advance(Battle.STEP, 0.0)
+	var id: int = board.garbage.keys()[0]
+	var expected: Array = Board.reveal_order(board.garbage[id].cells)
+	var game = load("res://game.gd").new()
+	var revealed := []
+	board.garbage_revealed.connect(func(cell: Vector2i, _kind: String) -> void: revealed.append(cell))
+	board.garbage_revealed.connect(game._on_garbage_revealed)
+	board._convert(id, true)
+	var steps := 0
+	while board.garbage.has(id) and steps < 600:
+		board.advance(Battle.STEP, 0.0)
+		steps += 1
+	check(revealed == expected, "Each stone tile cracks once, in reveal order (bottom row right to left, then up)")
+	check(game.shards.size() >= 1 and game.shards.back().cell == expected.back() and game.shards.back().kind == "normal", "Revealed cells start a shard effect for their stone")
+	var reveal_steps := roundi((Board.GARBAGE_FLASH + expected.size() * Board.GARBAGE_REVEAL) / Battle.STEP)
+	check(absi(steps - reveal_steps) <= 2, "The piece still finishes converting on the original schedule")
+	for i in roundi(game.SHARD_TIME / Battle.STEP) + 1:
+		game._age_effects(Battle.STEP)
+	check(game.shards.is_empty(), "Stone shards expire after their short break-away")
+	var tile: Rect2 = game.stone_rect(game.BOARD_POS, Vector2i(2, 5))
+	check(tile.size.x == game.TILE - 4 and not tile.intersects(game.stone_rect(game.BOARD_POS, Vector2i(3, 5))), "Stone tiles are separate per cell with a visible seam")
+	game.free()
+
+
 func _gear_icons() -> void:
 	var Icons = load("res://gear_icons.gd")
 	var looks := {}
@@ -472,6 +501,7 @@ func _physics() -> void:
 	_xp_bar()
 	_gear_icons()
 	_resource_meters()
+	_stone_crack()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
