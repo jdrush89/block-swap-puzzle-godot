@@ -458,9 +458,12 @@ func _hit_random(amount: int, element := -1) -> void:
 		strike(alive[rng.randi_range(0, alive.size() - 1)], amount, element)
 
 
-# Mana for a lone 3-block match; bigger matches pay one per block on every tier.
-static func match_mana(mode: int) -> int:
-	return Data.MATCH3_MANA[mode]
+# Base mana for a single (non-chain) match of `count` blocks of one colour on this tier.
+static func match_mana(mode: int, count: int, lone := true) -> int:
+	if count <= 3:
+		return Data.MATCH3_MANA[mode] if lone else count
+	var bonus: int = Data.BIG_MATCH_BONUS[mode]
+	return count + (count - 3 if bonus < 0 else bonus)
 
 
 func _gain(color: int, amount: int) -> void:
@@ -487,7 +490,7 @@ func _on_chain_end(_chain: int) -> void:
 		var count: int = chain_counts[i]
 		if count < 3:
 			continue
-		var base: int = count * chain_depth if combo else (match_mana(difficulty) if chain_blocks == 3 else count)
+		var base: int = count * chain_depth if combo else match_mana(difficulty, count, chain_blocks == 3)
 		gains[i] = base + gain_bonus + potion_bonus
 	var matched: bool = gains.any(func(value: int) -> bool: return value > 0)
 	if matched and mana_bonus_all and potion_bonus > 0:
