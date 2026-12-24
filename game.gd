@@ -91,6 +91,11 @@ var retry_party := []
 var retry_potions := []
 var library_return := "title"
 var reduce_motion := false
+# Ability targeting: 0 asks for a target with 1-N badges, 1 always hits the first enemy, 2 the lowest HP.
+const TARGET_MODES := ["Choose target", "First enemy", "Lowest HP"]
+var target_mode := 0
+var targeting := -1
+var settings_path := "user://settings.cfg"
 
 
 func _ready() -> void:
@@ -101,6 +106,7 @@ func _ready() -> void:
 	pause_view.visible = false
 	pause_view.draw.connect(_draw_pause_content)
 	add_child(pause_view)
+	load_settings()
 	saved = Route.restore()
 	if saved == null and FileAccess.file_exists(Route.save_path):
 		error_message = "The saved route could not be opened."
@@ -113,6 +119,8 @@ func _process(dt: float) -> void:
 	map_offset = lerpf(map_offset, map_target, minf(dt * 9.0, 1.0))
 	if scene == "victory" and not paused:
 		xp_time += dt
+	if targeting >= 0 and not can_target(targeting):
+		targeting = -1
 	if scene == "battle" and not paused:
 		shake_time = minf(SHAKE_TIME, shake_time + dt)
 		_age_effects(dt)
@@ -625,7 +633,9 @@ func _map_pan(delta: float) -> void:
 func _key(event: InputEventKey) -> void:
 	var key := event.physical_keycode if event.physical_keycode != 0 else event.keycode
 	if key == KEY_ESCAPE and not event.echo:
-		if paused:
+		if targeting >= 0 and not paused:
+			targeting = -1
+		elif paused:
 			paused = false
 		elif scene in ["battle", "map"]:
 			_open_pause()
@@ -670,7 +680,10 @@ func _key(event: InputEventKey) -> void:
 					KEY_SPACE, KEY_ENTER:
 						battle.swap()
 					KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8:
-						battle.cast(key - KEY_1)
+						if targeting >= 0 and key - KEY_1 < battle.living().size():
+							choose_target(key - KEY_1)
+						else:
+							use_ability(key - KEY_1)
 					KEY_Z, KEY_X, KEY_C:
 						_potion({KEY_Z: 0, KEY_X: 1, KEY_C: 2}[key])
 					KEY_E:
@@ -1054,9 +1067,12 @@ func _draw_battle() -> void:
 			x += 22 if costs.size() > 4 else 28
 		var remaining := battle.cooldown_left(slot)
 		var state := "Active" if remaining < 0.0 else ("%ds" % ceili(remaining) if remaining > 0.0 else ("Ready" if costs.is_empty() else ""))
+		if slot == targeting:
+			state = "Pick target"
+			art.box(rect.grow(3), Color(0, 0, 0, 0), 11, Color("#ffd166", 0.75 + (0.0 if reduce_motion else 0.25 * sin(duration * 8.0))), 2)
 		if not state.is_empty():
-			art.text(state, Vector2(rect.end.x - 10 - art.width_of(state, 12), rect.end.y - 10 if costs.size() <= 4 else rect.position.y + 39), 12, Color(tint, 0.95) if state == "Ready" else Art.MUTED)
-		toolbar.append([rect, func() -> void: battle.cast(slot)])
+			art.text(state, Vector2(rect.end.x - 10 - art.width_of(state, 12), rect.end.y - 10 if costs.size() <= 4 else rect.position.y + 39), 12, Color(tint, 0.95) if state == "Ready" else (Color("#ffd166") if slot == targeting else Art.MUTED))
+		toolbar.append([rect, use_ability.bind(slot)])
 	var portrait_area := Rect2(449, 178, 98, 98)
 	var lost: bool = ending.get("result", "") == "defeat"
 	art.portrait(portrait_area, "frog-wizard" if battle.active == 0 else "warrior", class_name_text, Art.ACCENT if not changing else Color("#f9bb5e"), beaten_pose(ending_phase()) if lost else "normal")
@@ -1120,7 +1136,9 @@ func _draw_battle() -> void:
 		art.text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, Art.MUTED, true)
 		if ending.is_empty() and enemy.hp > 0:
 			_draw_intent(battle.enemy_intent(enemy), intent_rect(i, alive.size()), multiple)
-		toolbar.append([rect.grow(6), battle.pick_target.bind(i)])
+		if targeting >= 0 and ending.is_empty():
+			_target_badge(target_badge_rect(i, alive.size()), i + 1)
+		toolbar.append([rect.grow(6), click_enemy.bind(i)])
 	_draw_lasting(alive)
 	for fx: Dictionary in move_effects:
 		EnemyFx.draw_move(self, fx, reduce_motion)
@@ -1227,6 +1245,79 @@ static func ability_well(rect: Rect2) -> Rect2:
 # Each enemy slot always reserves INTENT_H under its move name for the intent preview,
 # so portraits never move when the preview changes.
 const INTENT_H := 46.0
+
+
+# Targeting number badge in the gap left of each portrait, clear of the board, portraits, bars and intents.
+static func target_badge_rect(i: int, count: int) -> Rect2:
+	var rect := enemy_rect(i, count)
+	var d := 20.0 if count > 2 else 26.0
+	return Rect2(rect.position.x - d - 3.0, rect.position.y + 4.0, d, d)
+
+
+func _target_badge(rect: Rect2, number: int) -> void:
+	var pulse := 0.0 if reduce_motion else 0.5 + 0.5 * sin(duration * 7.0)
+	var c := rect.get_center()
+	var r := rect.size.x * 0.5
+	draw_circle(c, r + 1.0 + pulse * 1.5, Color("#ffd166", 0.35 + 0.25 * pulse), true, -1, true)
+	draw_circle(c, r - 1.0, Color("#ffd166"), true, -1, true)
+	art.text(str(number), c + Vector2(0, r * 0.42), 13 if r > 11.0 else 11, Color("#1a1220"), true, true)
+
+
+# Abilities that hit one enemy ask for a target when several are alive, unless the Targeting option
+# picks one. Pressing the same ability again cancels; nothing is spent until the cast happens.
+func use_ability(slot: int) -> void:
+	if targeting == slot:
+		targeting = -1
+		return
+	targeting = -1
+	if not battle.can_cast(slot):
+		return
+	var alive := battle.living()
+	if Battle.needs_target(battle.ability(slot)) and alive.size() > 1:
+		match target_mode:
+			0:
+				targeting = slot
+				return
+			1:
+				battle.pick_target(0)
+			2:
+				battle.pick_target(Battle.lowest_hp(alive))
+	battle.cast(slot)
+
+
+func choose_target(index: int) -> void:
+	if targeting < 0 or index < 0 or index >= battle.living().size():
+		return
+	var slot := targeting
+	targeting = -1
+	battle.pick_target(index)
+	battle.cast(slot)
+
+
+func click_enemy(index: int) -> void:
+	if targeting >= 0:
+		choose_target(index)
+	else:
+		battle.pick_target(index)
+
+
+func can_target(slot: int) -> bool:
+	return scene == "battle" and battle != null and ending.is_empty() and battle.can_cast(slot) and battle.living().size() > 1
+
+
+func load_settings() -> void:
+	var config := ConfigFile.new()
+	if config.load(settings_path) != OK:
+		return
+	reduce_motion = bool(config.get_value("settings", "reduce_motion", reduce_motion))
+	target_mode = clampi(int(config.get_value("settings", "targeting", target_mode)), 0, TARGET_MODES.size() - 1)
+
+
+func save_settings() -> void:
+	var config := ConfigFile.new()
+	config.set_value("settings", "reduce_motion", reduce_motion)
+	config.set_value("settings", "targeting", target_mode)
+	config.save(settings_path)
 
 
 static func enemy_rect(i: int, count: int) -> Rect2:
@@ -2167,10 +2258,11 @@ const UI_RED := Color("#ef3b3b")
 const UI_LINE := Color("#36304f")
 const UI_GOLD := Color("#eab308")
 const PAUSE_LABELS := {"spells": "Spells", "inventory": "Inventory", "stats": "Stats", "enemy": "Enemy", "controls": "Controls"}
-const BINDINGS := [["Move cursor", ["↑ ↓ ← →", "WASD"]], ["Swap blocks", ["Space", "Enter"]], ["Raise stack", ["Shift"]], ["Cast spell / skill", ["1 – 8"]], ["Use potion", ["Z", "X", "C"]], ["Equipment ability", ["E"]], ["Target enemy", ["Tab"]], ["Switch character", ["Q (hold)"]], ["Show hint", ["H"]], ["Pause", ["Esc"]]]
+const BINDINGS := [["Move cursor", ["↑ ↓ ← →", "WASD"]], ["Swap blocks", ["Space", "Enter"]], ["Raise stack", ["Shift"]], ["Cast spell / skill", ["1 – 8"]], ["Use potion", ["Z", "X", "C"]], ["Equipment ability", ["E"]], ["Pick target", ["1 – 4", "Click"]], ["Cycle target", ["Tab"]], ["Switch character", ["Q (hold)"]], ["Show hint", ["H"]], ["Pause", ["Esc"]]]
 
 
 func _open_pause() -> void:
+	targeting = -1
 	fast_touch = false
 	switch_touch = false
 	paused = true
@@ -2469,7 +2561,18 @@ func _control_blocks() -> Array:
 	blocks.append([48, func(r: Rect2) -> void:
 		art.box(Rect2(r.position, r.size - Vector2(0, 4)), UI_SECOND.darkened(0.15), 9)
 		art.text("Reduce motion", r.position + Vector2(14, 26), 13, Art.INK, false, true)
-		_ui_button(Rect2(r.end.x - 74, r.position.y + 7, 64, 28), "On" if reduce_motion else "Off", func() -> void: reduce_motion = not reduce_motion, UI_BLUE if reduce_motion else UI_SECOND)])
+		_ui_button(Rect2(r.end.x - 74, r.position.y + 7, 64, 28), "On" if reduce_motion else "Off", func() -> void:
+			reduce_motion = not reduce_motion
+			save_settings(), UI_BLUE if reduce_motion else UI_SECOND)])
+	blocks.append([84, func(r: Rect2) -> void:
+		art.box(Rect2(r.position, r.size - Vector2(0, 4)), UI_SECOND.darkened(0.15), 9)
+		art.text("Targeting", r.position + Vector2(14, 26), 13, Art.INK, false, true)
+		var w := (r.size.x - 28 - 12) / TARGET_MODES.size()
+		for m in TARGET_MODES.size():
+			var chosen := target_mode == m
+			_ui_button(Rect2(r.position.x + 14 + m * (w + 6), r.position.y + 40, w, 30), TARGET_MODES[m], func() -> void:
+				target_mode = m
+				save_settings(), UI_BLUE if chosen else UI_SECOND)])
 	return blocks
 
 
