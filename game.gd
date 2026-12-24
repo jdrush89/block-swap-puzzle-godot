@@ -833,9 +833,9 @@ func _draw_title() -> void:
 	for i in count:
 		_button(Rect2(640 - count * 51 + 5 + i * 102, 403, 92, 40), Data.DIFFICULTIES[i], func() -> void: difficulty = i, false, true, i == difficulty)
 	var descriptions := [
-		"Mightiest heroes, slow opponents, triple mana and no squish damage",
-		"Much stronger heroes, slow opponents, triple mana for 3-matches",
-		"Stronger heroes, slower opponents, triple mana for 3-matches",
+		"Mightiest heroes, slow opponents, more mana from matches and no squish damage",
+		"Much stronger heroes, slow opponents, more mana from matches (3 for a 3-match)",
+		"Stronger heroes, slower opponents, more mana from matches (3 for a 3-match)",
 		"The standard experience; a defeat ends the run",
 		"Less health, faster opponents; a defeat ends the run",
 	]

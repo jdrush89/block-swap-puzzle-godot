@@ -276,6 +276,14 @@ func stat(index: int, hero_index := -1) -> int:
 	return total_stat(party[who], index, extra)
 
 
+# A stat without the difficulty multiplier on the class's starting value, so level-ups, gear and
+# shrines still count but easier tiers don't inflate stat-driven bonuses like mana per match.
+func unscaled_stat(index: int) -> int:
+	var base: int = (Data.WIZARD_STATS if active == 0 else Data.WARRIOR_STATS)[index]
+	var scaled: int = character(active, difficulty).stats[index]
+	return stat(index) - scaled + base
+
+
 func level(color: int) -> int:
 	return element_level(party[0], color)
 
@@ -515,7 +523,7 @@ func _on_chain_end(_chain: int) -> void:
 	if chain_waves == 0:
 		return
 	var combo := chain_waves > 1
-	var gain_bonus := floori(stat(3) / 15.0)
+	var gain_bonus := maxi(0, floori(unscaled_stat(3) / 15.0))
 	var potion_bonus := mana_bonus if active == 0 and not bonus else 0
 	var gains := [0, 0, 0, 0, 0, 0]
 	for i in 6:
