@@ -652,6 +652,15 @@ func _node_point(c: int, index: int) -> Vector2:
 
 
 # The visible window in view coordinates, including any letterbox margins.
+# Virtual 1280x850 layout to window pixels; every battle element draws through this.
+func _screen_transform() -> Transform2D:
+	return Transform2D(0, Vector2.ONE * render_scale, 0, render_origin)
+
+
+func board_transform(shake: float) -> Transform2D:
+	return _screen_transform().translated_local(Vector2(0, roundf(shake)))
+
+
 func _screen_rect() -> Rect2:
 	return Rect2(-render_origin / render_scale, size / render_scale)
 
@@ -879,9 +888,10 @@ static func shake_offset(time: float, power: float) -> float:
 
 func _draw_field(glyphs: Array) -> void:
 	var shake := 0.0 if reduce_motion else shake_offset(shake_time, shake_power)
-	draw_set_transform(Vector2(0, roundf(shake)))
+	# The shake offsets the board on top of the window's letterbox transform, then restores it.
+	draw_set_transform_matrix(board_transform(shake))
 	_draw_board(glyphs)
-	draw_set_transform(Vector2.ZERO)
+	draw_set_transform(render_origin, 0, Vector2.ONE * render_scale)
 	_draw_incoming()
 
 
