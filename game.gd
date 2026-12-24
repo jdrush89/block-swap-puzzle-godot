@@ -1437,10 +1437,10 @@ func _draw_board(glyphs: Array) -> void:
 		var row_y := origin.y + y * TILE
 		if row_y > FIELD.position.y + 2 and row_y < FIELD.end.y - 2:
 			art.line(Vector2(FIELD.position.x + 3, row_y), Vector2(FIELD.end.x - 3, row_y), Color("#1c1c31"), 1)
-	var ignited := battle.garbage_ignited()
 	var glow := ignite_glow(reduce_motion, duration)
 	for id: int in board.garbage:
 		var piece: Dictionary = board.garbage[id]
+		var ignited := battle.piece_ignited(piece)
 		var p: Vector2i = piece.cells[0]
 		var end: Vector2i = piece.cells.back()
 		var drop: float = piece.get("fall", 0.0) if not reduce_motion else 0.0
