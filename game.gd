@@ -1032,7 +1032,12 @@ func _draw_battle() -> void:
 		var rect := ability_rect(slot, hero.abilities.size())
 		var ready := battle.can_cast(slot)
 		var tint := AbilityFx.tint(id)
+		var charged := battle.full_meters(id)
+		if not charged.is_empty():
+			_full_meter_glow(rect, charged, duration + slot * 0.21, false)
 		art.box(rect, Art.PANEL if not ready else Art.PANEL.lerp(tint, 0.08), 9, tint.darkened(0.25) if ready else Art.BORDER, 2 if ready else 1)
+		if not charged.is_empty():
+			_full_meter_glow(rect, charged, duration + slot * 0.21, true)
 		var well := ability_well(rect)
 		art.box(well, Color("#0d0d1a"), 8, Color(tint, 0.35) if ready else Color("#24243a"))
 		AbilityFx.ready_icon(self, id, well.get_center(), well.size.x * 0.5, duration + slot * 0.37, ready, reduce_motion)
@@ -1174,6 +1179,45 @@ const HERO_CENTER := Vector2(498, 227)
 static func ability_rect(slot: int, count: int) -> Rect2:
 	var step := 62.0 if count > 6 else 76.0
 	return Rect2(222, 180 + slot * step, 214, step - 8)
+
+
+# Colour of a Warrior skill's full-meter glow: cycles through its full meters' colours.
+static func full_glow_color(meters: Array, t: float, still: bool) -> Color:
+	if still or meters.size() == 1:
+		return Art.COLORS[meters[0]]
+	return Art.COLORS[meters[int(floorf(t / 0.8)) % meters.size()]]
+
+
+static func full_glow_strength(t: float, still: bool) -> float:
+	return 0.8 if still else 0.55 + 0.45 * sin(t * TAU * 1.6)
+
+
+# A strong pulsing halo in the meter's colour behind the box, then a bright border and two sparks
+# racing around it. Reduce motion keeps a steady halo and border with no sparks.
+func _full_meter_glow(rect: Rect2, meters: Array, t: float, front: bool) -> void:
+	var color := full_glow_color(meters, t, reduce_motion)
+	var strength := full_glow_strength(t, reduce_motion)
+	if not front:
+		for ring in 4:
+			art.box(rect.grow(2.0 + ring * 3.0), Color(color, strength * (0.42 - ring * 0.09)), 11 + ring * 3)
+		return
+	art.box(rect, Color(color, 0.1 * strength), 9, Color(color.lightened(0.25), 0.6 + 0.4 * strength), 2)
+	if reduce_motion:
+		return
+	var perimeter := 2.0 * (rect.size.x + rect.size.y)
+	for k in 2:
+		var d := fposmod(t * 260.0 + k * perimeter * 0.5, perimeter)
+		var p := rect.position
+		if d < rect.size.x:
+			p += Vector2(d, 0)
+		elif d < rect.size.x + rect.size.y:
+			p += Vector2(rect.size.x, d - rect.size.x)
+		elif d < 2.0 * rect.size.x + rect.size.y:
+			p += Vector2(rect.size.x - (d - rect.size.x - rect.size.y), rect.size.y)
+		else:
+			p += Vector2(0, rect.size.y - (d - 2.0 * rect.size.x - rect.size.y))
+		draw_circle(p, 6.0, Color(color, 0.35), true, -1, true)
+		draw_circle(p, 3.0, color.lightened(0.6), true, -1, true)
 
 
 static func ability_well(rect: Rect2) -> Rect2:

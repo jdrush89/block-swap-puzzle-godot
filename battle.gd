@@ -277,6 +277,13 @@ func max_mana() -> int:
 	return maxi(2, 20 + (stat(3, 0) - 10) * 2)
 
 
+# Full meters a Warrior skill draws on (empty for spells or while the Wizard is active).
+func full_meters(id: String) -> Array:
+	if active != 1:
+		return []
+	return Data.SKILL_METERS.get(id, []).filter(func(m: int) -> bool: return resources[1][m] >= meter_max(m))
+
+
 func meter_max(color: int) -> int:
 	var cap: int = party[1].max_meters[color] if party.size() > 1 else 6
 	return floori(cap * energize_mult) if has_effect("Energize") else cap
