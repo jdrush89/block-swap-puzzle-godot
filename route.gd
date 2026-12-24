@@ -6,6 +6,8 @@ const SAVE := "user://route.save"
 const WIDTH := 6
 const COLUMNS := 25
 const SERVICES := ["Shop", "Bonfire", "Blacksmith", "Shrine", "Event"]
+const LOCK_CHANCE := 0.35
+const BRANCH_CHANCE := 0.5
 const BANDS := [Vector2i(2, 5), Vector2i(5, 10), Vector2i(11, 15), Vector2i(16, 20)]
 
 static var save_path := SAVE
@@ -60,17 +62,57 @@ func _init(seed_number: int, mode: int) -> void:
 					"enemy": pack[0] if not pack.is_empty() else "", "pack": pack, "links": [],
 				})
 		columns.append(nodes)
+	var locked := 0
 	for c in COLUMNS - 1:
-		var following: Array = columns[c + 1]
-		for node: Dictionary in columns[c]:
-			if following.size() == 1:
-				node.links.append(0)
-			else:
-				var nearest := clampi(roundi(node.lane * (following.size() - 1.0) / maxi(1, columns[c].size() - 1)), 0, following.size() - 1)
-				node.links.append(nearest)
-				var extra := nearest + (1 if nearest < following.size() - 1 else -1)
-				if rng.randf() < 0.7:
-					node.links.append(extra)
+		# Locked stretches add no branches, so a node's single path continues for a few columns.
+		if locked > 0:
+			locked -= 1
+		elif c >= 1 and rng.randf() < LOCK_CHANCE:
+			locked = rng.randi_range(2, 3)
+		_link(c, locked > 0)
+
+
+# Each node links to its nearest node in the next column; any node nothing reaches gets a link
+# from its nearest node in this column. Outside locked stretches some nodes branch to a
+# neighbouring node as well. Links never cross.
+func _link(c: int, locked: bool) -> void:
+	var here: Array = columns[c]
+	var following: Array = columns[c + 1]
+	var reached := {}
+	for i in here.size():
+		var target := _nearest(i, here.size(), following.size())
+		here[i].links.append(target)
+		reached[target] = true
+	for j in following.size():
+		if not reached.has(j):
+			var source: Dictionary = here[_nearest(j, following.size(), here.size())]
+			source.links.append(j)
+			source.links.sort()
+	if locked:
+		return
+	for i in here.size():
+		if here[i].links.size() > 1 or rng.randf() >= BRANCH_CHANCE:
+			continue
+		var step := -1 if rng.randf() < 0.5 else 1
+		for target: int in [here[i].links[0] + step, here[i].links[0] - step]:
+			if target >= 0 and target < following.size() and not _crosses(here, i, target):
+				here[i].links.append(target)
+				here[i].links.sort()
+				break
+
+
+static func _nearest(index: int, count: int, other: int) -> int:
+	if count <= 1 or other <= 1:
+		return 0 if other <= 1 else clampi(index, 0, other - 1)
+	return clampi(roundi(index * (other - 1.0) / (count - 1.0)), 0, other - 1)
+
+
+static func _crosses(here: Array, source: int, target: int) -> bool:
+	for k in here.size():
+		for l: int in here[k].links:
+			if (k < source and l > target) or (k > source and l < target):
+				return true
+	return false
 
 
 func _encounter(c: int, region: int, kind: String) -> Array:
