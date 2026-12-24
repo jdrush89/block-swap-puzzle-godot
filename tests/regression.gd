@@ -297,6 +297,36 @@ func _resource_meters() -> void:
 	game.free()
 
 
+func _ignite_glow() -> void:
+	var Game = load("res://game.gd")
+	var battle := Battle.new(["flameo"], [Battle.character(0, 2)], 2, 5)
+	battle.enemies[0].attack = ["Ignite", 9, "garbage_burn"]
+	battle._attack(battle.enemies[0])
+	check(battle.board.garbage.is_empty() and not battle.garbage_ignited(), "Ignite with no garbage on the board neither burns nor glows")
+	battle.board.add_garbage(4, 1, "normal", "flameo")
+	for i in 300:
+		battle.board.advance(Battle.STEP, 0.0)
+	battle.enemies[0].attack = ["Ignite", 9, "garbage_burn"]
+	battle._attack(battle.enemies[0])
+	check(battle.garbage_ignited() and Game.garbage_tint("normal", true) == Game.IGNITED_GARBAGE, "Ignite turns garbage red while it burns")
+	battle.effects["Cleanse"] = battle.time + 5.0
+	check(not battle.garbage_ignited(), "Cleanse stops the burn and the glow together")
+	battle.effects.erase("Cleanse")
+	for y in Board.ROWS:
+		for x in Board.COLS:
+			var cell: Variant = battle.board.grid[y][x]
+			if cell != null and cell.has("piece"):
+				battle.board.grid[y][x] = null
+	battle.board.garbage.clear()
+	check(not battle.garbage_ignited() and Game.garbage_tint("normal", false) != Game.IGNITED_GARBAGE, "Clearing all garbage returns it to normal colours")
+	battle.board.add_garbage(2, 1, "normal", "flameo")
+	for i in 300:
+		battle.board.advance(Battle.STEP, 0.0)
+	battle.effects["Garbage burn"] = battle.time - 0.01
+	check(not battle.garbage_ignited(), "The glow ends when Ignite wears off")
+	check(Game.ignite_glow(true, 0.1) == Game.ignite_glow(true, 0.6) and Game.ignite_glow(false, 0.25) != Game.ignite_glow(false, 0.75), "Reduce motion keeps a steady red glow; otherwise it pulses")
+
+
 func _stone_crack() -> void:
 	check(is_equal_approx(Board.GARBAGE_FLASH, 0.9) and is_equal_approx(Board.GARBAGE_REVEAL, 0.15), "Garbage flash and reveal timings are unchanged by the stone crack visuals")
 	var board := empty_board()
@@ -502,6 +532,7 @@ func _physics() -> void:
 	_gear_icons()
 	_resource_meters()
 	_stone_crack()
+	_ignite_glow()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)

@@ -304,6 +304,11 @@ func _status(name: String, duration: float) -> void:
 	effects[name] = time + duration
 
 
+# Flameo's Ignite: garbage burns the player while the debuff is up and garbage remains.
+func garbage_ignited() -> bool:
+	return has_effect("Garbage burn") and not has_effect("Cleanse") and not board.garbage.is_empty()
+
+
 func has_effect(name: String) -> bool:
 	return effects.get(name, 0.0) > time
 
@@ -1084,7 +1089,7 @@ func advance(fast: bool, switching: bool) -> void:
 		status_tick += 3.0
 		if not has_effect("Cleanse"):
 			var poison := board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "poison")
-			var burning := has_effect("Burning") or has_effect("Searing burn") or (has_effect("Garbage burn") and not board.garbage.is_empty())
+			var burning := has_effect("Burning") or has_effect("Searing burn") or garbage_ignited()
 			var fire := board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind in ["fire", "confusion"])
 			_player_damage((1 if poison else 0) + (1 if burning or fire else 0) + (bind_damage if bind > 0 else 0) + board.mark_count("ignite"), true)
 		if party.size() > 0 and has_gear(party[0], "breastplate-of-mana-burning"):
