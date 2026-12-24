@@ -279,6 +279,33 @@ func _map_routes() -> void:
 	check(tidy == seeds, "Map labels never overlap a node or another label (%d/%d seeds)" % [tidy, seeds])
 
 
+func _xp_bar() -> void:
+	var Game = load("res://game.gd")
+	var route := Route.new(12, 2)
+	route.recruit()
+	route.party[0].xp = 70
+	route.party[1].level = 2
+	route.party[1].xp = 30
+	var entries := [{"hero": 0, "level": 1, "xp": 70, "gained": 210}, {"hero": 1, "level": 2, "xp": 30, "gained": 210}]
+	route.award(210)
+	for entry: Dictionary in entries:
+		var done: Dictionary = Game.xp_state(entry, 1.0)
+		var hero: Dictionary = route.party[entry.hero]
+		check(done.level == hero.level and is_equal_approx(done.xp, hero.xp), "The XP bar ends on the hero's real level and XP (hero %d)" % entry.hero)
+		var previous: Dictionary = Game.xp_state(entry, 0.0)
+		var wraps := 0
+		var steady := true
+		for k in range(1, 201):
+			var state: Dictionary = Game.xp_state(entry, k / 200.0)
+			steady = steady and state.bars >= previous.bars and state.level >= previous.level
+			if state.level > previous.level:
+				wraps += 1
+				steady = steady and state.fill < previous.fill
+			previous = state
+		check(steady and wraps == done.ups and wraps == hero.level - entry.level, "The bar fills steadily and resets once per level-up (hero %d, %d wraps)" % [entry.hero, wraps])
+	check(Game.xp_state(entries[0], 1.0).ups == 2 and is_equal_approx(Game.xp_state(entries[0], 0.0).fill, 0.7), "Two level-ups wrap the bar twice from where the hero started")
+
+
 func _move_fx() -> void:
 	var Fx = load("res://enemy_fx.gd")
 	var Game = load("res://game.gd")
@@ -410,6 +437,7 @@ func _landing_shake() -> void:
 func _physics() -> void:
 	_ability_fx()
 	_move_fx()
+	_xp_bar()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
