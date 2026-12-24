@@ -182,13 +182,17 @@ func finish(index: int) -> void:
 	attempts = 0
 
 
+static func xp_needed(level: int) -> int:
+	return floori(100.0 * pow(1.2, level - 1))
+
+
 func award(experience: int) -> Array:
 	var levels := []
 	for i in party.size():
 		var hero: Dictionary = party[i]
 		hero.xp += floori(experience * (1.0 + Battle.gear_value(hero, "exp_bonus") / 100.0))
-		while hero.xp >= floori(100.0 * pow(1.2, hero.level - 1)):
-			hero.xp -= floori(100.0 * pow(1.2, hero.level - 1))
+		while hero.xp >= xp_needed(hero.level):
+			hero.xp -= xp_needed(hero.level)
 			hero.level += 1
 			var growth: Array = Data.WIZARD_GROWTH if i == 0 else Data.WARRIOR_GROWTH
 			for stat in growth.size():

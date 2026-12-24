@@ -72,6 +72,12 @@ var drag_distance := 0.0
 var error_message := ""
 var reward_text := ""
 var steps := []
+# Post-fight experience bars: per hero {hero, level, xp, gained}, animated by xp_time.
+var xp_gain: Array = []
+var xp_time := 0.0
+const XP_FILL_MIN := 0.7 # seconds for a small gain
+const XP_PER_BAR := 0.75 # extra seconds per full bar filled, so level-ups read clearly
+const XP_LEVEL_FLASH := 0.8 # how long LEVEL UP shows after the bar wraps
 var service := {}
 var hint := Vector2i(-1, -1)
 var hint_time := 0.0
@@ -99,6 +105,8 @@ func _process(dt: float) -> void:
 	duration += dt
 	hint_time = maxf(0.0, hint_time - dt)
 	map_offset = lerpf(map_offset, map_target, minf(dt * 9.0, 1.0))
+	if scene == "victory" and not paused:
+		xp_time += dt
 	if scene == "battle" and not paused:
 		shake_time = minf(SHAKE_TIME, shake_time + dt)
 		_age_effects(dt)
@@ -358,6 +366,8 @@ func _finish_battle() -> void:
 	scene = "victory"
 	reward_text = ""
 	steps.clear()
+	xp_gain.clear()
+	xp_time = 0.0
 	if practice:
 		return
 	route.gold += battle.gold
@@ -365,7 +375,16 @@ func _finish_battle() -> void:
 	for enemy: Dictionary in battle.enemies:
 		pack_ids.append(enemy.id)
 	route.finish_fight(pack_ids)
-	for level: Dictionary in route.award(battle.xp):
+	var before := []
+	for hero: Dictionary in route.party:
+		before.append([hero.level, hero.xp])
+	var levels := route.award(battle.xp)
+	for i in route.party.size():
+		var gained: int = route.party[i].xp - before[i][1]
+		for level in range(before[i][0], route.party[i].level):
+			gained += Route.xp_needed(level)
+		xp_gain.append({"hero": i, "level": before[i][0], "xp": before[i][1], "gained": gained})
+	for level: Dictionary in levels:
 		steps.append({"kind": "level", "hero": level.hero, "level": level.level})
 		if level.level % 3 == 0:
 			steps.append({"kind": "learn", "hero": level.hero})
@@ -649,8 +668,11 @@ func _key(event: InputEventKey) -> void:
 					KEY_H:
 						_show_hint()
 		"victory":
-			if key in [KEY_ENTER, KEY_SPACE] and not event.echo and steps.is_empty():
-				_advance_route()
+			if key in [KEY_ENTER, KEY_SPACE] and not event.echo:
+				if not xp_done():
+					xp_time = xp_duration()
+				elif steps.is_empty():
+					_advance_route()
 		"bonus":
 			if key in [KEY_ENTER, KEY_SPACE] and not event.echo:
 				_title()
@@ -696,6 +718,9 @@ func _click(p: Vector2) -> void:
 				return
 	if not paused and scene == "battle" and not ending.is_empty():
 		_skip_ending()
+		return
+	if not paused and scene == "victory" and not xp_done():
+		xp_time = xp_duration()
 		return
 	for i in range(toolbar.size() - 1, -1, -1):
 		if toolbar[i][0].has_point(p):
@@ -1593,6 +1618,83 @@ func _draw_step() -> void:
 			_button(Rect2(838, 585, 170, 43), "Leave it", _swap_potion.bind(-1))
 
 
+# Seconds the bars take to fill: longer when they wrap through level-ups.
+func xp_duration() -> float:
+	var longest := 0.0
+	for entry: Dictionary in xp_gain:
+		longest = maxf(longest, xp_state(entry, 1.0).bars)
+	return XP_FILL_MIN + XP_PER_BAR * longest if not xp_gain.is_empty() else 0.0
+
+
+func xp_done() -> bool:
+	return xp_time >= xp_duration()
+
+
+# Bar state after `share` (0..1) of the gained XP has been added: level, xp into it, fill and
+# bars = how many bar-lengths have filled so far (wrapping once per level-up).
+static func xp_state(entry: Dictionary, share: float) -> Dictionary:
+	var level: int = entry.level
+	var xp := float(entry.xp)
+	var remaining: float = entry.gained * clampf(share, 0.0, 1.0)
+	var bars := 0.0
+	while xp + remaining >= Route.xp_needed(level):
+		var need := float(Route.xp_needed(level))
+		bars += (need - xp) / need
+		remaining -= need - xp
+		xp = 0.0
+		level += 1
+	var need := float(Route.xp_needed(level))
+	bars += remaining / need
+	xp += remaining
+	return {"level": level, "xp": xp, "need": need, "fill": xp / need, "bars": bars, "ups": level - entry.level}
+
+
+# Eased share of the gain shown at time t: bars fill at a steady pace, slowing at the end.
+func xp_share(t: float) -> float:
+	var q := clampf(t / maxf(0.001, xp_duration()), 0.0, 1.0)
+	if reduce_motion:
+		return 1.0
+	return 1.0 - pow(1.0 - q, 2.0)
+
+
+func _draw_xp_bars() -> void:
+	if xp_gain.is_empty():
+		return
+	var count := xp_gain.size()
+	var width := 300.0
+	var gap := 40.0
+	var left := 640.0 - (count * width + (count - 1) * gap) * 0.5
+	var share := xp_share(xp_time)
+	for i in count:
+		var entry: Dictionary = xp_gain[i]
+		var state := xp_state(entry, share)
+		var x := left + i * (width + gap)
+		var bar := Rect2(x, 496, width, 16)
+		art.text("%s  Lv %d" % [_hero_name(entry.hero), state.level], Vector2(x, 489), 14, Art.INK, false, true)
+		art.text("+%d XP" % entry.gained, Vector2(bar.end.x - art.width_of("+%d XP" % entry.gained, 12), 489), 12, Color("#ffc65b"))
+		art.box(bar, Color("#151325"), 8, Art.BORDER)
+		if state.fill > 0.0:
+			art.box(Rect2(bar.position, Vector2(maxf(14.0, bar.size.x * state.fill), bar.size.y)).grow(-2), Color("#8b7cf8"), 6)
+		art.text("%d / %d" % [floori(state.xp), state.need], Vector2(bar.get_center().x, bar.end.y + 15), 11, Art.MUTED, true, false, true)
+		if state.ups > 0:
+			# Time since the bar last wrapped: the share where the latest level-up happened.
+			var since := xp_time - _xp_wrap_time(entry, state.ups)
+			if since < XP_LEVEL_FLASH or xp_done():
+				var glow := 1.0 if reduce_motion or xp_done() else clampf(1.0 - since / XP_LEVEL_FLASH, 0.35, 1.0)
+				art.text("LEVEL UP!" if state.ups == 1 else "LEVEL UP x%d!" % state.ups, Vector2(bar.get_center().x, 478), 15, Color(Color("#ffd55f"), snappedf(glow, 0.05)), true, true)
+
+
+# When (in xp_time) the bar wrapped for the nth level-up, found by stepping the eased timeline.
+func _xp_wrap_time(entry: Dictionary, ups: int) -> float:
+	var steps_count := 120
+	var total := xp_duration()
+	for k in steps_count + 1:
+		var t := total * k / steps_count
+		if xp_state(entry, xp_share(t)).ups >= ups:
+			return t
+	return total
+
+
 func _draw_result() -> void:
 	if scene == "complete":
 		art.text("Route Complete", Vector2(640, 339), 59, Art.ACCENT, true, true)
@@ -1623,13 +1725,10 @@ func _draw_result() -> void:
 	if won:
 		art.text("+%d XP      +%d Gold      %d Score" % [battle.xp, battle.gold, battle.score], Vector2(640, 410), 24, Art.INK, true, true)
 		art.text("Practice complete." if practice else reward_text, Vector2(640, 450), 16, Color("#ffc65b"), true)
-		if not practice:
-			var party_line := PackedStringArray()
-			for i in route.party.size():
-				var hero: Dictionary = route.party[i]
-				party_line.append("%s Lv %d  %d/%d HP  %d/%d XP" % [_hero_name(i), hero.level, hero.hp, hero.max_hp, hero.xp, floori(100.0 * pow(1.2, hero.level - 1))])
-			art.text("     ".join(party_line), Vector2(640, 485), 14, Art.MUTED, true)
-		if not steps.is_empty():
+		_draw_xp_bars()
+		if not xp_done():
+			art.text("Click or press Enter to skip", Vector2(640, 560), 12, Art.MUTED, true)
+		elif not steps.is_empty():
 			_draw_step()
 		else:
 			_center_button(562, "Back to encyclopedia" if practice else "Continue", _advance_route, true)

@@ -186,6 +186,15 @@ func _run() -> void:
 	_check(game.scene == "victory", "First encounter can be won with actual matches and Fireball (%s at %.1fs, mana %s, enemies %s)" % [game.scene, game.battle.time, game.battle.resources[0], game.battle.living().map(func(e: Dictionary) -> int: return e.hp)])
 	if game.scene == "victory":
 		_check(not game.steps.is_empty() and game.steps[0].kind == "loot", "Victory offers an equipment choice")
+		_check(game.xp_gain.size() == game.route.party.size() and game.xp_gain.all(func(entry: Dictionary) -> bool: return entry.gained > 0) and not game.xp_done(), "Victory starts an experience bar for each hero that gained XP")
+		var bar_entry: Dictionary = game.xp_gain[0]
+		var final_state: Dictionary = game.xp_state(bar_entry, 1.0)
+		_check(final_state.level == game.route.party[0].level and is_equal_approx(final_state.xp, game.route.party[0].xp), "The experience bar ends on the hero's new level and XP")
+		game.xp_time = game.xp_duration() * 0.5
+		await _shot("05a-xp-filling.png")
+		var steps_before: int = game.steps.size()
+		_key(KEY_ENTER)
+		_check(game.xp_done() and game.scene == "victory" and game.steps.size() == steps_before, "Enter first finishes the experience bars without skipping a reward")
 		await _shot("05-victory.png")
 		var guard := 0
 		while not game.steps.is_empty() and guard < 20:
