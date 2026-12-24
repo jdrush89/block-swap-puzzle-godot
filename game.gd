@@ -53,6 +53,9 @@ var duration := 0.0
 var shake_time := SHAKE_TIME
 var effects: Array = []
 var move_effects: Array = []
+# Stone breaking off revealed garbage cells: {cell, kind, t}.
+var shards: Array = []
+const SHARD_TIME := 0.45
 var shake_power := 0.0
 var accumulator := 0.0
 var ending := {}
@@ -197,9 +200,11 @@ func _start_battle(id: String, preview_seed := -1) -> void:
 func _enter_battle() -> void:
 	battle.board.garbage_landed.connect(_on_garbage_landed)
 	battle.enemy_moved.connect(_on_enemy_moved)
+	battle.board.garbage_revealed.connect(_on_garbage_revealed)
 	battle.ability_used.connect(_on_ability_used)
 	effects.clear()
 	move_effects.clear()
+	shards.clear()
 	ending = {}
 	last_alive = battle.living()
 	shake_time = SHAKE_TIME
@@ -1178,6 +1183,10 @@ func _on_ability_used(id: String, focus: int, count: int) -> void:
 	effects.append(AbilityFx.make(id, HERO_CENTER, points, row_y, FIELD))
 
 
+func _on_garbage_revealed(cell: Vector2i, kind: String) -> void:
+	shards.append({"cell": cell, "kind": kind, "t": 0.0})
+
+
 func _on_enemy_moved(focus: int, count: int, enemy_id: String, move: String) -> void:
 	var enemy: Dictionary = battle.living()[focus]
 	var column_x := BOARD_POS.x + (clampi(enemy.get("marker", 0), 0, Board.COLS - 1) + 0.5) * TILE
@@ -1188,6 +1197,9 @@ func _age_effects(dt: float) -> void:
 	for fx: Dictionary in effects + move_effects:
 		fx.t += dt
 	effects = effects.filter(func(fx: Dictionary) -> bool: return fx.t < fx.life)
+	for shard: Dictionary in shards:
+		shard.t += dt
+	shards = shards.filter(func(shard: Dictionary) -> bool: return shard.t < SHARD_TIME)
 	move_effects = move_effects.filter(func(fx: Dictionary) -> bool: return fx.t < fx.life)
 
 
@@ -1342,8 +1354,11 @@ func _draw_board(glyphs: Array) -> void:
 			if piece.has("converting"):
 				var flash: float = 0.6 if reduce_motion else 0.35 + 0.35 * sin(duration * 30.0)
 				fill = fill.lerp(Color.WHITE, flash if piece.converting.index == 0 else 0.12)
-			# Clearing garbage drops its outline so it reads as blocks being revealed.
-			if piece.has("converting"):
+			# Clearing garbage drops its outline, then splits into stone tiles that crack away one by one.
+			if piece.has("converting") and piece.converting.index > 0:
+				_draw_stone_tiles(piece, origin, color)
+				continue
+			elif piece.has("converting"):
 				art.box(rect, fill, 7)
 			else:
 				art.box(rect, fill, 7, color.lightened(0.25), 2)
@@ -1396,6 +1411,8 @@ func _draw_board(glyphs: Array) -> void:
 					var mark_color := Color("#1c1424") if mark != "ignite" else Color("#b73321")
 					art.box(Rect2(rect.end.x - 13, rect.position.y + 1, 12, 13), mark_color, 3)
 					art.text(str(ceili(block.fuse)) if mark == "bomb" else mark.substr(0, 1).to_upper(), Vector2(rect.end.x - 7, rect.position.y + 11), 9, Art.INK, true, true)
+	for shard: Dictionary in shards:
+		_draw_shards(shard, origin)
 	var cursor_rect := Rect2(origin + Vector2(board.cursor) * TILE - Vector2(3, 3), Vector2(TILE * 2 + 2, TILE + 2)).intersection(FIELD.grow(-3))
 	art.box(cursor_rect.grow(3).intersection(FIELD.grow(-1)), Color.TRANSPARENT, 11, Color(0.57, 0.37, 1, 0.29), 3)
 	art.box(cursor_rect, Color(0.38, 0.24, 0.85, 0.08), 8, Color("#a67bff"), 3)
@@ -1411,6 +1428,81 @@ func _draw_board(glyphs: Array) -> void:
 	if battle.squished():
 		art.box(FIELD, Color.TRANSPARENT, 14, Color("#ff4867"), 2)
 		art.text("CEILING PRESSURE", Vector2(FIELD.get_center().x, FIELD.position.y + 23), 12, Color("#ff8395"), true, true)
+
+
+# Stone tile over one garbage cell, with the board's normal block gap as the seam.
+static func stone_rect(origin: Vector2, cell: Vector2i) -> Rect2:
+	return Rect2(origin + Vector2(cell) * TILE, Vector2.ONE * (TILE - 4))
+
+
+func _stone(rect: Rect2, color: Color, alpha := 1.0) -> void:
+	var stone := color.darkened(0.29)
+	art.box(rect, Color(stone, alpha), 6, Color(color.lightened(0.18), alpha), 2)
+	draw_line(rect.position + Vector2(5, 5), Vector2(rect.end.x - 5, rect.position.y + 5), Color(1, 1, 1, 0.12 * alpha), 2.0)
+	draw_line(Vector2(rect.position.x + 5, rect.end.y - 5), rect.end - Vector2(5, 5), Color(0, 0, 0, 0.25 * alpha), 2.0)
+
+
+# Unrevealed cells as separate stone tiles; the next in line cracks as its turn approaches.
+func _draw_stone_tiles(piece: Dictionary, origin: Vector2, color: Color) -> void:
+	var order := Board.reveal_order(piece.cells)
+	var state: Dictionary = piece.converting
+	for k in range(state.index, order.size()):
+		var rect := stone_rect(origin, order[k]).intersection(FIELD.grow(-3))
+		if not rect.has_area():
+			continue
+		_stone(rect, color)
+		if k == state.index and not reduce_motion:
+			_cracks(rect, clampf(1.0 - state.time / Board.GARBAGE_REVEAL, 0.0, 1.0), k)
+
+
+func _cracks(rect: Rect2, progress: float, seed_value: int) -> void:
+	var c := rect.get_center()
+	for i in 4:
+		var angle := TAU * i / 4.0 + 0.6 + AbilityFx.rand(seed_value * 7.0 + i) * 0.9
+		var mid := c + Vector2.from_angle(angle) * rect.size.x * 0.22 + Vector2.from_angle(angle + 1.4) * 4.0
+		var tip := c + Vector2.from_angle(angle + 0.2) * rect.size.x * 0.5
+		var reach := clampf(progress * 1.6 - i * 0.12, 0.0, 1.0)
+		if reach <= 0.0:
+			continue
+		var points := PackedVector2Array([c, c.lerp(mid, minf(1.0, reach * 2.0))])
+		if reach > 0.5:
+			points.append(mid.lerp(tip, reach * 2.0 - 1.0))
+		draw_polyline(points, Color("#14111f"), 2.0, true)
+
+
+# The stone of a revealed cell breaking into falling shards (or fading out with reduce motion).
+func _draw_shards(shard: Dictionary, origin: Vector2) -> void:
+	var rect := stone_rect(origin, shard.cell)
+	var color: Color = GARBAGE_COLORS.get(shard.kind, Color("#5c5b77"))
+	var q: float = clampf(shard.t / SHARD_TIME, 0.0, 1.0)
+	if reduce_motion:
+		var faded := rect.intersection(FIELD.grow(-3))
+		if faded.has_area():
+			_stone(faded, color, snappedf(1.0 - q, 0.05))
+		return
+	var c := rect.get_center()
+	var half := rect.size * 0.5
+	var stone := color.darkened(0.29)
+	for i in 4:
+		# Each quarter of the tile flies apart, tumbles and drops.
+		var corner := Vector2(-1 if i % 2 == 0 else 1, -1 if i < 2 else 1)
+		var drift := corner * Vector2(18.0, 6.0) * q + Vector2(0, 70.0 * q * q - 10.0 * q)
+		var piece_center := c + corner * half * 0.5 + drift
+		var spin := corner.x * q * 2.4
+		var size := half * (1.0 - 0.35 * q)
+		var points := PackedVector2Array()
+		for corner_point: Vector2 in [Vector2(-0.5, -0.5), Vector2(0.5, -0.45), Vector2(0.45, 0.5), Vector2(-0.5, 0.4)]:
+			points.append(piece_center + (corner_point * size).rotated(spin))
+		var visible := true
+		for point in points:
+			visible = visible and FIELD.grow(-3).has_point(point)
+		if visible:
+			draw_colored_polygon(points, Color(stone.lightened(0.06 * i), 1.0 - q * q))
+	for i in 6:
+		var angle := -PI * (0.15 + 0.7 * AbilityFx.rand(shard.cell.x * 13.0 + shard.cell.y * 5.0 + i))
+		var dust := c + Vector2.from_angle(angle) * 30.0 * q + Vector2(0, 40.0 * q * q)
+		if FIELD.grow(-3).has_point(dust):
+			draw_circle(dust, 2.5 * (1.0 - q), Color(color.lightened(0.3), 1.0 - q), true, -1, true)
 
 
 # Temporary enemy armor (Armadillo's Curl): shield with a ring that drains as it wears off.
