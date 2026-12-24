@@ -197,7 +197,7 @@ func _map_routes() -> void:
 	var Game = load("res://game.gd")
 	var Art = load("res://art.gd")
 	var measure = Art.new(null)
-	var seeds := 200
+	var seeds := 1000
 	var reachable := 0
 	var linked := 0
 	var uncrossed := 0
@@ -251,7 +251,11 @@ func _map_routes() -> void:
 					lane = links[0]
 					run += 1
 				found = found or run == 3
-		if found:
+		# The guaranteed stretch: the top node keeps a single link through all three locked columns.
+		var forced: bool = route.locked_from >= 1 and route.locked_from <= Route.COLUMNS - 4
+		for step in 3:
+			forced = forced and route.columns[route.locked_from + step][0].links == [0]
+		if found and forced:
 			locked += 1
 		var labels: Dictionary = Game.map_labels(route, measure)
 		var clean := labels.size() == total

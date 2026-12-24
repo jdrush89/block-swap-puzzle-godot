@@ -28,6 +28,8 @@ var defeated: Array = []
 var attempts := 0
 var rng := RandomNumberGenerator.new()
 var encounters_used := {}
+# First column of the guaranteed 3-column locked stretch.
+var locked_from := -1
 
 
 func _init(seed_number: int, mode: int) -> void:
@@ -69,12 +71,19 @@ func _init(seed_number: int, mode: int) -> void:
 			locked -= 1
 		elif c >= 1 and rng.randf() < LOCK_CHANCE:
 			locked = rng.randi_range(2, 3)
+			if locked == 3 and locked_from < 0 and c <= COLUMNS - 4:
+				locked_from = c
+		# Every map gets at least one 3-column stretch: force it into the last three linked columns.
+		if c == COLUMNS - 4 and locked_from < 0:
+			locked = 3
+			locked_from = c
 		_link(c, locked > 0)
 
 
-# Each node links to its nearest node in the next column; any node nothing reaches gets a link
-# from its nearest node in this column. Outside locked stretches some nodes branch to a
-# neighbouring node as well. Links never cross.
+# Each node links to its nearest node in the next column; a node nothing reaches gets a link from
+# the first node reaching the next reached node below it, so the top node always keeps a single
+# link and a locked stretch is a single path along it. Outside locked stretches some nodes branch
+# to a neighbouring node as well. Links never cross.
 func _link(c: int, locked: bool) -> void:
 	var here: Array = columns[c]
 	var following: Array = columns[c + 1]
@@ -82,10 +91,14 @@ func _link(c: int, locked: bool) -> void:
 	for i in here.size():
 		var target := _nearest(i, here.size(), following.size())
 		here[i].links.append(target)
-		reached[target] = true
-	for j in following.size():
+		if not reached.has(target):
+			reached[target] = i
+	for j in range(following.size() - 1, -1, -1):
 		if not reached.has(j):
-			var source: Dictionary = here[_nearest(j, following.size(), here.size())]
+			var below := j + 1
+			while not reached.has(below):
+				below += 1
+			var source: Dictionary = here[reached[below]]
 			source.links.append(j)
 			source.links.sort()
 	if locked:
