@@ -279,6 +279,20 @@ func _map_routes() -> void:
 	check(tidy == seeds, "Map labels never overlap a node or another label (%d/%d seeds)" % [tidy, seeds])
 
 
+func _gear_icons() -> void:
+	var Icons = load("res://gear_icons.gd")
+	var looks := {}
+	var invalid := []
+	for id: String in Data.EQUIPMENT:
+		var spec: Array = Icons.ICONS.get(id, [])
+		if spec.size() != 3 or spec[0] not in Icons.BASES or spec[1] not in Icons.DETAILS:
+			invalid.append(id)
+		else:
+			looks[str(spec)] = id
+	check(Data.EQUIPMENT.size() == 31 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 31 items has a drawn icon %s" % [invalid])
+	check(looks.size() == Data.EQUIPMENT.size(), "No two items share the same icon")
+
+
 func _xp_bar() -> void:
 	var Game = load("res://game.gd")
 	var route := Route.new(12, 2)
@@ -438,6 +452,7 @@ func _physics() -> void:
 	_ability_fx()
 	_move_fx()
 	_xp_bar()
+	_gear_icons()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)

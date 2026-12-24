@@ -8,6 +8,7 @@ const Art = preload("res://art.gd")
 const Symbols = preload("res://symbols.gd")
 const AbilityFx = preload("res://ability_fx.gd")
 const EnemyFx = preload("res://enemy_fx.gd")
+const GearIcons = preload("res://gear_icons.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -1454,17 +1455,22 @@ func _item_line(id: String) -> String:
 	return "%s  -  %s %s%s" % [definition.name, definition.rarity.capitalize(), Data.SLOT_NAMES[definition.slot], only]
 
 
+const ITEM_ICON := 54.0 # icon size on reward, shop and forge cards
+
+
 func _item_card(rect: Rect2, id: String, action: Callable, footer := "", enabled := true) -> void:
 	var definition: Dictionary = Data.EQUIPMENT[id]
 	var tint: Color = Data.RARITY_COLORS[definition.rarity]
 	var hover := enabled and rect.has_point(mouse_point)
 	art.box(rect, Art.PANEL.lightened(0.08) if hover else Art.PANEL, 10, tint if enabled else Art.BORDER, 2 if hover else 1)
-	art.text(definition.name, rect.position + Vector2(rect.size.x * 0.5, 26), 15 if definition.name.length() * 8.5 < rect.size.x else 12, tint, true, true)
+	GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(rect.size.x * 0.5 - ITEM_ICON * 0.5, 10), Vector2.ONE * ITEM_ICON), not enabled)
+	var top := ITEM_ICON + 10.0
+	art.text(definition.name, rect.position + Vector2(rect.size.x * 0.5, top + 22), 15 if definition.name.length() * 8.5 < rect.size.x else 12, tint, true, true)
 	var only: String = "" if definition.only == "" else " / " + definition.only.capitalize()
-	art.text("%s %s%s" % [definition.rarity.capitalize(), Data.SLOT_NAMES[definition.slot], only], rect.position + Vector2(rect.size.x * 0.5, 46), 11, Art.MUTED, true)
+	art.text("%s %s%s" % [definition.rarity.capitalize(), Data.SLOT_NAMES[definition.slot], only], rect.position + Vector2(rect.size.x * 0.5, top + 40), 11, Art.MUTED, true)
 	var words: PackedStringArray = definition.text.split(" ")
 	var line := ""
-	var y := 72.0
+	var y := top + 64.0
 	for word in words:
 		if (line + " " + word).length() > floori(rect.size.x / 6.6):
 			art.text(line, rect.position + Vector2(rect.size.x * 0.5, y), 12, Art.INK, true)
@@ -1518,9 +1524,9 @@ func _draw_service() -> void:
 		"Blacksmith":
 			if service.has("result"):
 				var result: String = service.result
-				_item_card(Rect2(530, 250, 220, 170), result, Callable())
-				_center_button(440, "Equip on %s" % _hero_name(service.hero), _take_forged.bind(true), true, Battle.can_equip(service.hero, result))
-				_center_button(496, "Keep in inventory", _take_forged.bind(false))
+				_item_card(Rect2(530, 245, 220, 225), result, Callable())
+				_center_button(490, "Equip on %s" % _hero_name(service.hero), _take_forged.bind(true), true, Battle.can_equip(service.hero, result))
+				_center_button(546, "Keep in inventory", _take_forged.bind(false))
 			elif service.done:
 				art.text("The forge cools. One forging per visit.", Vector2(640, 320), 18, Art.MUTED, true)
 			else:
@@ -1543,7 +1549,8 @@ func _draw_service() -> void:
 							continue
 						var cost: int = Data.FORGE_COSTS[rarity]
 						var rect := Rect2(250 + (row % 2) * 395, 280 + floori(row / 2.0) * 46, 385, 40)
-						_button(rect, "%s: %s  /  %d G" % [_hero_name(hero_index), Data.EQUIPMENT[id].name, cost], _forge.bind(hero_index, source[0]), false, route.gold >= cost)
+						_button(rect, "      %s: %s  /  %d G" % [_hero_name(hero_index), Data.EQUIPMENT[id].name, cost], _forge.bind(hero_index, source[0]), false, route.gold >= cost)
+						GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(5, 5), Vector2.ONE * (rect.size.y - 10)), route.gold < cost)
 						row += 1
 				if row == 0:
 					art.text("Nothing to forge.", Vector2(640, 320), 18, Art.MUTED, true)
@@ -1605,7 +1612,7 @@ func _draw_step() -> void:
 			art.text("Choose equipment", Vector2(640, 540), 17, Art.INK, true, true)
 			for i in step.items.size():
 				var id: String = step.items[i]
-				_item_card(Rect2(640 - step.items.size() * 115 + i * 230, 553, 220, 150), id, _choose_loot.bind(id), "", not _eligible(id).is_empty())
+				_item_card(Rect2(640 - step.items.size() * 115 + i * 230, 553, 220, 210), id, _choose_loot.bind(id), "", not _eligible(id).is_empty())
 			_button(Rect2(1075, 640, 120, 40), "Skip", _step_done.bind("Skipped equipment."))
 		"assign":
 			art.text("Who should equip %s?" % Data.EQUIPMENT[step.id].name, Vector2(640, 560), 18, Art.INK, true, true)
@@ -1894,8 +1901,7 @@ func _gear_card(piece: Dictionary, width: float, label: String, action: Callable
 	return [66 + lines.size() * 17, func(r: Rect2) -> void:
 		art.box(r, UI_CARD, 12, Color(tint, 0.5), 2)
 		var rarity: Color = Data.RARITY_COLORS[definition.rarity]
-		art.box(Rect2(r.position + Vector2(12, 12), Vector2(30, 30)), Color(rarity, 0.18), 8, Color(rarity, 0.6))
-		art.text(definition.name.substr(0, 1), r.position + Vector2(27, 33), 15, rarity, true, true)
+		GearIcons.draw(art.canvas, piece.id, Rect2(r.position + Vector2(10, 10), Vector2(34, 34)))
 		art.text(definition.name, r.position + Vector2(52, 26), 15, Art.INK, false, true)
 		var only: String = "" if definition.only == "" else "  ·  %s only" % definition.only.capitalize()
 		art.text("%s %s%s" % [definition.rarity.capitalize(), Data.SLOT_NAMES[definition.slot], only], r.position + Vector2(52, 42), 11, rarity.darkened(0.1))
