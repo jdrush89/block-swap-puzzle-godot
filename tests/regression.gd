@@ -534,7 +534,7 @@ func _physics() -> void:
 	check(board.grid[9].slice(0, 4).all(func(entry: Variant) -> bool: return entry != null and entry.has("piece")), "Flashing garbage keeps its place over the clearing match")
 	_steps(board, 1)
 	var revealed := func() -> int: return board.grid[9].slice(0, 4).filter(func(entry: Variant) -> bool: return entry != null and entry.has("pending")).size()
-	check(revealed.call() == 1, "Garbage reveals its first block after the flash")
+	check(revealed.call() == 1 and board.grid[9][3].has("pending"), "Garbage reveals its first block after the flash, at the right end")
 	_steps(board, roundi(Board.GARBAGE_REVEAL / Battle.STEP))
 	check(revealed.call() == 2, "Then one block at a time")
 	_steps(board, roundi(2 * Board.GARBAGE_REVEAL / Battle.STEP))
@@ -542,6 +542,11 @@ func _physics() -> void:
 	_steps(board, roundi(Board.GARBAGE_REVEAL / Battle.STEP) + 1)
 	check(not board.garbage.has(200) and board.grid[9][0] != null and board.grid[9][0].has("hang") and board.grid[9][0].has("chain"), "Converted blocks then hover as chain-eligible blocks")
 	check(board.grid[9][0].hang > Board.GARBAGE_HANG - 2 * Battle.STEP and Board.GARBAGE_HANG > Board.HANG_TIME, "Converted garbage hangs longer than a normal block")
+	var two_rows := []
+	for y in [7, 8]:
+		for x in range(2, 5):
+			two_rows.append(Vector2i(x, y))
+	check(Board.reveal_order(two_rows) == [Vector2i(4, 8), Vector2i(3, 8), Vector2i(2, 8), Vector2i(4, 7), Vector2i(3, 7), Vector2i(2, 7)], "Garbage reveals right to left along the bottom row, then each row above")
 	_steps(board, roundi(Board.GARBAGE_HANG / Battle.STEP) - 2)
 	check(board.grid[9][0] != null and board.grid[10][0] == null, "Converted blocks still hang just before the garbage hang ends")
 	_steps(board, 4)

@@ -303,13 +303,21 @@ func _convert(id: int, reveal: bool) -> void:
 	garbage_removed.emit(piece.kind)
 
 
+# Order clearing garbage turns back into blocks: bottom row first, right to left within a row.
+static func reveal_order(cells: Array) -> Array:
+	var order := cells.duplicate()
+	order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y > b.y or (a.y == b.y and a.x > b.x))
+	return order
+
+
 # Flashing garbage reveals one block at a time; the blocks stay put until every cell is revealed.
 func _advance_conversion(id: int, dt: float) -> void:
 	var piece: Dictionary = garbage[id]
 	var state: Dictionary = piece.converting
 	state.time -= dt
-	while state.time <= 0.00001 and state.index < piece.cells.size():
-		var p: Vector2i = piece.cells[state.index]
+	var order := reveal_order(piece.cells)
+	while state.time <= 0.00001 and state.index < order.size():
+		var p: Vector2i = order[state.index]
 		var block := _block(rng.randi_range(0, 5))
 		block.pending = true
 		if piece.kind == "sand":
