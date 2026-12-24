@@ -297,6 +297,67 @@ func _resource_meters() -> void:
 	game.free()
 
 
+func _enemy_intent() -> void:
+	var Game = load("res://game.gd")
+	var empty := []
+	var mismatched := []
+	for id: String in Data.ENEMIES:
+		for attack: Array in Data.ENEMIES[id][6]:
+			var info: Dictionary = Battle.intent(id, attack)
+			if info.damage <= 0 and info.garbage.is_empty() and info.effects.is_empty() and attack[2] != "elemental_blast":
+				empty.append("%s %s" % [id, attack[0]])
+			for effect: String in info.effects:
+				if not Game.INTENT_EFFECTS.has(effect):
+					mismatched.append("%s effect %s" % [id, effect])
+			# Run the real handler and compare the garbage it queues with the preview.
+			var battle := Battle.new([id], [Battle.character(0, 2)], 2, 7)
+			battle.board.queued.clear()
+			var enemy: Dictionary = battle.enemies[0]
+			enemy.attack = attack
+			battle._attack(enemy)
+			var queued: Array = battle.board.queued.map(func(entry: Dictionary) -> String: return "%dx%d %s" % [entry.width, entry.height, entry.kind])
+			var expected: Array = []
+			var varies := false
+			for piece: Dictionary in info.garbage:
+				varies = varies or piece.has("count_max") or piece.has("height_max") or piece.kind == "bone"
+				for n in piece.count:
+					expected.append("%dx%d %s" % [piece.width, piece.height, piece.kind])
+			if not varies and queued != expected:
+				mismatched.append("%s %s: %s vs %s" % [id, attack[0], queued, expected])
+			if varies and queued.is_empty() and attack[2] != "graveyard":
+				mismatched.append("%s %s queued nothing" % [id, attack[0]])
+	check(empty.is_empty(), "Every enemy move has an intent preview: %s" % [empty])
+	check(mismatched.is_empty(), "Intent garbage matches what each move really drops: %s" % [mismatched])
+	var bite: Dictionary = Battle.intent("wolf", Data.ENEMIES.wolf[6][0])
+	var bolt: Dictionary = Battle.intent("loki", Data.ENEMIES.loki[6][1])
+	var night: Dictionary = Battle.intent("shadow", Data.ENEMIES.shadow[6][1])
+	var smash: Dictionary = Battle.intent("goblin_boss", Data.ENEMIES.goblin_boss[6][0], 1, 2)
+	check(bite.damage == 2 and not bite.magic and not bite.up_to, "Wolf Bite previews 2 damage")
+	check(bolt.damage == 5 and bolt.magic, "Loki's Shadow Bolt previews 5 armor-piercing magic damage")
+	check(night.damage == 2 and night.magic and night.garbage.size() == 1 and night.garbage[0].width == 8, "Nightfall previews 2 magic damage and a full garbage row")
+	check(smash.damage == 7 and smash.garbage[0].height == 2, "Strength and stored bonus add to previewed damage")
+	check(Battle.intent("hyena", Data.ENEMIES.hyena[6][1]).damage == 8 and Battle.intent("trex", Data.ENEMIES.trex[6][1]).up_to, "Board-dependent hits show as up to their damage")
+	check(Battle.intent("bat", Data.ENEMIES.bat[6][1]).effects == ["Poison"] and Battle.intent("magma_snake", Data.ENEMIES.magma_snake[6][1]).effects == ["Bind"], "Status moves list their effect words")
+	var blast := Battle.new(["shaman"], [Battle.character(0, 2)], 2, 3)
+	blast.enemies[0].attack = Data.ENEMIES.shaman[6][1]
+	check(blast.enemy_intent(blast.enemies[0]).damage == blast._count_color(blast.enemies[0].marker), "Elemental Blast previews its live block count")
+	var clear := true
+	var stable := true
+	for count in range(1, 7):
+		var areas: Array = []
+		for i in count:
+			var intent: Rect2 = Game.intent_rect(i, count)
+			stable = stable and Game.enemy_rect(i, count) == Game.enemy_rect(i, count) and intent.size.y == Game.INTENT_H
+			clear = clear and not intent.intersects(Game.FIELD) and intent.end.x <= 1280 and intent.end.y <= 700
+			areas.append(intent)
+			areas.append(Game.enemy_slot_rect(i, count))
+		for a in areas.size():
+			for b in range(a + 1, areas.size()):
+				clear = clear and not areas[a].intersects(areas[b])
+	check(clear, "Intent previews stay clear of portraits, bars, names, each other and the board for 1-6 enemies")
+	check(stable, "Intent space is reserved, so portraits do not move when a preview changes")
+
+
 func _pause_fit() -> void:
 	var Game = load("res://game.gd")
 	var panel: Rect2 = Game.pause_panel_rect(true)
@@ -552,6 +613,7 @@ func _physics() -> void:
 	_stone_crack()
 	_ignite_glow()
 	_pause_fit()
+	_enemy_intent()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)

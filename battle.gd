@@ -614,6 +614,125 @@ func squished() -> bool:
 	return not bonus and (board.pressed() or board.settled_overflow() > 0)
 
 
+# Shape of the garbage _garbage() drops: a full-width row block, or a 4-wide piece.
+static func garbage_shape(kind := "normal", rows := 0) -> Dictionary:
+	return {"width": 8 if rows > 0 else 4, "height": maxi(1, rows), "kind": kind, "count": 1}
+
+
+# What a charging move will do, mirroring _attack: damage (with "up to" when it depends on the
+# board), garbage pieces and status effects. Used for the enemy intent preview.
+static func intent(enemy_id: String, attack: Array, strength := 0, bonus := 0) -> Dictionary:
+	var damage: int = attack[3] if attack.size() > 3 else 0
+	var parameter: int = attack[4] if attack.size() > 4 else 0
+	var hits := damage > 0
+	var conditional := false
+	var magic := false
+	var garbage: Array = []
+	var effects: Array = []
+	match attack[2]:
+		"magic":
+			magic = true
+		"magic_garbage":
+			magic = true
+			garbage.append(garbage_shape("normal", parameter))
+		"garbage":
+			garbage.append(garbage_shape("normal", parameter))
+		"leech":
+			effects.append("Heal")
+		"poison_drop":
+			garbage.append({"width": 3, "height": 1, "kind": "poison", "count": 1})
+			effects.append("Poison")
+		"curl":
+			garbage.append(garbage_shape())
+			effects.append("Armor")
+		"boulder":
+			garbage.append(garbage_shape("tough", 2))
+		"stomp":
+			garbage.append(garbage_shape("normal", 1))
+		"giant_stomp":
+			conditional = true
+			effects.append("Crush")
+		"curse":
+			effects.append("Curse")
+		"bomb":
+			effects.append("Bomb")
+		"confusion":
+			garbage.append({"width": 3, "height": 1, "kind": "confusion", "count": 1})
+			effects.append_array(["Confuse", "Burn"])
+		"goop":
+			effects.append("Goop")
+		"ooze":
+			garbage.append({"width": 3, "height": 1, "kind": "slime", "count": 1})
+		"summon":
+			effects.append("Summon")
+		"ignite", "blight":
+			effects.append("Ignite")
+		"garbage_burn":
+			effects.append("Burn")
+		"fire_breathe":
+			var breath := garbage_shape("fire", 1)
+			breath.count_max = 3
+			garbage.append(breath)
+			effects.append("Burn")
+		"graveyard":
+			garbage.append({"width": Board.COLS, "height": 1, "kind": "bone", "count": 1})
+		"egg":
+			garbage.append({"width": 2, "height": 2, "kind": "egg", "count": 1})
+		"web":
+			effects.append_array(["Web", "Swap"])
+		"venom":
+			effects.append("Venom")
+		"block_sun":
+			effects.append("Sand")
+		"pinch", "chomp", "swipe", "feather", "pincer":
+			conditional = true
+		"barrier":
+			effects.append("Barrier")
+		"elemental_blast":
+			hits = true
+			conditional = true
+			magic = true
+		"tail":
+			var sweep := garbage_shape("normal", 3)
+			sweep.height_max = 4
+			garbage.append(sweep)
+		"trick":
+			garbage.append(garbage_shape("trick", 1))
+		"grow":
+			effects.append("Strength")
+		"chase":
+			garbage.append(garbage_shape("normal", 1))
+			effects.append("Haste")
+		"sand_spit":
+			garbage.append(garbage_shape("sand", maxi(1, parameter)))
+		"bind":
+			hits = false
+			effects.append("Bind")
+			if enemy_id == "magma_snake":
+				garbage.append(garbage_shape("normal", 1))
+		"sun_charge":
+			effects.append("Charge")
+		"bull_charge":
+			conditional = true
+			effects.append("Burn")
+		"flutter":
+			garbage.append({"width": 1, "height": 3, "kind": "normal", "count": 1})
+		"pixie":
+			effects.append("Haste")
+		"burn":
+			effects.append("Burn")
+	return {"damage": damage + strength + bonus if hits else 0, "magic": magic, "up_to": conditional and hits, "garbage": garbage, "effects": effects}
+
+
+# Intent for a living enemy, with board-dependent values filled in from the current board.
+func enemy_intent(enemy: Dictionary) -> Dictionary:
+	var info := intent(enemy.id, enemy.attack, enemy.strength, enemy.bonus)
+	if enemy.attack[2] == "elemental_blast":
+		info.damage = _count_color(enemy.marker)
+		info.up_to = false
+	return info
+
+
 func _attack(enemy: Dictionary) -> void:
 	var attack: Array = enemy.attack
 	var damage: int = attack[3] if attack.size() > 3 else 0
