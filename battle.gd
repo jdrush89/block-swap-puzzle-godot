@@ -8,6 +8,9 @@ const Board = preload("res://board.gd")
 const Data = preload("res://catalog.gd")
 const STEP := 1.0 / 60.0
 const RISE_SPEED := 0.3 / 0.05 / 52.0
+# Shift raise: the same speed on every difficulty (React's normal speed x9.6 at Hard), ignoring
+# difficulty, Slow and Haste.
+const FAST_RISE := RISE_SPEED * 9.6
 const SLOTS := ["helmet", "boots", "chest", "ring1", "ring2", "weapon1", "weapon2"]
 const POWER_KEYS := ["fire_power", "water_power", "", "sun_power", "", ""]
 const RAINBOW_SECONDS := 30.0
@@ -73,6 +76,10 @@ var xp := 0
 var difficulty_total := 0
 var chests := 0
 var raised := 0
+# Pressing Shift locks the fast raise until the next row is fully up; it stays on for the next row
+# only if Shift is still held when that row arrives (React's speedLocked / isSpeeding).
+var fast_locked := false
+var fast_held := false
 var next_chest := 12
 
 
@@ -386,6 +393,7 @@ func _on_garbage_removed(kind: String) -> void:
 
 func _on_row() -> void:
 	raised += 1
+	fast_locked = fast_held
 	if raised >= next_chest and not bonus:
 		board.add_garbage(2, 2, "chest", "chest")
 		next_chest += 12
@@ -1236,15 +1244,18 @@ func advance(fast: bool, switching: bool) -> void:
 			if decay[i] <= 0.0:
 				resources[1][i] = maxi(0, resources[1][i] - 1)
 				decay[i] += 7.0
+	fast_held = fast
+	if fast:
+		fast_locked = true
 	if bonus:
 		bonus_time -= STEP
-		board.advance(STEP, RISE_SPEED * Data.SPEED_SCALE[difficulty] * (9.6 if fast else 1.0))
+		board.advance(STEP, FAST_RISE if fast_locked else RISE_SPEED * Data.SPEED_SCALE[difficulty])
 		if bonus_time <= 0.0:
 			bonus_time = 0.0
 			result = "bonus"
 		return
 	var speed: float = Data.SPEED_SCALE[difficulty] * slow_factor()
-	var rise_speed := RISE_SPEED * speed * (9.6 if fast else 1.0) * (1.6 if has_effect("Haste") else 1.0)
+	var rise_speed := FAST_RISE if fast_locked else RISE_SPEED * speed * (1.6 if has_effect("Haste") else 1.0)
 	if has_effect("Crushed"):
 		rise_speed = 0.0
 	board.minimum = 4 if not has_effect("Cleanse") and board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "confusion") else 3

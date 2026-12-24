@@ -13,7 +13,7 @@ godot --path .
 | Action | Controls |
 |---|---|
 | Move and swap | Arrows or WASD, then Space or Enter. Click a board tile to move and swap. |
-| Raise and hint | Hold Shift to speed up the stack. H highlights a match or setup move. |
+| Raise and hint | Tap Shift to raise the stack quickly until the next row is fully visible; hold it to keep raising row after row. The fast raise is equally quick on every difficulty. H highlights a match or setup move. |
 | Abilities and items | 1–8 use spells or skills, Z/X/C drink potions, E uses an equipment ability. With several enemies, single-target spells and skills (Fireball, Slash, Concussion, Shield Bash) show 1–N badges by the enemies: press a number or click one to cast, or press Esc or the same ability key to cancel. The Controls tab can switch this to always hit the first enemy or the lowest HP. Tab cycles targets. |
 | Switch and pause | Hold Q after recruiting the Warrior. Escape pauses. |
 
