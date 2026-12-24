@@ -619,6 +619,43 @@ func _mana_stat_scaled() -> void:
 	check(_fresh_match_mana(3, 3, 5) == 2, "Raising Mana to 15 adds +1 per match")
 
 
+func _potion_icons() -> void:
+	var Icons = load("res://potion_icons.gd")
+	var Game = load("res://game.gd")
+	var looks := {}
+	var wrong := []
+	for id: String in Data.POTIONS:
+		var effect: Dictionary = Data.POTIONS[id][3]
+		var kind: String = Icons.kind(id)
+		var expected := "health" if effect.has("heal") else ("mana" if effect.has("mana") else ("time" if effect.has("slow") else "armor"))
+		if kind != expected or not id.contains(kind) or not Icons.KINDS.has(kind):
+			wrong.append(id)
+		looks[[kind, Icons.shape(id)]] = id
+	check(wrong.is_empty(), "Each potion's icon kind comes from its real effect: %s" % [wrong])
+	check(looks.size() == Data.POTIONS.size(), "All %d potions have a distinct icon (kind x bottle shape)" % Data.POTIONS.size())
+	var placed := true
+	for i in Data.MAX_POTIONS:
+		var button: Rect2 = Game.potion_button_rect(i)
+		var icon: Rect2 = Game.potion_icon_rect(button)
+		placed = placed and button.encloses(icon) and icon.position.x >= button.position.x + 28.0
+	check(placed, "Battle potion icons sit inside their buttons, clear of the Z/X/C hotkey")
+	var game = Game.new()
+	game.route = Route.new(4, 3)
+	game.steps = [{"kind": "potion", "id": "rare_mana_potion"}]
+	game._next_step()
+	check(game.reward_potion == "rare_mana_potion" and game.reward_text.contains("Rare Mana Potion"), "A found potion is shown with its icon on the victory screen")
+	game.route.potions = ["health_potion", "mana_potion", "time_potion"]
+	game.steps = [{"kind": "potion", "id": "heroic_armor_potion"}]
+	game._next_step()
+	check(game.steps.size() == 1 and game.reward_potion == "rare_mana_potion", "A full belt waits for the swap choice")
+	game._swap_potion(1)
+	check(game.reward_potion == "heroic_armor_potion" and game.route.potions[1] == "heroic_armor_potion", "Swapping in a potion shows the new potion's icon")
+	game.steps = [{"kind": "potion", "id": "time_potion"}]
+	game._swap_potion(-1)
+	check(game.reward_potion == "", "Leaving a potion behind shows no potion icon")
+	game.free()
+
+
 func _fast_raise() -> void:
 	var fast_steps := []
 	var slow_steps := []
@@ -1110,6 +1147,7 @@ func _physics() -> void:
 	_full_meter_glow()
 	_ability_targeting()
 	_fast_raise()
+	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()
 	_pause_fit()

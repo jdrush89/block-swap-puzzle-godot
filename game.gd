@@ -9,6 +9,7 @@ const Symbols = preload("res://symbols.gd")
 const AbilityFx = preload("res://ability_fx.gd")
 const EnemyFx = preload("res://enemy_fx.gd")
 const GearIcons = preload("res://gear_icons.gd")
+const PotionIcons = preload("res://potion_icons.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -77,6 +78,7 @@ var dragging := false
 var drag_distance := 0.0
 var error_message := ""
 var reward_text := ""
+var reward_potion := "" # potion shown as an icon beside reward_text
 var steps := []
 # Post-fight experience bars: per hero {hero, level, xp, gained}, animated by xp_time.
 var xp_gain: Array = []
@@ -381,6 +383,7 @@ func _finish_battle() -> void:
 		return
 	scene = "victory"
 	reward_text = ""
+	reward_potion = ""
 	steps.clear()
 	xp_gain.clear()
 	xp_time = 0.0
@@ -427,6 +430,7 @@ func _next_step() -> void:
 				continue
 		if step.kind == "potion" and route.add_potion(step.id):
 			reward_text = "Found a %s." % Data.POTIONS[step.id][0]
+			reward_potion = step.id
 			steps.pop_front()
 			continue
 		return
@@ -436,6 +440,7 @@ func _step_done(text := "") -> void:
 	card_focus = -1
 	if not text.is_empty():
 		reward_text = text
+		reward_potion = ""
 	steps.pop_front()
 	_next_step()
 
@@ -471,11 +476,25 @@ func _assign(hero_index: int) -> void:
 	_step_done("%s equipped %s." % [_hero_name(hero_index), Data.EQUIPMENT[id].name])
 
 
+const POTION_KEYS := ["Z", "X", "C"]
+
+
+static func potion_button_rect(i: int) -> Rect2:
+	return Rect2(781 + i * 76, 785, 70, 38)
+
+
+# The potion icon sits right of the hotkey letter, inside the button.
+static func potion_icon_rect(button: Rect2) -> Rect2:
+	var size := button.size.y - 6.0
+	return Rect2(button.end.x - size - 5.0, button.position.y + 3.0, size, size)
+
+
 func _swap_potion(slot: int) -> void:
 	var id: String = steps[0].id
 	if slot >= 0:
 		route.potions[slot] = id
 		_step_done("Swapped in a %s." % Data.POTIONS[id][0])
+		reward_potion = id
 	else:
 		_step_done("Left the potion behind.")
 
@@ -1165,13 +1184,16 @@ func _draw_battle() -> void:
 	_button(Rect2(25, 787, 106, 34), "Raise stack", func() -> void: fast_touch = true, fast_touch)
 	_button(Rect2(143, 787, 89, 34), "Hint", _show_hint)
 	for i in Data.MAX_POTIONS:
-		var rect := Rect2(781 + i * 76, 785, 70, 38)
-		var label := "%s  -" % ["Z", "X", "C"][i]
-		if i < battle.potions.size():
-			label = "%s  %s" % [["Z", "X", "C"][i], Data.POTIONS[battle.potions[i]][0].replace(" Potion", "").replace("Greater ", "G.").replace("Heroic ", "H.").replace("Rare ", "R.")]
-		_button(rect, label, _potion.bind(i), false, i < battle.potions.size() and not battle.bonus)
-		if i < battle.potions.size() and rect.has_point(mouse_point):
-			art.text(Data.POTIONS[battle.potions[i]][2], Vector2(1013, 770), 12, Art.MUTED, true)
+		var rect := potion_button_rect(i)
+		var held := i < battle.potions.size()
+		var usable := held and not battle.bonus
+		_button(rect, "" if held else "%s  -" % POTION_KEYS[i], _potion.bind(i), false, usable)
+		if held:
+			art.text(POTION_KEYS[i], Vector2(rect.position.x + 15, rect.get_center().y + 5), 15, Art.INK if usable else Art.MUTED, true, true)
+			PotionIcons.draw(art.canvas, battle.potions[i], potion_icon_rect(rect), not usable)
+			if rect.has_point(mouse_point):
+				var potion: Array = Data.POTIONS[battle.potions[i]]
+				art.text("%s: %s" % [potion[0], potion[2]], Vector2(1013, 770), 12, Art.MUTED, true)
 	var gear := battle.gear_active()
 	if not gear.is_empty():
 		var wait := battle.gear_wait()
@@ -2003,10 +2025,11 @@ func _item_card(rect: Rect2, id: String, action: Callable, footer := "", enabled
 
 func _draw_service() -> void:
 	art.text(node.kind, Vector2(640, 150), 46, Art.ACCENT, true, true)
-	var held := PackedStringArray()
-	for id: String in route.potions:
-		held.append(Data.POTIONS[id][0])
-	art.text("%d Gold   /   Potions: %s" % [route.gold, ", ".join(held) if not held.is_empty() else "none"], Vector2(640, 190), 16, Art.MUTED, true)
+	var header := "%d Gold   /   Potions: %s" % [route.gold, "" if not route.potions.is_empty() else "none"]
+	var header_w := art.width_of(header, 16) + route.potions.size() * 30.0
+	art.text(header, Vector2(640 - header_w * 0.5, 190), 16, Art.MUTED)
+	for k in route.potions.size():
+		PotionIcons.draw(art.canvas, route.potions[k], Rect2(640 - header_w * 0.5 + art.width_of(header, 16) + 4 + k * 30, 170, 26, 26))
 	if not service.text.is_empty():
 		art.text(service.text, Vector2(640, 222), 16, Color("#ffc65b"), true)
 	match node.kind:
@@ -2030,7 +2053,10 @@ func _draw_service() -> void:
 						var ok: bool = route.gold >= Data.POTION_PRICE and route.potions.size() < Data.MAX_POTIONS
 						art.box(rect, Art.PANEL, 10, Data.RARITY_COLORS[potion[1]] if ok else Art.BORDER)
 						art.text(potion[0], rect.position + Vector2(87, 26), 15, Data.RARITY_COLORS[potion[1]], true, true)
-						art.text(potion[2], rect.position + Vector2(87, 72), 12, Art.INK, true)
+						PotionIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(87 - ITEM_ICON * 0.5, 40), Vector2.ONE * ITEM_ICON), not ok)
+						var lines := art.wrap(potion[2], rect.size.x - 20, 12)
+						for k in lines.size():
+							art.text(lines[k], rect.position + Vector2(87, 60 + ITEM_ICON + k * 17), 12, Art.INK, true)
 						art.text("%d G" % Data.POTION_PRICE, rect.position + Vector2(87, 238), 13, Color("#ffc65b"), true, true)
 						if ok:
 							toolbar.append([rect, _buy.bind(i)])
@@ -2138,9 +2164,16 @@ func _draw_step() -> void:
 			_button(Rect2(416, 585, 210, 43), "Wizard", _assign.bind(0), true)
 			_button(Rect2(654, 585, 210, 43), "Warrior", _assign.bind(1), true)
 		"potion":
-			art.text("Found a %s, but your belt is full. Replace one?" % Data.POTIONS[step.id][0], Vector2(640, 560), 17, Art.INK, true, true)
+			var prompt := "Found a %s, but your belt is full. Replace one?" % Data.POTIONS[step.id][0]
+			PotionIcons.draw(art.canvas, step.id, Rect2(640 - art.width_of(prompt, 17, true) * 0.5 - 36, 539, 30, 30))
+			art.text(prompt, Vector2(640, 560), 17, Art.INK, true, true)
 			for i in route.potions.size():
-				_button(Rect2(268 + i * 190, 585, 180, 43), "Drop " + Data.POTIONS[route.potions[i]][0], _swap_potion.bind(i))
+				var drop := Rect2(268 + i * 190, 585, 180, 43)
+				_button(drop, "", _swap_potion.bind(i))
+				PotionIcons.draw(art.canvas, route.potions[i], Rect2(drop.position + Vector2(6, 6), Vector2(31, 31)))
+				var names := art.wrap("Drop " + Data.POTIONS[route.potions[i]][0], drop.size.x - 52, 12, true)
+				for k in names.size():
+					art.text(names[k], Vector2(drop.position.x + 44, drop.get_center().y + 5 - (names.size() - 1) * 7.5 + k * 15), 12, Art.INK, false, true)
 			_button(Rect2(838, 585, 170, 43), "Leave it", _swap_potion.bind(-1))
 
 
@@ -2250,7 +2283,12 @@ func _draw_result() -> void:
 	art.text(definition[0], Vector2(640, 360), 22, Art.INK, true, true)
 	if won:
 		art.text("+%d XP      +%d Gold      %d Score" % [battle.xp, battle.gold, battle.score], Vector2(640, 410), 24, Art.INK, true, true)
-		art.text("Practice complete." if practice else reward_text, Vector2(640, 450), 16, Color("#ffc65b"), true)
+		var reward := "Practice complete." if practice else reward_text
+		var icon_w := 30.0 if reward_potion != "" and not practice else 0.0
+		var reward_x := 640.0 + icon_w * 0.5
+		if icon_w > 0.0:
+			PotionIcons.draw(art.canvas, reward_potion, Rect2(reward_x - art.width_of(reward, 16) * 0.5 - icon_w - 2, 428, 28, 28))
+		art.text(reward, Vector2(reward_x, 450), 16, Color("#ffc65b"), true)
 		_draw_xp_bars()
 		if not xp_done():
 			art.text("Click or press Enter to skip", Vector2(640, 560), 12, Art.MUTED, true)
@@ -2457,8 +2495,9 @@ func _inventory_blocks(hero_index: int, width: float) -> Array:
 		var potion: Array = Data.POTIONS[belt[i]]
 		blocks.append([58, func(r: Rect2) -> void:
 			art.box(r, UI_CARD, 12, Color(UI_PINK, 0.5), 2)
-			art.text(potion[0], r.position + Vector2(16, 24), 15, Data.RARITY_COLORS[potion[1]], false, true)
-			art.text(potion[2], r.position + Vector2(16, 44), 12, Art.MUTED)
+			PotionIcons.draw(art.canvas, belt[i], Rect2(r.position + Vector2(10, 10), Vector2(38, 38)))
+			art.text(potion[0], r.position + Vector2(58, 24), 15, Data.RARITY_COLORS[potion[1]], false, true)
+			art.text(potion[2], r.position + Vector2(58, 44), 12, Art.MUTED)
 			art.box(Rect2(r.end.x - 46, r.position.y + 15, 32, 28), UI_SECOND, 6, UI_LINE)
 			art.text(["Z", "X", "C"][i], Vector2(r.end.x - 30, r.position.y + 34), 13, Art.INK, true, true, true)])
 	var loose := []
