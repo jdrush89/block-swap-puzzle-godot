@@ -1099,6 +1099,8 @@ func _draw_battle() -> void:
 		var charge: float = enemy.charge / enemy.attack[1]
 		_bar(Rect2(x, y + s + 59, s, 8), charge, Color("#ffbd4f"))
 		art.text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, Art.MUTED, true)
+		if ending.is_empty() and enemy.hp > 0:
+			_draw_intent(battle.enemy_intent(enemy), intent_rect(i, alive.size()), multiple)
 		toolbar.append([rect.grow(6), battle.pick_target.bind(i)])
 	_draw_lasting(alive)
 	for fx: Dictionary in move_effects:
@@ -1164,12 +1166,101 @@ static func ability_well(rect: Rect2) -> Rect2:
 	return Rect2(rect.position + Vector2(7, 7), Vector2.ONE * (rect.size.y - 14))
 
 
+# Each enemy slot always reserves INTENT_H under its move name for the intent preview,
+# so portraits never move when the preview changes.
+const INTENT_H := 46.0
+
+
 static func enemy_rect(i: int, count: int) -> Rect2:
 	var multiple := count > 2
 	var x := 981 + (i % 3) * 94 if multiple else 988
-	var y := 159 + floori(i / 3.0) * 151 if multiple else 159 + 201 * i
+	var y := 159 + floori(i / 3.0) * (168 + INTENT_H) if multiple else 159 + (209 + INTENT_H) * i
 	var s := 68 if multiple else 105
 	return Rect2(x, y + 18, s, s)
+
+
+# Everything drawn for one enemy slot except the intent: name, portrait, bars and move name.
+static func enemy_slot_rect(i: int, count: int) -> Rect2:
+	var rect := enemy_rect(i, count)
+	return Rect2(rect.position.x, rect.position.y - 26, rect.size.x, rect.size.y + 95)
+
+
+static func intent_rect(i: int, count: int) -> Rect2:
+	var rect := enemy_rect(i, count)
+	var width := 88.0 if count > 2 else 160.0
+	return Rect2(rect.get_center().x - width * 0.5, rect.end.y + 70, width, INTENT_H)
+
+
+const INTENT_EFFECTS := {
+	"Poison": ["water", "#6fd04f"], "Burn": ["fire", "#ff7a3a"], "Confuse": ["wind", "#ff8fa8"],
+	"Bind": ["counter", "#d6a25c"], "Curse": ["moon", "#b98cff"], "Bomb": ["fire", "#ff4a4a"],
+	"Goop": ["water", "#8fdc5a"], "Ignite": ["fire", "#ff5a2a"], "Web": ["wind", "#d8d8e8"],
+	"Swap": ["counter", "#a6b8ff"], "Venom": ["water", "#c06bff"], "Sand": ["sun", "#e0bb78"],
+	"Crush": ["stun", "#ff9e57"], "Summon": ["sword", "#ffb257"], "Armor": ["shield", "#9fb6d8"],
+	"Heal": ["heart", "#ff6b81"], "Barrier": ["shield", "#7fd6ff"], "Strength": ["sword", "#ff9e57"],
+	"Haste": ["bolt", "#ffd15f"], "Charge": ["sun", "#ffd15f"],
+}
+
+
+# Charging move preview: damage chip, mini garbage pieces, then a symbol and word per effect.
+func _draw_intent(info: Dictionary, area: Rect2, multiple: bool) -> void:
+	var chips: Array = []
+	if info.damage > 0:
+		var label: String = ("≤%d" if info.up_to else "%d") % info.damage
+		chips.append(["damage", 24.0 + art.width_of(label, 11, true), label])
+	for piece: Dictionary in info.garbage:
+		var count := "×%d" % piece.count if not piece.has("count_max") else "×%d-%d" % [piece.count, piece.count_max]
+		var tall := "%d" % piece.height if not piece.has("height_max") else "%d-%d" % [piece.height, piece.height_max]
+		var note := ""
+		if piece.height > 1 or piece.has("height_max"):
+			note = "×" + tall
+		if piece.count > 1 or piece.has("count_max"):
+			note = count
+		var mini: float = minf(4.0 + piece.width * 3.0, 28.0) if multiple else 6.0 + piece.width * 4.0
+		chips.append(["garbage", mini + (art.width_of(note, 9, true) + 3.0 if not note.is_empty() else 0.0), note, piece, mini])
+	var total := 0.0
+	for chip: Array in chips:
+		total += chip[1] + 4.0
+	var x := area.get_center().x - (total - 4.0) * 0.5
+	var y := area.position.y
+	for chip: Array in chips:
+		if chip[0] == "damage":
+			var tint := Color("#a77bff") if info.magic else Color("#ff4d63")
+			var chip_rect := Rect2(x, y, chip[1], 16)
+			art.box(chip_rect, tint.darkened(0.55), 5, tint, 1)
+			art.glyph("bolt" if info.magic else "sword", Vector2(x + 9, y + 8), 5.5, tint.lightened(0.3))
+			art.text(chip[2], Vector2(x + 17, y + 12.5), 11, Art.INK, false, true)
+		else:
+			var piece: Dictionary = chip[3]
+			var color: Color = GARBAGE_COLORS.get(piece.kind, Color("#5c5b77"))
+			var h := 8.0 if piece.height == 1 else 13.0
+			var block := Rect2(x, y + 8 - h * 0.5, chip[4], h)
+			art.box(block, color.darkened(0.29), 3, color.lightened(0.25), 1)
+			var cell: float = block.size.x / piece.width
+			if cell >= 3.0:
+				for c in range(1, piece.width):
+					art.line(Vector2(block.position.x + c * cell, block.position.y + 2), Vector2(block.position.x + c * cell, block.end.y - 2), color.lightened(0.25), 1)
+			if not chip[2].is_empty():
+				art.text(chip[2], Vector2(block.end.x + 2, y + 12), 9, Art.INK, false, true)
+		x += chip[1] + 4.0
+	var effects: Array = info.effects
+	var line_y := y + 20.0 + (0.0 if not chips.is_empty() else -2.0)
+	var per_line := 1 if multiple else 2
+	for start in range(0, effects.size(), per_line):
+		var row: Array = effects.slice(start, start + per_line)
+		var widths: Array = []
+		var row_w := 0.0
+		for name: String in row:
+			var w := 14.0 + art.width_of(name, 10, true)
+			widths.append(w)
+			row_w += w + 8.0
+		var ex := area.get_center().x - (row_w - 8.0) * 0.5
+		for k in row.size():
+			var look: Array = INTENT_EFFECTS.get(row[k], ["spark", "#ffffff"])
+			art.glyph(look[0], Vector2(ex + 5, line_y + 6), 5.5, Color(look[1]))
+			art.text(row[k], Vector2(ex + 13, line_y + 10), 10, Color(look[1]).lerp(Art.INK, 0.4), false, true)
+			ex += widths[k] + 8.0
+		line_y += 13.0
 
 
 func _on_ability_used(id: String, focus: int, count: int) -> void:
