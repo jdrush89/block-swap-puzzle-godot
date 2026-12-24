@@ -68,10 +68,15 @@ func _tick(frames: int, rise := false) -> void:
 
 
 func _swap_hint(p: Vector2i) -> void:
-	while game.battle.board.cursor.x != p.x:
+	for i in 40:
+		if game.battle.board.cursor.x == p.x:
+			break
 		_key(KEY_RIGHT if game.battle.board.cursor.x < p.x else KEY_LEFT)
-	while game.battle.board.cursor.y != p.y:
+	for i in 40:
+		if game.battle.board.cursor.y == p.y:
+			break
 		_key(KEY_DOWN if game.battle.board.cursor.y < p.y else KEY_UP)
+	_check(game.battle.board.cursor == p, "Cursor reaches the hint %s (at %s)" % [p, game.battle.board.cursor])
 	_key(KEY_SPACE)
 
 
@@ -136,6 +141,9 @@ func _run() -> void:
 			_key(KEY_ENTER)
 		if game.scene != "battle":
 			break
+		if not game.ending.is_empty():
+			_tick(30)
+			continue
 		if game.battle.party[0].hp <= 12 and not game.battle.potions.is_empty():
 			_key(KEY_Z)
 		if game.battle.can_cast(0):

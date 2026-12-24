@@ -580,6 +580,63 @@ func _ignite_glow() -> void:
 var made_games: Array = []
 
 
+# A quiet board on the given difficulty, ready to rise.
+func _rise_battle(mode: int) -> Battle:
+	var battle := Battle.new(["golem"], [Battle.character(0, mode)], mode, 5)
+	battle.enemies[0].charge = -9999.0
+	battle.board.rise = 0.1
+	return battle
+
+
+# Steps until a row arrives (or the limit), returning how many steps it took.
+func _steps_to_row(battle: Battle, fast_steps: int, limit := 4000) -> int:
+	var start: int = battle.raised
+	for i in limit:
+		battle.advance(i < fast_steps, false)
+		if battle.raised > start:
+			return i + 1
+	return -1
+
+
+func _fast_raise() -> void:
+	var fast_steps := []
+	var slow_steps := []
+	for mode in Data.DIFFICULTIES.size():
+		fast_steps.append(_steps_to_row(_rise_battle(mode), 1))
+		slow_steps.append(_steps_to_row(_rise_battle(mode), 0))
+	check(fast_steps.all(func(n: int) -> bool: return n > 0 and n == fast_steps[0]), "A Shift tap raises the next row equally fast on every difficulty: %s" % [fast_steps])
+	check(fast_steps[0] == ceili(0.9 / (Battle.FAST_RISE * Battle.STEP)), "The fast raise runs at FAST_RISE, not scaled by difficulty")
+	check(slow_steps[0] > slow_steps[3] and slow_steps.all(func(n: int) -> bool: return n > fast_steps[0] * 3), "Without Shift, easier tiers still rise slower: %s" % [slow_steps])
+	# A single tap keeps going until the row is fully up, then stops.
+	var battle := _rise_battle(1)
+	battle.advance(true, false)
+	check(battle.fast_locked, "Pressing Shift locks the fast raise")
+	var rise_before: float = battle.board.rise
+	battle.advance(false, false)
+	check(battle.fast_locked and is_equal_approx(battle.board.rise - rise_before, Battle.FAST_RISE * Battle.STEP), "Releasing Shift mid-row keeps rising fast")
+	_steps_to_row(battle, 0)
+	check(not battle.fast_locked, "After a tap, the fast raise stops once the next row is fully visible")
+	rise_before = battle.board.rise
+	battle.advance(false, false)
+	check(battle.board.rise - rise_before < Battle.FAST_RISE * Battle.STEP * 0.5, "The following row rises at normal speed")
+	# Holding Shift keeps raising row after row.
+	battle = _rise_battle(0)
+	var rows_held := 0
+	for i in fast_steps[0] * 3 + 20:
+		battle.advance(true, false)
+	rows_held = battle.raised
+	check(rows_held >= 3 and battle.fast_locked, "Holding Shift keeps raising rows at the fast speed (%d rows)" % rows_held)
+	# Slow effects don't slow the Shift raise either.
+	battle = _rise_battle(3)
+	battle.effects["Slow"] = battle.time + 99.0
+	battle.spell_slow = 1.0
+	check(_steps_to_row(battle, 1) == fast_steps[0], "Slow doesn't slow a Shift raise")
+	battle = _rise_battle(0)
+	battle.bonus = true
+	battle.bonus_time = 99.0
+	check(_steps_to_row(battle, 1) == fast_steps[0], "The bonus round uses the same fast raise")
+
+
 func _targeting_game(pack: Array, active := 0):
 	var game = load("res://game.gd").new()
 	made_games.append(game)
@@ -1020,6 +1077,7 @@ func _physics() -> void:
 	_garbage_no_match()
 	_full_meter_glow()
 	_ability_targeting()
+	_fast_raise()
 	_ignite_glow()
 	_pause_fit()
 	_enemy_intent()
