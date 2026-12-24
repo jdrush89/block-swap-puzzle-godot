@@ -347,7 +347,7 @@ func _difficulty_tiers() -> void:
 	var file := FileAccess.open(Route.save_path, FileAccess.READ)
 	var saved: Dictionary = file.get_var(false)
 	file.close()
-	check(saved.version == Route.SAVE_VERSION and saved.difficulty == 2, "New saves write version 4 with the five-tier index")
+	check(saved.version == Route.SAVE_VERSION and saved.difficulty == 2, "New saves write the current version with the five-tier index")
 	var migrated := []
 	for old in 4:
 		saved.version = 3
@@ -358,6 +358,46 @@ func _difficulty_tiers() -> void:
 		var restored: RefCounted = Route.restore()
 		migrated.append(restored.difficulty if restored != null else -1)
 	check(migrated == [1, 2, 3, 4], "Old Very Easy/Easy/Medium/Hard saves load as Easy/Medium/Hard/Wizard: %s" % [migrated])
+	Route.erase_save()
+
+
+func _xp_curve() -> void:
+	var needs := []
+	for level in range(1, 7):
+		needs.append(Route.xp_needed(level))
+	check(needs == [20, 24, 29, 35, 41, 50], "XP to level up starts at 20 and rises 20%% per level (rounded): %s" % [needs])
+	var off := []
+	for level in range(1, 40):
+		if Route.xp_needed(level) != roundi(20.0 * pow(1.2, level - 1)) or Route.xp_needed(level + 1) <= Route.xp_needed(level):
+			off.append(level)
+	check(off.is_empty(), "Every level needs round(20 x 1.2^(n-1)) and more than the last: %s" % [off])
+	# Awards level heroes on the new curve, carrying the remainder over.
+	var route := Route.new(5, 3)
+	var ups: Array = route.award(50)
+	check(route.party[0].level == 3 and route.party[0].xp == 6 and ups.size() == 2, "50 XP from level 1 reaches level 3 with 6 XP over (20 + 24)")
+	# The victory XP bars fill against the same curve.
+	var Game = load("res://game.gd")
+	var state: Dictionary = Game.xp_state({"level": 1, "xp": 10, "gained": 20}, 1.0)
+	check(state.level == 2 and state.xp == 10.0 and state.need == 24.0 and state.ups == 1, "XP bars wrap at 20 and then show progress toward 24: %s" % [state])
+	# Version 4 saves keep each hero's level and their progress toward the next one.
+	Route.save_path = "user://regression-xp.save"
+	route = Route.new(5, 3)
+	route.party.append(Battle.character(1, 3))
+	route.party[0].level = 1
+	route.party[0].xp = 50
+	route.party[1].level = 4
+	route.party[1].xp = 0
+	check(route.store() == OK, "Store a save to migrate XP")
+	var file := FileAccess.open(Route.save_path, FileAccess.READ)
+	var saved: Dictionary = file.get_var(false)
+	file.close()
+	saved.version = 4
+	file = FileAccess.open(Route.save_path, FileAccess.WRITE)
+	file.store_var(saved)
+	file.close()
+	var restored: RefCounted = Route.restore()
+	check(restored != null and restored.party[0].level == 1 and restored.party[0].xp == 10 and restored.party[1].level == 4 and restored.party[1].xp == 0, "Version 4 saves keep levels and scale XP to the same progress (50/100 -> 10/20)")
+	check(Route.migrate_xp(2, 119) == 23 and Route.migrate_xp(1, 500) == 19, "Migrated XP always stays below the next level")
 	Route.erase_save()
 
 
@@ -1102,11 +1142,11 @@ func _xp_bar() -> void:
 	var Game = load("res://game.gd")
 	var route := Route.new(12, 3)
 	route.recruit()
-	route.party[0].xp = 70
+	route.party[0].xp = 14
 	route.party[1].level = 2
-	route.party[1].xp = 30
-	var entries := [{"hero": 0, "level": 1, "xp": 70, "gained": 210}, {"hero": 1, "level": 2, "xp": 30, "gained": 210}]
-	route.award(210)
+	route.party[1].xp = 6
+	var entries := [{"hero": 0, "level": 1, "xp": 14, "gained": 42}, {"hero": 1, "level": 2, "xp": 6, "gained": 42}]
+	route.award(42)
 	for entry: Dictionary in entries:
 		var done: Dictionary = Game.xp_state(entry, 1.0)
 		var hero: Dictionary = route.party[entry.hero]
@@ -1265,6 +1305,7 @@ func _physics() -> void:
 	_ability_targeting()
 	_fast_raise()
 	_chainable_swap()
+	_xp_curve()
 	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()
@@ -1552,7 +1593,7 @@ func _systems() -> void:
 	check(battle.enemies[0].hp == 27 and battle.stat(1) == 16, "Event damage reduction and shrine strength apply in battle")
 	route.finish_fight(["golem"])
 	check(route.events.is_empty() and route.shrines[0].fights == 2 and route.defeated == ["golem"], "Effects tick down after a victory")
-	var levels := route.award(100)
+	var levels := route.award(20)
 	check(levels.size() == 1 and route.party[0].level == 2 and route.party[0].stats[3] == 12, "Level up grows stats")
 	route.choose_level_color(0, 4)
 	check(route.party[0].elements[4] == 4, "Level-up element choice")
