@@ -10,9 +10,17 @@ const POOLS := [
 const ELITES := [["trex", "loki"], ["utahraptor", "giant_worm"], ["blob", "giant"], ["phoenix", "bull"]]
 const BOSSES := ["spider_wolf", "crab", "shaman", "dragon"]
 const STARTERS := ["wolf", "armadillo", "wolf", "flameo"]
-const DIFFICULTIES := ["Very Easy", "Easy", "Medium", "Hard"]
-const PLAYER_SCALE := [3.0, 2.0, 1.0, 0.75]
-const SPEED_SCALE := [0.5, 0.667, 1.0, 1.25]
+const DIFFICULTIES := ["Very Easy", "Easy", "Medium", "Hard", "Wizard"]
+const PLAYER_SCALE := [4.0, 3.0, 2.0, 1.0, 0.75]
+# Extra Vitality multiplier on top of PLAYER_SCALE (Very Easy heroes get 25% more HP).
+const VITALITY_SCALE := [1.25, 1.0, 1.0, 1.0, 1.0]
+const SPEED_SCALE := [0.5, 0.5, 0.667, 1.0, 1.25]
+const DEFAULT_DIFFICULTY := 3 # Hard: the standard experience
+const RETRY_DIFFICULTY := 3 # tiers below this retry a lost fight instead of ending the run
+const FULL_HP_RETRY := 1 # tiers up to this retry at full HP
+const NO_SQUISH_DAMAGE := 0 # tiers up to this take no squish damage
+# Mana for a lone 3-block match, and whether bigger matches still pay one per block.
+const MATCH3_MANA := [3, 3, 3, 1, 1]
 const WIZARD_COLORS := ["Fire", "Water", "Leaf", "Sun", "Wind", "Moon"]
 const WARRIOR_COLORS := ["Crit", "Shield", "Power", "Speed", "Counter", "Stun"]
 const ELEMENT_GLYPHS := ["fire", "water", "leaf", "sun", "wind", "moon"]

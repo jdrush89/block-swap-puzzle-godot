@@ -41,7 +41,7 @@ const END_FLASH := 0.8 # the beaten side flashes, then shows its defeated portra
 const END_DROP := 0.45 # the wall falls over the board
 const END_HOLD := 0.4 # the continue prompt fades in; the wall then waits for Enter or a click
 var pause_hero := 0
-var difficulty := 2
+var difficulty := Data.DEFAULT_DIFFICULTY
 var route: Route
 var saved: Route
 var battle: Battle
@@ -365,7 +365,7 @@ func _finish_battle() -> void:
 		return
 	if battle.result == "defeat":
 		scene = "defeat"
-		if not practice and difficulty >= 2:
+		if not practice and difficulty >= Data.RETRY_DIFFICULTY:
 			var error := Route.erase_save()
 			if error != OK:
 				error_message = "Could not clear the defeated run (%s)." % error_string(error)
@@ -500,7 +500,7 @@ func _ability_text(hero_index: int, id: String) -> String:
 func _retry() -> void:
 	route.party = retry_party.duplicate(true)
 	route.potions = retry_potions.duplicate()
-	if difficulty == 0:
+	if difficulty <= Data.FULL_HP_RETRY:
 		for hero: Dictionary in route.party:
 			hero.hp = hero.max_hp
 	route.attempts += 1
@@ -816,9 +816,16 @@ func _draw_title() -> void:
 			var offset := Vector2.from_angle(i * TAU / 12.0) * ring * 2.8
 			art.text("Block Attack", center + offset, 74, Color(0.48, 0.31, 1.0, 0.012), true, true)
 	art.text("Block Attack", center, 74, Art.ACCENT, true, true)
-	for i in 4:
-		_button(Rect2(442 + i * 102, 403, 92, 40), Data.DIFFICULTIES[i], func() -> void: difficulty = i, false, true, i == difficulty)
-	var descriptions := ["Stronger heroes, slower opponents", "More health and more time", "The default experience", "Less health, faster opponents"]
+	var count := Data.DIFFICULTIES.size()
+	for i in count:
+		_button(Rect2(640 - count * 51 + 5 + i * 102, 403, 92, 40), Data.DIFFICULTIES[i], func() -> void: difficulty = i, false, true, i == difficulty)
+	var descriptions := [
+		"Mightiest heroes, slow opponents, triple mana and no squish damage",
+		"Much stronger heroes, slow opponents, triple mana for 3-matches",
+		"Stronger heroes, slower opponents, triple mana for 3-matches",
+		"The standard experience; a defeat ends the run",
+		"Less health, faster opponents; a defeat ends the run",
+	]
 	art.text(descriptions[difficulty], Vector2(640, 470), 14, Art.MUTED, true)
 	_center_button(492, "New Game", _new_run, true)
 	var y := 547
@@ -2098,7 +2105,7 @@ func _draw_result() -> void:
 		else:
 			_center_button(562, "Back to encyclopedia" if practice else "Continue", _advance_route, true)
 	else:
-		if practice or difficulty < 2:
+		if practice or difficulty < Data.RETRY_DIFFICULTY:
 			_center_button(442, "Retry encounter", _retry, true)
 		if not practice and not route.defeated.is_empty():
 			_center_button(498, "Bonus Round", _start_bonus)
