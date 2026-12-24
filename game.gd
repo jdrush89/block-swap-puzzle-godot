@@ -1581,6 +1581,7 @@ func _draw_board(glyphs: Array) -> void:
 		var drop: float = piece.get("fall", 0.0) if not reduce_motion else 0.0
 		var hidden: int = piece.get("overflow", 0)
 		var rect := _landing(Rect2(origin + Vector2(p) * TILE + Vector2(0, (drop - hidden) * TILE), Vector2(end - p + Vector2i(1, 1 + hidden)) * TILE - Vector2(4, 4)), piece.get("land", 0.0))
+		var full := rect
 		if hidden > 0 and piece.has("fall"):
 			# Still dropping in from above: only the part inside the board is visible.
 			rect = rect.intersection(FIELD.grow(-3))
@@ -1608,6 +1609,9 @@ func _draw_board(glyphs: Array) -> void:
 				continue
 			elif piece.has("converting"):
 				art.box(rect, fill, 7)
+				# Flashing: seams show the individual blocks it will split into.
+				for seam: Array in garbage_seams(full, end - p + Vector2i(1, 1 + hidden), rect):
+					draw_line(seam[0], seam[1], Color("#14111f", 0.6), 2.0, true)
 			else:
 				art.box(rect, fill, 7, color.lightened(0.25), 2)
 			var mark_rect := rect
@@ -1622,7 +1626,7 @@ func _draw_board(glyphs: Array) -> void:
 				var core := rect.grow(-4.0)
 				if core.has_area():
 					art.box(core, Color(1.0, 0.32, 0.22, glow * 0.28), 6)
-			if mark_rect.size.y > 21 and not piece.has("converting"):
+			if mark_rect.size.y > 21 and (not piece.has("converting") or piece.converting.index == 0):
 				_garbage_mark(piece, mark_rect, color.darkened(0.29))
 	for y in Board.ROWS:
 		for x in Board.COLS:
@@ -1704,6 +1708,21 @@ func _stone(rect: Rect2, color: Color, alpha := 1.0) -> void:
 	art.box(rect, Color(stone, alpha), 6, Color(color.lightened(0.18), alpha), 2)
 	draw_line(rect.position + Vector2(5, 5), Vector2(rect.end.x - 5, rect.position.y + 5), Color(1, 1, 1, 0.12 * alpha), 2.0)
 	draw_line(Vector2(rect.position.x + 5, rect.end.y - 5), rect.end - Vector2(5, 5), Color(0, 0, 0, 0.25 * alpha), 2.0)
+
+
+# Lines through the gaps between a garbage piece's cells (the piece spans `cells` and is drawn as
+# `full`, TILE apart with a 4px gap), clipped to the visible part `clip`.
+static func garbage_seams(full: Rect2, cells: Vector2i, clip: Rect2) -> Array:
+	var seams := []
+	for i in range(1, cells.x):
+		var x := full.position.x + i * TILE - 2.0
+		if x > clip.position.x and x < clip.end.x:
+			seams.append([Vector2(x, clip.position.y + 2.0), Vector2(x, clip.end.y - 2.0)])
+	for j in range(1, cells.y):
+		var y := full.position.y + j * TILE - 2.0
+		if y > clip.position.y and y < clip.end.y:
+			seams.append([Vector2(clip.position.x + 2.0, y), Vector2(clip.end.x - 2.0, y)])
+	return seams
 
 
 # Unrevealed cells as separate stone tiles; the next in line cracks as its turn approaches.
