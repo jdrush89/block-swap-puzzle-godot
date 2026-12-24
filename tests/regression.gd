@@ -361,6 +361,26 @@ func _difficulty_tiers() -> void:
 	Route.erase_save()
 
 
+func _text_glyphs() -> void:
+	var Art = load("res://art.gd")
+	var font := ThemeDB.fallback_font
+	var missing := {}
+	for path in ["res://game.gd", "res://catalog.gd", "res://battle.gd", "res://route.gd", "res://ability_fx.gd", "res://enemy_fx.gd", "res://gear_icons.gd", "res://symbols.gd", "res://board.gd"]:
+		for line in FileAccess.get_file_as_string(path).split("\n"):
+			if line.strip_edges().begins_with("#"):
+				continue
+			for c in line:
+				if c.unicode_at(0) > 127 and not font.has_char(c.unicode_at(0)) and not Art.DRAWN.has(c):
+					missing[c] = path.get_file()
+	check(missing.is_empty(), "Every special character in game text is in the bundled font or drawn as a shape: %s" % [missing])
+	check(not font.has_char("←".unicode_at(0)) and Art.DRAWN.has("←") and Art.DRAWN.has("↑") and Art.DRAWN.has("▼"), "Arrows the font lacks are drawn instead of showing character codes")
+	var art = Art.new(Control.new())
+	var plain: float = art.width_of("Use  to switch tabs", 11)
+	var arrows: float = art.width_of("Use ← → to switch tabs", 11)
+	check(arrows > plain + 11.0 and arrows < plain + 30.0, "Drawn arrows take up space in measured text, so centred hints stay centred")
+	art.canvas.free()
+
+
 func _gear_compare() -> void:
 	var Game = load("res://game.gd")
 	var wizard := Battle.character(0, 3)
@@ -726,6 +746,7 @@ func _physics() -> void:
 	_pause_fit()
 	_enemy_intent()
 	_gear_compare()
+	_text_glyphs()
 	_difficulty_tiers()
 	_incoming_garbage()
 	_landing_shake()

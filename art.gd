@@ -39,11 +39,70 @@ func box(rect: Rect2, fill: Color, radius := 10, border := Color.TRANSPARENT, wi
 	canvas.draw_style_box(styles[key], rect)
 
 
+# Symbols the bundled fallback font (also used by the web build) lacks; drawn as shapes inline.
+# Value: [direction, filled triangle?]
+const DRAWN := {
+	"←": [Vector2.LEFT, false], "→": [Vector2.RIGHT, false], "↑": [Vector2.UP, false], "↓": [Vector2.DOWN, false],
+	"▲": [Vector2.UP, true], "▼": [Vector2.DOWN, true], "▶": [Vector2.RIGHT, true],
+}
+
+
+static func has_drawn(value: String) -> bool:
+	for c: String in DRAWN:
+		if value.contains(c):
+			return true
+	return false
+
+
+func _measure(value: String, face: Font, height: int) -> float:
+	if not has_drawn(value):
+		return face.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x
+	var total := 0.0
+	var run := ""
+	for c in value:
+		if DRAWN.has(c):
+			total += face.get_string_size(run, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x + height * 0.8
+			run = ""
+		else:
+			run += c
+	return total + face.get_string_size(run, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x
+
+
+func _symbol(c: String, p: Vector2, height: int, color: Color) -> void:
+	var spec: Array = DRAWN[c]
+	var dir: Vector2 = spec[0]
+	var size := height * 0.32
+	var center := p + Vector2(height * 0.4, -height * 0.33)
+	var side := Vector2(-dir.y, dir.x)
+	if spec[1]:
+		canvas.draw_colored_polygon(PackedVector2Array([center + dir * size, center - dir * size * 0.8 + side * size, center - dir * size * 0.8 - side * size]), color)
+		return
+	var width := maxf(1.2, height * 0.1)
+	var tip := center + dir * size
+	canvas.draw_line(center - dir * size, tip, color, width, true)
+	canvas.draw_line(tip, tip - dir * size * 0.75 + side * size * 0.65, color, width, true)
+	canvas.draw_line(tip, tip - dir * size * 0.75 - side * size * 0.65, color, width, true)
+
+
 func text(value: String, p: Vector2, height := 18, color := INK, center := false, heavy := false, numeric := false) -> void:
 	var face := mono if numeric else (bold if heavy else font)
 	if center:
-		p.x -= face.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x * 0.5
-	canvas.draw_string(face, p, value, HORIZONTAL_ALIGNMENT_LEFT, -1, height, color)
+		p.x -= _measure(value, face, height) * 0.5
+	if not has_drawn(value):
+		canvas.draw_string(face, p, value, HORIZONTAL_ALIGNMENT_LEFT, -1, height, color)
+		return
+	var run := ""
+	for c in value + "\n":
+		if DRAWN.has(c) or c == "\n":
+			if not run.is_empty():
+				canvas.draw_string(face, p, run, HORIZONTAL_ALIGNMENT_LEFT, -1, height, color)
+				p.x += face.get_string_size(run, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x
+				run = ""
+			if DRAWN.has(c):
+				_symbol(c, p, height, color)
+				p.x += height * 0.8
+		else:
+			run += c
 
 
 func line(from: Vector2, to: Vector2, color: Color, width := 2.0) -> void:
@@ -56,7 +115,7 @@ func wrap(value: String, width: float, height := 13, heavy := false) -> PackedSt
 	var current := ""
 	for word in value.split(" ", false):
 		var next := word if current.is_empty() else current + " " + word
-		if not current.is_empty() and face.get_string_size(next, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x > width:
+		if not current.is_empty() and _measure(next, face, height) > width:
 			lines.append(current)
 			current = word
 		else:
@@ -67,7 +126,7 @@ func wrap(value: String, width: float, height := 13, heavy := false) -> PackedSt
 
 
 func width_of(value: String, height := 13, heavy := false) -> float:
-	return (bold if heavy else font).get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x
+	return _measure(value, bold if heavy else font, height)
 
 
 func _poly(center: Vector2, scale: float, points: Array, color: Color) -> void:
