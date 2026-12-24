@@ -6,6 +6,7 @@ const Battle = preload("res://battle.gd")
 const Route = preload("res://route.gd")
 const Art = preload("res://art.gd")
 const Symbols = preload("res://symbols.gd")
+const AbilityFx = preload("res://ability_fx.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -42,6 +43,7 @@ var practice_warrior := false
 var practice_page := 0
 var duration := 0.0
 var shake_time := SHAKE_TIME
+var effects: Array = []
 var shake_power := 0.0
 var accumulator := 0.0
 var toolbar := []
@@ -89,6 +91,7 @@ func _process(dt: float) -> void:
 	map_offset = lerpf(map_offset, map_target, minf(dt * 9.0, 1.0))
 	if scene == "battle" and not paused:
 		shake_time = minf(SHAKE_TIME, shake_time + dt)
+		_age_effects(dt)
 		accumulator += minf(dt, 0.25)
 		while accumulator >= Battle.STEP and battle.result.is_empty():
 			accumulator -= Battle.STEP
@@ -168,6 +171,8 @@ func _start_battle(id: String, preview_seed := -1) -> void:
 
 func _enter_battle() -> void:
 	battle.board.garbage_landed.connect(_on_garbage_landed)
+	battle.ability_used.connect(_on_ability_used)
+	effects.clear()
 	shake_time = SHAKE_TIME
 	shake_power = 0.0
 	accumulator = 0.0
@@ -810,48 +815,53 @@ func _draw_battle() -> void:
 	var glyphs := Data.ELEMENT_GLYPHS if battle.active == 0 else Data.WARRIOR_GLYPHS
 	var class_name_text := "WIZARD" if battle.active == 0 else "WARRIOR"
 	var changing := battle.switch_progress > 0.0
-	art.text("ACTIVE EFFECTS", Vector2(206, 164), 12, Art.MUTED, false, true)
-	art.text("SPELLS" if battle.active == 0 else "SKILLS", Vector2(368, 164), 13, Art.MUTED, true, true)
+	art.text("ACTIVE EFFECTS", Vector2(EFFECTS_X, 164), 12, Art.MUTED, false, true)
+	art.text("SPELLS" if battle.active == 0 else "SKILLS", Vector2(ability_rect(0, 1).get_center().x, 164), 13, Art.MUTED, true, true)
 	art.text(class_name_text, Vector2(496, 164), 13, Art.MUTED, true, true)
 	var status_y := 189
 	for name: String in battle.effects:
 		if not battle.has_effect(name):
 			continue
-		art.text("%s %ds" % [name, ceili(battle.effects[name] - battle.time)], Vector2(206, status_y), 12, Art.ACCENT)
+		art.text("%s %ds" % [name, ceili(battle.effects[name] - battle.time)], Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
 		status_y += 21
 	if battle.mana_bonus > 0:
-		art.text("Mana +%d x%d" % [battle.mana_bonus, battle.mana_bonus_matches], Vector2(206, status_y), 12, Art.ACCENT)
+		art.text("Mana +%d x%d" % [battle.mana_bonus, battle.mana_bonus_matches], Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
 		status_y += 21
 	if battle.damage_mult < 1.0:
-		art.text("Damage -%d%%" % roundi((1.0 - battle.damage_mult) * 100), Vector2(206, status_y), 12, Color("#fc6681"))
+		art.text("Damage -%d%%" % roundi((1.0 - battle.damage_mult) * 100), Vector2(EFFECTS_X, status_y), 12, Color("#fc6681"))
 		status_y += 21
 	if battle.speed_penalty > 0:
-		art.text("Speed -%d" % battle.speed_penalty, Vector2(206, status_y), 12, Color("#fc6681"))
+		art.text("Speed -%d" % battle.speed_penalty, Vector2(EFFECTS_X, status_y), 12, Color("#fc6681"))
 		status_y += 21
 	if battle.bind > 0:
-		art.text("Bound: %d" % battle.bind, Vector2(206, status_y), 13, Art.ACCENT)
+		art.text("Bound: %d" % battle.bind, Vector2(EFFECTS_X, status_y), 13, Art.ACCENT)
 		status_y += 21
 	if battle.webs > 0:
-		art.text("Webbed: %d" % battle.webs, Vector2(206, status_y), 13, Art.ACCENT)
-	var slot_height := 52.0 if hero.abilities.size() > 6 else 62.0
+		art.text("Webbed: %d" % battle.webs, Vector2(EFFECTS_X, status_y), 13, Art.ACCENT)
 	for slot in hero.abilities.size():
 		var id: String = hero.abilities[slot]
-		var rect := Rect2(300, 180 + slot * slot_height, 136, slot_height - 7)
+		var rect := ability_rect(slot, hero.abilities.size())
 		var ready := battle.can_cast(slot)
-		art.box(rect, Art.PANEL, 8, Art.ACCENT.darkened(0.4) if ready else Art.BORDER)
-		art.text(str(slot + 1), rect.position + Vector2(11, 18), 14, Art.ACCENT, false, true, true)
+		var tint := AbilityFx.tint(id)
+		art.box(rect, Art.PANEL if not ready else Art.PANEL.lerp(tint, 0.08), 9, tint.darkened(0.25) if ready else Art.BORDER, 2 if ready else 1)
+		var well := ability_well(rect)
+		art.box(well, Color("#0d0d1a"), 8, Color(tint, 0.35) if ready else Color("#24243a"))
+		AbilityFx.ready_icon(self, id, well.get_center(), well.size.x * 0.5, duration + slot * 0.37, ready, reduce_motion)
+		art.box(Rect2(well.position - Vector2(3, 3), Vector2(17, 17)), Art.PANEL, 5, Art.ACCENT.darkened(0.3) if ready else Art.BORDER)
+		art.text(str(slot + 1), well.position + Vector2(5.5, 10), 11, Art.ACCENT if ready else Art.MUTED, true, true, true)
 		var title := battle.ability_name(id)
-		art.text(title.trim_suffix(" lv 2") + (" +" if id.ends_with("-2") else ""), rect.position + Vector2(28, 18), 12, Art.INK, false, true)
+		var left := well.end.x + 10.0
+		art.text(title.trim_suffix(" lv 2") + (" +" if id.ends_with("-2") else ""), Vector2(left, rect.position.y + 21), 14, Art.INK if ready else Art.MUTED, false, true)
 		var costs: Dictionary = battle.spell_cost(id) if battle.active == 0 else {}
-		var x := 11.0
+		var x := left
 		for c: int in costs:
-			art.glyph(glyphs[c], rect.position + Vector2(x + 4, rect.size.y - 12), 6, Art.COLORS[c])
-			art.text(str(costs[c]), rect.position + Vector2(x + 13, rect.size.y - 7), 11, Art.INK)
-			x += 22 if costs.size() > 4 else 26
+			art.glyph(glyphs[c], Vector2(x + 5, rect.end.y - 15), 6.5, Art.COLORS[c])
+			art.text(str(costs[c]), Vector2(x + 14, rect.end.y - 10), 12, Art.INK if battle.resources[0][c] >= costs[c] else Color("#fc6681"))
+			x += 22 if costs.size() > 4 else 28
 		var remaining := battle.cooldown_left(slot)
 		var state := "Active" if remaining < 0.0 else ("%ds" % ceili(remaining) if remaining > 0.0 else ("Ready" if costs.is_empty() else ""))
 		if not state.is_empty():
-			art.text(state, rect.position + Vector2(maxf(x + 6, 88), rect.size.y - 7), 11, Art.MUTED)
+			art.text(state, Vector2(rect.end.x - 10 - art.width_of(state, 12), rect.end.y - 10 if costs.size() <= 4 else rect.position.y + 39), 12, Color(tint, 0.95) if state == "Ready" else Art.MUTED)
 		toolbar.append([rect, func() -> void: battle.cast(slot)])
 	var portrait_area := Rect2(449, 178, 98, 98)
 	art.portrait(portrait_area, "frog-wizard" if battle.active == 0 else "warrior", class_name_text, Art.ACCENT if not changing else Color("#f9bb5e"))
@@ -882,12 +892,12 @@ func _draw_battle() -> void:
 		var enemy: Dictionary = alive[i]
 		var definition: Array = Data.ENEMIES[enemy.id]
 		var multiple := alive.size() > 2
-		var x := 981 + (i % 3) * 94 if multiple else 988
-		var y := 159 + floori(i / 3.0) * 151 if multiple else 159 + 201 * i
-		var s := 68 if multiple else 105
+		var rect := enemy_rect(i, alive.size())
+		var x := rect.position.x
+		var y := rect.position.y - 18
+		var s := rect.size.x
 		var selected := battle.target == i
 		art.text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, Art.INK if selected else Art.MUTED, true, true)
-		var rect := Rect2(x, y + 18, s, s)
 		art.portrait(rect, definition[5], definition[0], Color("#eb5366") if selected else Art.BORDER, _pose(enemy.hp, enemy.hurt > battle.time))
 		if enemy.armor > 0 and enemy.armor_until > battle.time:
 			_armor_badge(rect.end - Vector2(14, 14), minf(1.0, (enemy.armor_until - battle.time) / 20.0), enemy.armor, multiple)
@@ -897,6 +907,8 @@ func _draw_battle() -> void:
 		_bar(Rect2(x, y + s + 59, s, 8), charge, Color("#ffbd4f"))
 		art.text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, Art.MUTED, true)
 		toolbar.append([rect.grow(6), battle.pick_target.bind(i)])
+	for fx: Dictionary in effects:
+		AbilityFx.draw_effect(self, fx, reduce_motion)
 	if battle.message_time > 0.0:
 		art.text(battle.message, Vector2(765, 704), 17, Art.ACCENT, true, true)
 	elif battle.chain_time > 0 and battle.last_chain > 1:
@@ -930,6 +942,47 @@ func _draw_battle() -> void:
 		var gear_label: String = "E  " + Data.EQUIPMENT[gear.id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
 		_button(Rect2(612, 785, 160, 38), gear_label, func() -> void: battle.use_gear(), false, wait == 0.0)
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
+
+
+const EFFECTS_X := 40.0
+const HERO_CENTER := Vector2(498, 227)
+
+
+# Ability boxes sit between the Active Effects list and the hero/mana column, left of the board.
+static func ability_rect(slot: int, count: int) -> Rect2:
+	var step := 62.0 if count > 6 else 76.0
+	return Rect2(222, 180 + slot * step, 214, step - 8)
+
+
+static func ability_well(rect: Rect2) -> Rect2:
+	return Rect2(rect.position + Vector2(7, 7), Vector2.ONE * (rect.size.y - 14))
+
+
+static func enemy_rect(i: int, count: int) -> Rect2:
+	var multiple := count > 2
+	var x := 981 + (i % 3) * 94 if multiple else 988
+	var y := 159 + floori(i / 3.0) * 151 if multiple else 159 + 201 * i
+	var s := 68 if multiple else 105
+	return Rect2(x, y + 18, s, s)
+
+
+func _on_ability_used(id: String, focus: int, count: int) -> void:
+	var points := []
+	for i in count:
+		if AbilityFx.base(id) in AbilityFx.ALL_TARGETS or i == focus:
+			points.append(enemy_rect(i, count).get_center())
+	if AbilityFx.base(id) == "rainbow-blast":
+		points.clear()
+		for i in count:
+			points.append(enemy_rect(i, count).get_center())
+	var row_y := BOARD_POS.y + (battle.board.cursor.y - battle.board.rise) * TILE
+	effects.append(AbilityFx.make(id, HERO_CENTER, points, row_y, FIELD))
+
+
+func _age_effects(dt: float) -> void:
+	for fx: Dictionary in effects:
+		fx.t += dt
+	effects = effects.filter(func(fx: Dictionary) -> bool: return fx.t < fx.life)
 
 
 func _on_garbage_landed(_id: int, cells: int) -> void:

@@ -1,5 +1,8 @@
 extends RefCounted
 
+# Visual only: an ability was used against living enemy `focus` of `count` at the time of casting.
+signal ability_used(id: String, focus: int, count: int)
+
 const Board = preload("res://board.gd")
 const Data = preload("res://catalog.gd")
 const STEP := 1.0 / 60.0
@@ -806,6 +809,8 @@ func cast(slot: int) -> bool:
 	if not can_cast(slot):
 		return false
 	var id := ability(slot)
+	var focus := clampi(target, 0, living().size() - 1)
+	var count := living().size()
 	for other: Dictionary in living():
 		if other.id == "blob":
 			other.strength += 1
@@ -831,6 +836,7 @@ func cast(slot: int) -> bool:
 			cooldowns[1][id] = time + wait
 		_use_skill(id, skill[4])
 	_tell(ability_name(id))
+	ability_used.emit(id, focus, count)
 	_check_victory()
 	return true
 

@@ -227,6 +227,20 @@ func _run() -> void:
 	_check(game.battle.enemies[0].hp < hp, "Warrior keyboard skill hits selected enemy")
 	_tick(24)
 	await _shot("06-warrior.png")
+	_tick(30)
+	_check(game.effects.is_empty(), "Skill use effects finish and clear")
+	var wizard_spells := ["fireball", "leaf-shield", "cleanse", "lightning-ball", "fire-storm", "void-out", "slow", "rainbow-blast"]
+	game.battle.active = 0
+	game.battle.party[0].abilities = wizard_spells
+	game.battle.resources[0] = [40, 40, 40, 40, 40, 40]
+	for enemy: Dictionary in game.battle.enemies:
+		enemy.hp = 999
+	for slot in wizard_spells.size():
+		_key(KEY_1 + slot)
+	_check(game.effects.size() == wizard_spells.size() and game.effects.map(func(fx: Dictionary) -> String: return fx.id) == wizard_spells, "Every Wizard spell plays its use effect")
+	await _shot("06b-spell-effects.png")
+	_tick(90)
+	_check(game.effects.is_empty(), "Spell use effects finish and clear")
 	game._start_battle("golem", 61)
 	var board: RefCounted = game.battle.board
 	board.add_garbage(4, 1, "normal", "wolf")
