@@ -1623,8 +1623,28 @@ func _draw_field(glyphs: Array) -> void:
 	# The shake offsets the board on top of the window's letterbox transform, then restores it.
 	draw_set_transform_matrix(board_transform(shake))
 	_draw_board(glyphs)
+	if ending.is_empty() and battle.chomp_rows() > 0:
+		_draw_chomp_zone(chomp_zone_rect(battle.board.rise, battle.chomp_rows()), battle.board.top_occupied(battle.chomp_rows()))
 	draw_set_transform(render_origin, 0, Vector2.ONE * render_scale)
 	_draw_incoming()
+
+
+# The board rows a charging Chomp will bite, following the stack as it rises and clipped to the board.
+static func chomp_zone_rect(rise: float, rows: int) -> Rect2:
+	var top := BOARD_POS.y - rise * TILE
+	var y0 := maxf(top, FIELD.position.y + 4.0)
+	return Rect2(BOARD_POS.x - 4.0, y0, Board.COLS * TILE + 8.0, top + rows * TILE - y0)
+
+
+# Pulsing red outline; it glows harder while something is already in the zone (Chomp would hit).
+# Reduce motion keeps it steady.
+func _draw_chomp_zone(rect: Rect2, armed: bool) -> void:
+	var pulse := 0.5 if reduce_motion else 0.5 + 0.5 * sin(duration * TAU * 1.4)
+	var red := Color("#ff3348")
+	draw_rect(rect, Color(red, (0.1 if armed else 0.05) + 0.05 * pulse))
+	for ring in 3:
+		var alpha := (0.9 if armed else 0.65) * (0.55 + 0.45 * pulse) * (1.0 - ring * 0.32)
+		art.box(rect.grow(ring * 2.0), Color(0, 0, 0, 0), 8 + ring * 2, Color(red, alpha), 3 if ring == 0 else 2)
 
 
 # Tetris Attack style warning: each queued garbage piece shows as a mini block above the board,

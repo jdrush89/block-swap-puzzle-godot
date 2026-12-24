@@ -361,6 +361,40 @@ func _difficulty_tiers() -> void:
 	Route.erase_save()
 
 
+func _chomp_zone() -> void:
+	var Game = load("res://game.gd")
+	var moves: Array = Data.ENEMIES.trex[6]
+	var battle := Battle.new(["trex"], [Battle.character(0, 3)], 3, 4)
+	var trex: Dictionary = battle.enemies[0]
+	trex.attack = moves[0]
+	check(battle.chomp_rows() == 0, "No Chomp zone while the T-Rex winds up Tail Sweep")
+	trex.attack = moves[1]
+	check(battle.chomp_rows() == 3, "Charging Chomp marks the top 3 rows")
+	# The zone is exactly what Chomp checks: any block in rows 0-2 means it bites.
+	battle.board.grid[2][4] = battle.board._block(1)
+	check(battle.board.top_occupied(battle.chomp_rows()), "A block in the third row is inside the zone and armed")
+	battle.board.grid[2][4] = null
+	var consistent := true
+	for i in 30:
+		battle._attack(trex)
+		consistent = consistent and battle.chomp_rows() == (3 if trex.attack[2] == "chomp" else 0)
+		if trex.attack[2] != "chomp":
+			break
+		trex.attack = moves[1]
+	check(consistent and trex.attack[2] != "chomp" and battle.chomp_rows() == 0, "Once Chomp fires the zone goes away unless the next move is Chomp again")
+	trex.attack = moves[1]
+	trex.hp = 0
+	check(battle.chomp_rows() == 0, "A defeated T-Rex shows no zone")
+	trex.hp = 10
+	battle.result = "victory"
+	check(battle.chomp_rows() == 0, "No zone once the fight is decided")
+	var still: Rect2 = Game.chomp_zone_rect(0.0, 3)
+	check(still.position.y == Game.BOARD_POS.y and is_equal_approx(still.size.y, 3 * Game.TILE), "With no rise the zone covers exactly the top 3 rows")
+	var risen: Rect2 = Game.chomp_zone_rect(0.6, 3)
+	check(Game.FIELD.grow(4.0).encloses(risen) and is_equal_approx(risen.end.y, Game.BOARD_POS.y + 2.4 * Game.TILE), "As the stack rises the zone follows rows 0-2 and stays inside the board")
+	check(risen.end.y < Game.pause_bar_rect(true).position.y and risen.position.y >= Game.FIELD.position.y, "The zone stays clear of the pause buttons and the incoming-garbage icons above the board")
+
+
 func _weapon_meters() -> void:
 	var Game = load("res://game.gd")
 	var weapons := []
@@ -1388,6 +1422,7 @@ func _physics() -> void:
 	_chainable_swap()
 	_xp_curve()
 	_weapon_meters()
+	_chomp_zone()
 	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()
