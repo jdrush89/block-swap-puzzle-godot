@@ -297,6 +297,24 @@ func _resource_meters() -> void:
 	game.free()
 
 
+func _pause_fit() -> void:
+	var Game = load("res://game.gd")
+	var panel: Rect2 = Game.pause_panel_rect(true)
+	var bar: Rect2 = Game.pause_bar_rect(true)
+	var icons := Rect2()
+	var x: float = Game.FIELD.position.x + 4
+	for entry: Dictionary in [{"width": 6, "height": 3}, {"width": 3, "height": 1}, {"width": 4, "height": 2}]:
+		var rect: Rect2 = Game.incoming_rect(entry, x)
+		# Taller pieces stack up to 3 offset layers up and to the right.
+		rect = rect.merge(Rect2(rect.position + Vector2(6, -6), rect.size))
+		icons = rect if not icons.has_area() else icons.merge(rect)
+		x = rect.end.x + 6.0
+	var name_rect: Rect2 = Game.attack_name_rect()
+	check(Game.FIELD.encloses(panel) and Game.FIELD.encloses(bar) and not panel.intersects(bar), "In battle the pause menu and its buttons fit inside the board frame")
+	check(not panel.intersects(icons) and not bar.intersects(icons), "Paused, the incoming-garbage icons above the board stay visible")
+	check(not panel.intersects(name_rect) and not bar.intersects(name_rect), "Paused, the enemy attack name under the board stays visible")
+
+
 func _ignite_glow() -> void:
 	var Game = load("res://game.gd")
 	var battle := Battle.new(["flameo"], [Battle.character(0, 2)], 2, 5)
@@ -533,6 +551,7 @@ func _physics() -> void:
 	_resource_meters()
 	_stone_crack()
 	_ignite_glow()
+	_pause_fit()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)

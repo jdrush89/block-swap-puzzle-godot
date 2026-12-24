@@ -32,6 +32,8 @@ const SHAKE_PER_CELL := 0.3 # extra pixels per garbage cell, so bigger pieces hi
 const SHAKE_MAX := 10.0 # cap, also when several pieces land together
 const SHAKE_FREQ := 40.0 # bounce speed in radians per second (about 2.5 bounces)
 const PAUSE_GAP := 10.0
+const PAUSE_BAR := 52.0
+const ATTACK_NAME_Y := 704.0
 # End-of-fight sequence (visual only; the fight is already decided when it starts).
 const END_SETTLE_MIN := 0.35 # always let the final hit register
 const END_SETTLE_MAX := 1.6 # stop waiting for long effects after this
@@ -1105,7 +1107,7 @@ func _draw_battle() -> void:
 		AbilityFx.draw_effect(self, fx, reduce_motion)
 	_draw_end_wall(phase)
 	if battle.message_time > 0.0:
-		art.text(battle.message, Vector2(765, 704), 17, Art.ACCENT, true, true)
+		art.text(battle.message, Vector2(765, ATTACK_NAME_Y), 17, Art.ACCENT, true, true)
 	elif battle.chain_time > 0 and battle.last_chain > 1:
 		art.text("CHAIN  x%d" % battle.last_chain, Vector2(765, 704), 20, Color("#ffd55f"), true, true)
 	if not paused:
@@ -2201,7 +2203,27 @@ func _control_blocks() -> Array:
 
 
 func _pause_panel() -> Rect2:
-	return Rect2(560, 132, 414, 558) if scene == "battle" else Rect2(433, 112, 414, 590)
+	return pause_panel_rect(scene == "battle")
+
+
+# In battle the pause menu and its buttons sit inside the board frame, leaving the incoming-garbage
+# icons above the board and the enemy attack name below it uncovered.
+static func pause_panel_rect(in_battle: bool) -> Rect2:
+	if in_battle:
+		return Rect2(FIELD.position, FIELD.size - Vector2(0, PAUSE_BAR + 8))
+	return Rect2(433, 112, 414, 590)
+
+
+static func pause_bar_rect(in_battle: bool) -> Rect2:
+	var panel := pause_panel_rect(in_battle)
+	if in_battle:
+		return Rect2(FIELD.position.x, FIELD.end.y - PAUSE_BAR, FIELD.size.x, PAUSE_BAR)
+	return Rect2(panel.position.x, panel.end.y + 10, panel.size.x, PAUSE_BAR)
+
+
+# Where the enemy attack callout is written under the board.
+static func attack_name_rect() -> Rect2:
+	return Rect2(FIELD.position.x - 40, ATTACK_NAME_Y - 16, FIELD.size.x + 80, 22)
 
 
 # Builds the current tab's cards and the scroll range that keeps the last card flush with the bottom.
@@ -2278,9 +2300,11 @@ func _draw_pause_content() -> void:
 func _draw_pause() -> void:
 	var in_battle := scene == "battle"
 	var panel := _pause_panel()
-	var bar := Rect2(panel.position.x, panel.end.y + 10, panel.size.x, 52)
+	var bar := pause_bar_rect(in_battle)
 	if not in_battle:
 		draw_rect(Rect2(Vector2.ZERO, VIEW), Color(0.02, 0.02, 0.05, 0.72))
+	else:
+		art.box(FIELD, UI_PANEL, 14)
 	art.box(panel, UI_PANEL, 14)
 	var hero_index := _viewed()
 	var hero: Dictionary = route.party[hero_index]
