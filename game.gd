@@ -31,6 +31,12 @@ const SHAKE_PER_CELL := 0.3 # extra pixels per garbage cell, so bigger pieces hi
 const SHAKE_MAX := 10.0 # cap, also when several pieces land together
 const SHAKE_FREQ := 40.0 # bounce speed in radians per second (about 2.5 bounces)
 const PAUSE_GAP := 10.0
+# End-of-fight sequence (visual only; the fight is already decided when it starts).
+const END_SETTLE_MIN := 0.35 # always let the final hit register
+const END_SETTLE_MAX := 1.6 # stop waiting for long effects after this
+const END_FLASH := 0.8 # the beaten side flashes, then shows its defeated portrait
+const END_DROP := 0.45 # the wall falls over the board
+const END_HOLD := 1.4 # the wall stays up before the result screen
 var pause_hero := 0
 var difficulty := 2
 var route: Route
@@ -48,6 +54,8 @@ var effects: Array = []
 var move_effects: Array = []
 var shake_power := 0.0
 var accumulator := 0.0
+var ending := {}
+var last_alive: Array = []
 var toolbar := []
 var render_scale := 1.0
 var render_origin := Vector2.ZERO
@@ -94,12 +102,18 @@ func _process(dt: float) -> void:
 	if scene == "battle" and not paused:
 		shake_time = minf(SHAKE_TIME, shake_time + dt)
 		_age_effects(dt)
-		accumulator += minf(dt, 0.25)
-		while accumulator >= Battle.STEP and battle.result.is_empty():
-			accumulator -= Battle.STEP
-			battle.advance(fast_touch or Input.is_physical_key_pressed(KEY_SHIFT), switch_touch or Input.is_physical_key_pressed(KEY_Q))
-		if not battle.result.is_empty():
-			_finish_battle()
+		if not ending.is_empty():
+			_advance_ending(dt)
+		else:
+			accumulator += minf(dt, 0.25)
+			while accumulator >= Battle.STEP and battle.result.is_empty():
+				accumulator -= Battle.STEP
+				last_alive = battle.living()
+				battle.advance(fast_touch or Input.is_physical_key_pressed(KEY_SHIFT), switch_touch or Input.is_physical_key_pressed(KEY_Q))
+			if battle.result == "bonus":
+				_finish_battle()
+			elif not battle.result.is_empty():
+				_begin_ending()
 	queue_redraw()
 
 
@@ -177,6 +191,8 @@ func _enter_battle() -> void:
 	battle.ability_used.connect(_on_ability_used)
 	effects.clear()
 	move_effects.clear()
+	ending = {}
+	last_alive = battle.living()
 	shake_time = SHAKE_TIME
 	shake_power = 0.0
 	accumulator = 0.0
@@ -210,7 +226,122 @@ func _begin_practice() -> void:
 	_start_battle(Data.ENEMIES.keys()[selected_enemy])
 
 
+func _begin_ending() -> void:
+	fast_touch = false
+	switch_touch = false
+	hint_time = 0.0
+	var won := battle.result == "victory"
+	ending = {"result": battle.result, "t": 0.0, "settle": -1.0, "landed": false,
+		"enemies": last_alive.duplicate() if won else battle.living()}
+
+
+# Phase of the end-of-fight sequence and progress through it: settle, flash, drop, hold, done.
+func ending_phase() -> Array:
+	if ending.is_empty():
+		return ["", 0.0]
+	var t: float = ending.t
+	var settle: float = ending.settle
+	if settle < 0.0:
+		return ["settle", t / END_SETTLE_MAX]
+	for phase: Array in [["flash", END_FLASH], ["drop", END_DROP], ["hold", END_HOLD]]:
+		if t < settle + phase[1]:
+			return [phase[0], (t - settle) / phase[1]]
+		settle += phase[1]
+	return ["done", 1.0]
+
+
+func _advance_ending(dt: float) -> void:
+	ending.t += dt
+	if ending.settle < 0.0:
+		var quiet := effects.is_empty() and move_effects.is_empty()
+		if (ending.t >= END_SETTLE_MIN and quiet) or ending.t >= END_SETTLE_MAX:
+			ending.settle = ending.t
+	var phase: String = ending_phase()[0]
+	if phase in ["hold", "done"] and not ending.landed:
+		ending.landed = true
+		_on_garbage_landed(-1, 24)
+	if phase == "done":
+		_finish_battle()
+
+
+# The beaten side keeps a hurt look while the last hit lands, flashes, then shows its defeated art.
+func beaten_pose(phase: Array) -> String:
+	if phase[0] == "settle" or (phase[0] == "flash" and phase[1] < 0.55 and not reduce_motion):
+		return "damaged"
+	return "defeat"
+
+
+# Defeated look for portraits without defeated art: dimmed, with knocked-out eyes.
+func _knocked_out(rect: Rect2) -> void:
+	art.box(rect.grow(-3), Color(0.05, 0.03, 0.1, 0.55), 11)
+	var size := rect.size.x * 0.09
+	for side in [-1.0, 1.0]:
+		var eye := rect.get_center() + Vector2(side * rect.size.x * 0.17, -rect.size.y * 0.08)
+		draw_line(eye - Vector2(size, size), eye + Vector2(size, size), Color("#ff5a6e"), 3.0, true)
+		draw_line(eye + Vector2(-size, size), eye + Vector2(size, -size), Color("#ff5a6e"), 3.0, true)
+
+
+func _beaten_flash(rect: Rect2, phase: Array, beaten: bool) -> void:
+	if not beaten or phase[0] != "flash" or reduce_motion:
+		return
+	var blink: float = 1.0 if fmod(phase[1] * 6.0, 1.0) < 0.5 else 0.25
+	var strength: float = snappedf(blink * (1.0 - phase[1] * 0.6), 0.05)
+	art.box(rect.grow(-2), Color(1, 1, 1, 0.75 * strength), 11)
+
+
+# Rect of the wall at this point of the sequence: above the board until it drops, then covering it.
+func end_wall_rect(phase: Array) -> Rect2:
+	var drop := 0.0
+	match phase[0]:
+		"drop":
+			drop = 1.0 if reduce_motion else phase[1] * phase[1]
+		"hold", "done":
+			drop = 1.0
+	return Rect2(FIELD.position - Vector2(0, FIELD.size.y * (1.0 - drop)), FIELD.size)
+
+
+func _draw_end_wall(phase: Array) -> void:
+	if phase[0] not in ["drop", "hold", "done"]:
+		return
+	var won: bool = ending.result == "victory"
+	var wall := end_wall_rect(phase)
+	var fade: float = snappedf(phase[1], 0.05) if reduce_motion and phase[0] == "drop" else 1.0
+	var stone := Color("#3a3a5c") if won else Color("#4a2a32")
+	var mortar := Color("#22213a") if won else Color("#241419")
+	var accent := Color("#ffd55f") if won else Color("#ff5a6e")
+	var visible := wall.intersection(FIELD)
+	if not visible.has_area():
+		return
+	draw_rect(visible, Color(mortar, fade))
+	var brick := Vector2(FIELD.size.x / 4.0, 40.0)
+	for row in ceili(FIELD.size.y / brick.y):
+		var offset := brick.x * 0.5 if row % 2 == 1 else 0.0
+		for col in 6:
+			var cell := Rect2(wall.position + Vector2(col * brick.x - offset, row * brick.y), brick).grow(-2.0)
+			var shown := cell.intersection(FIELD)
+			if shown.has_area():
+				var shade := 0.06 * (posmod(row * 7 + col * 3, 5) - 2)
+				draw_rect(shown, Color(stone.lightened(shade) if shade > 0 else stone.darkened(-shade), fade))
+				draw_line(shown.position, Vector2(shown.end.x, shown.position.y), Color(1, 1, 1, 0.07 * fade), 2.0)
+	var edge := Rect2(wall.position.x, wall.end.y - 6.0, wall.size.x, 6.0).intersection(FIELD)
+	if edge.has_area():
+		draw_rect(edge, Color(accent.darkened(0.3), fade))
+	var plaque := Rect2(wall.get_center() - Vector2(150, 46), Vector2(300, 92))
+	if FIELD.encloses(plaque):
+		art.box(plaque, Color(Art.PANEL, 0.96 * fade), 14, Color(accent, fade), 3)
+		art.text("VICTORY" if won else "DEFEAT", plaque.get_center() + Vector2(0, 16), 44, Color(accent, fade), true, true)
+		if phase[0] == "hold":
+			art.text("Press Enter to continue", Vector2(FIELD.get_center().x, plaque.end.y + 30), 13, Color(Art.MUTED, fade), true)
+
+
+# Once the wall is down, Enter, Space or a click goes straight to the result screen.
+func _skip_ending() -> void:
+	if ending_phase()[0] == "hold":
+		_finish_battle()
+
+
 func _finish_battle() -> void:
+	ending = {}
 	fast_touch = false
 	switch_touch = false
 	if battle.result == "bonus":
@@ -496,6 +627,10 @@ func _key(event: InputEventKey) -> void:
 			elif key == KEY_ENTER and not event.echo:
 				_begin_practice()
 		"battle":
+			if not ending.is_empty():
+				if key in [KEY_ENTER, KEY_SPACE] and not event.echo:
+					_skip_ending()
+				return
 			var movement: Vector2i = {KEY_LEFT: Vector2i.LEFT, KEY_A: Vector2i.LEFT, KEY_RIGHT: Vector2i.RIGHT, KEY_D: Vector2i.RIGHT, KEY_UP: Vector2i.UP, KEY_W: Vector2i.UP, KEY_DOWN: Vector2i.DOWN, KEY_S: Vector2i.DOWN}.get(key, Vector2i.ZERO)
 			if movement != Vector2i.ZERO:
 				battle.board.move(movement)
@@ -559,6 +694,9 @@ func _click(p: Vector2) -> void:
 			if entry[0].has_point(p):
 				entry[1].call()
 				return
+	if not paused and scene == "battle" and not ending.is_empty():
+		_skip_ending()
+		return
 	for i in range(toolbar.size() - 1, -1, -1):
 		if toolbar[i][0].has_point(p):
 			toolbar[i][1].call()
@@ -868,7 +1006,9 @@ func _draw_battle() -> void:
 			art.text(state, Vector2(rect.end.x - 10 - art.width_of(state, 12), rect.end.y - 10 if costs.size() <= 4 else rect.position.y + 39), 12, Color(tint, 0.95) if state == "Ready" else Art.MUTED)
 		toolbar.append([rect, func() -> void: battle.cast(slot)])
 	var portrait_area := Rect2(449, 178, 98, 98)
-	art.portrait(portrait_area, "frog-wizard" if battle.active == 0 else "warrior", class_name_text, Art.ACCENT if not changing else Color("#f9bb5e"))
+	var lost: bool = ending.get("result", "") == "defeat"
+	art.portrait(portrait_area, "frog-wizard" if battle.active == 0 else "warrior", class_name_text, Art.ACCENT if not changing else Color("#f9bb5e"), beaten_pose(ending_phase()) if lost else "normal")
+	_beaten_flash(portrait_area, ending_phase(), lost)
 	art.glyph("heart", Vector2(455, 288), 7, Color("#ff435e"))
 	_bar(Rect2(468, 282, 79, 10), float(hero.hp) / hero.max_hp, Color("#32c46c"))
 	art.text("%d / %d" % [hero.hp, hero.max_hp], Vector2(506, 308), 12, Art.MUTED, true, false, true)
@@ -891,7 +1031,8 @@ func _draw_battle() -> void:
 		_button(Rect2(493, 588, 61, 31), label, func() -> void: switch_touch = true, changing)
 		art.text("%d / %d HP" % [ally.hp, ally.max_hp], Vector2(451, 644), 11, Art.MUTED)
 	_draw_field(glyphs)
-	var alive := battle.living()
+	var phase: Array = ending_phase()
+	var alive: Array = battle.living() if ending.is_empty() else ending.enemies
 	for i in alive.size():
 		var enemy: Dictionary = alive[i]
 		var definition: Array = Data.ENEMIES[enemy.id]
@@ -902,7 +1043,13 @@ func _draw_battle() -> void:
 		var s := rect.size.x
 		var selected := battle.target == i
 		art.text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, Art.INK if selected else Art.MUTED, true, true)
-		art.portrait(rect, definition[5], definition[0], Color("#eb5366") if selected else Art.BORDER, _pose(enemy.hp, enemy.hurt > battle.time))
+		var pose := _pose(enemy.hp, enemy.hurt > battle.time)
+		if ending.get("result", "") == "victory":
+			pose = beaten_pose(phase)
+		art.portrait(rect, definition[5], definition[0], Color("#eb5366") if selected else Art.BORDER, pose)
+		if pose == "defeat" and not art.has_pose(definition[5], "defeat"):
+			_knocked_out(rect)
+		_beaten_flash(rect, phase, ending.get("result", "") == "victory")
 		if enemy.armor > 0 and enemy.armor_until > battle.time:
 			_armor_badge(rect.end - Vector2(14, 14), minf(1.0, (enemy.armor_until - battle.time) / 20.0), enemy.armor, multiple)
 		_bar(Rect2(x, y + s + 26, s, 9), float(enemy.hp) / enemy.max_hp, Color("#ff3057"))
@@ -916,6 +1063,7 @@ func _draw_battle() -> void:
 		EnemyFx.draw_move(self, fx, reduce_motion)
 	for fx: Dictionary in effects:
 		AbilityFx.draw_effect(self, fx, reduce_motion)
+	_draw_end_wall(phase)
 	if battle.message_time > 0.0:
 		art.text(battle.message, Vector2(765, 704), 17, Art.ACCENT, true, true)
 	elif battle.chain_time > 0 and battle.last_chain > 1:

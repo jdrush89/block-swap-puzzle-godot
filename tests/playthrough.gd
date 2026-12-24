@@ -251,6 +251,46 @@ func _run() -> void:
 	await _shot("06c-wolf-lunge.png")
 	_tick(70)
 	_check(game.move_effects.is_empty(), "Enemy move animations finish and clear")
+	game._start_battle("baby_slime", 81)
+	game.battle.enemies[0].hp = 2
+	game.battle.enemies[0].charge = -999.0
+	game.battle.resources[0] = [9, 9, 9, 9, 9, 9]
+	_key(KEY_1)
+	_tick(1)
+	var phases := []
+	var cursor: Vector2i = game.battle.board.cursor
+	var grid_before := str(game.battle.board.grid)
+	_key(KEY_LEFT)
+	_key(KEY_SPACE)
+	_key(KEY_H)
+	_check(game.scene == "battle" and game.battle.result == "victory" and game.ending_phase()[0] == "settle" and not game.effects.is_empty(), "The last kill holds on the battle while the Fireball finishes")
+	_check(game.battle.board.cursor == cursor and str(game.battle.board.grid) == grid_before and game.hint_time == 0.0, "The board takes no input once the fight is decided")
+	var frames := 0
+	while game.scene == "battle" and frames < 600:
+		var phase: String = game.ending_phase()[0]
+		if phases.is_empty() or phases.back() != phase:
+			phases.append(phase)
+			if phase == "flash":
+				_check(game.effects.is_empty() and game.beaten_pose(game.ending_phase()) == "damaged", "The enemy flashes only after the killing hit's animation")
+			if phase == "hold":
+				_check(game.end_wall_rect(game.ending_phase()) == game.FIELD and game.ending.enemies.size() == 1, "The Victory wall covers the board while the beaten enemy stays shown")
+				await _shot("06d-victory-wall.png")
+		_tick(1)
+		frames += 1
+	_check(phases == ["settle", "flash", "drop", "hold"] and game.scene == "victory" and frames > 120, "Victory plays settle, flash, wall drop and hold before the victory screen (%s after %d frames)" % [phases, frames])
+	game._start_battle("wolf", 82)
+	for hero: Dictionary in game.battle.party:
+		hero.hp = 1 if hero == game.battle.party[game.battle.active] else 0
+	var biter: Dictionary = game.battle.enemies[0]
+	biter.attack = ["Bite", 10, "damage", 2]
+	biter.charge = biter.attack[1] - Battle.STEP
+	_tick(2)
+	_check(game.scene == "battle" and game.battle.result == "defeat" and game.ending.result == "defeat", "Defeat also plays its sequence before the defeat screen (%s %s %s)" % [game.scene, game.battle.result, game.battle.party.map(func(h: Dictionary) -> int: return h.hp)])
+	while game.ending_phase()[0] != "hold":
+		_tick(1)
+	await _shot("06e-defeat-wall.png")
+	_key(KEY_ENTER)
+	_check(game.scene == "defeat", "Enter skips straight to the result once the wall is down")
 	game._start_battle("golem", 61)
 	var board: RefCounted = game.battle.board
 	board.add_garbage(4, 1, "normal", "wolf")

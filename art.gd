@@ -172,6 +172,10 @@ func portrait(rect: Rect2, art_id: String, label: String, tint: Color, pose := "
 		line(p + Vector2(-0.22, 0.31) * s, p + Vector2(0.22, 0.31) * s, tint.darkened(0.82), 2)
 
 
+func has_pose(id: String, pose: String) -> bool:
+	return not id.is_empty() and (ResourceLoader.exists("res://assets/portraits/%s-%s.jpg" % [id, pose]) or ResourceLoader.exists("res://assets/portraits/%s-%s-small.jpg" % [id, pose]))
+
+
 func _texture(id: String, pose: String) -> Texture2D:
 	if id.is_empty():
 		return null
