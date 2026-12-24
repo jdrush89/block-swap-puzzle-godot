@@ -323,9 +323,14 @@ func _status(name: String, duration: float) -> void:
 	effects[name] = time + duration
 
 
-# Flameo's Ignite: garbage burns the player while the debuff is up and garbage remains.
+# Flameo's Ignite sets the garbage pieces present at that moment alight. Garbage dropped later starts
+# unignited. You burn while the debuff is up and any ignited piece remains.
+func piece_ignited(piece: Dictionary) -> bool:
+	return piece.get("ignited", false) and has_effect("Garbage burn") and not has_effect("Cleanse")
+
+
 func garbage_ignited() -> bool:
-	return has_effect("Garbage burn") and not has_effect("Cleanse") and not board.garbage.is_empty()
+	return board.garbage.values().any(piece_ignited)
 
 
 func has_effect(name: String) -> bool:
@@ -812,7 +817,10 @@ func _attack(enemy: Dictionary) -> void:
 		"ignite":
 			board.mark_color("ignite", [0])
 		"garbage_burn":
+			# Re-igniting refreshes the duration and lights any new pieces; the burn rate stays 1 per tick.
 			if not board.garbage.is_empty():
+				for piece: Dictionary in board.garbage.values():
+					piece.ignited = true
 				_debuff("Garbage burn", 60.0)
 		"fire_breathe":
 			for i in rng.randi_range(1, 3):

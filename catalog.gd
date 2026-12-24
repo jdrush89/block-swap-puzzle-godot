@@ -225,7 +225,7 @@ const MOVE_INFO := {
 	"phoenix": ["Deals 5 damage if your cursor is within one column of the marked column.", "Stores sun power: its next hit deals 5 extra damage. Revives once at half HP with +4 Strength."],
 	"bull": ["Charges for 6 damage and a searing burn (1 damage every 3s until you match water blocks). Dodge it by matching fire blocks in the last 2s of the charge.", "Drops 3 full garbage rows of lava debris."],
 	"sprite": ["Drops a 1-wide, 3-tall garbage column.", "Sprinkles pixie dust, making the stack rise faster for 15s."],
-	"flameo": ["Drops a full garbage row.", "If any garbage is on the board, sets it alight for 60s: you burn for 1 damage every 3s while garbage remains."],
+	"flameo": ["Drops a full garbage row.", "Sets the garbage already on the board alight for 60s: you burn for 1 damage every 3s while any ignited piece remains. Garbage dropped later is not ignited."],
 	"fire_ant": ["Sets you burning for 1 damage every 3s until you match water blocks.", "Drops a 4-wide garbage block of ash."],
 	"magma_snake": ["Bites for 2 damage and sets you burning for 18s (water matches put it out). Hitting the snake also burns you.", "Drops a full garbage row and binds you for 1 damage every 3s until you make a match."],
 	"sand_worm": ["Spits a full row of sand garbage. Revealed blocks are sand, which only matches sand and gives no mana.", "Binds you for 1 damage every 3s until you make a match."],

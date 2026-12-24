@@ -532,8 +532,48 @@ func _ignite_glow() -> void:
 	battle.board.add_garbage(2, 1, "normal", "flameo")
 	for i in 300:
 		battle.board.advance(Battle.STEP, 0.0)
+	battle.enemies[0].attack = ["Ignite", 9, "garbage_burn"]
+	battle._attack(battle.enemies[0])
+	check(battle.garbage_ignited(), "Ignite lights the garbage on the board")
 	battle.effects["Garbage burn"] = battle.time - 0.01
 	check(not battle.garbage_ignited(), "The glow ends when Ignite wears off")
+	# Drop, ignite, drop: only the first piece burns.
+	var flameo := Battle.new(["flameo"], [Battle.character(0, 3)], 3, 6)
+	flameo.enemies[0].charge = -9999.0
+	flameo.board.garbage.clear()
+	flameo.board.queued.clear()
+	flameo.enemies[0].attack = ["Kindle", 9, "garbage", 0, 1]
+	flameo._attack(flameo.enemies[0])
+	for i in 300:
+		flameo.board.advance(Battle.STEP, 0.0)
+	var first: int = flameo.board.garbage.keys()[0]
+	flameo.enemies[0].attack = ["Ignite", 9, "garbage_burn"]
+	flameo._attack(flameo.enemies[0])
+	flameo.enemies[0].attack = ["Kindle", 9, "garbage", 0, 1]
+	flameo._attack(flameo.enemies[0])
+	for i in 300:
+		flameo.board.advance(Battle.STEP, 0.0)
+	var second: int = flameo.board.garbage.keys().filter(func(id: int) -> bool: return id != first)[0]
+	check(flameo.piece_ignited(flameo.board.garbage[first]) and not flameo.piece_ignited(flameo.board.garbage[second]), "Drop, ignite, drop: the second piece starts unignited")
+	# Burn damage: 1 per tick while an ignited piece remains, none once only unignited garbage is left.
+	var hp: int = flameo.party[0].hp
+	flameo.status_tick = Battle.STEP
+	flameo.advance(false, false)
+	check(flameo.party[0].hp == hp - 1, "Ignited garbage burns for 1 per tick, however many pieces are lit")
+	flameo.board._convert(first, true)
+	for i in 600:
+		if not flameo.board.garbage.has(first):
+			break
+		flameo.board.advance(Battle.STEP, 0.0)
+	hp = flameo.party[0].hp
+	flameo.status_tick = Battle.STEP
+	flameo.advance(false, false)
+	check(not flameo.board.garbage.has(first) and flameo.board.garbage.has(second) and not flameo.garbage_ignited() and flameo.party[0].hp == hp, "Once the ignited piece clears, later unignited garbage neither burns nor glows")
+	# Re-igniting refreshes the duration and lights the pieces now on the board.
+	flameo.effects["Garbage burn"] = flameo.time + 5.0
+	flameo.enemies[0].attack = ["Ignite", 9, "garbage_burn"]
+	flameo._attack(flameo.enemies[0])
+	check(flameo.piece_ignited(flameo.board.garbage[second]) and flameo.effects["Garbage burn"] > flameo.time + 59.0, "Igniting again lights new pieces and refreshes the duration")
 	check(Game.ignite_glow(true, 0.1) == Game.ignite_glow(true, 0.6) and Game.ignite_glow(false, 0.25) != Game.ignite_glow(false, 0.75), "Reduce motion keeps a steady red glow; otherwise it pulses")
 
 
