@@ -825,6 +825,20 @@ static func intent(enemy_id: String, attack: Array, strength := 0, bonus := 0) -
 
 
 # Intent for a living enemy, with board-dependent values filled in from the current board.
+# Rows a living enemy's Chomp will bite if anything is in them when it lands (none when nobody is
+# winding one up). Chomp hits when board.top_occupied(3).
+const CHOMP_ROWS := 3
+
+
+func chomp_rows() -> int:
+	if not result.is_empty():
+		return 0
+	for enemy: Dictionary in living():
+		if enemy.attack[2] == "chomp":
+			return CHOMP_ROWS
+	return 0
+
+
 func enemy_intent(enemy: Dictionary) -> Dictionary:
 	var info := intent(enemy.id, enemy.attack, enemy.strength, enemy.bonus)
 	if enemy.attack[2] == "elemental_blast":
