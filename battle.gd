@@ -276,14 +276,6 @@ func stat(index: int, hero_index := -1) -> int:
 	return total_stat(party[who], index, extra)
 
 
-# A stat without the difficulty multiplier on the class's starting value, so level-ups, gear and
-# shrines still count but easier tiers don't inflate stat-driven bonuses like mana per match.
-func unscaled_stat(index: int) -> int:
-	var base: int = (Data.WIZARD_STATS if active == 0 else Data.WARRIOR_STATS)[index]
-	var scaled: int = character(active, difficulty).stats[index]
-	return stat(index) - scaled + base
-
-
 func level(color: int) -> int:
 	return element_level(party[0], color)
 
@@ -498,12 +490,10 @@ func _hit_random(amount: int, element := -1) -> void:
 		strike(alive[rng.randi_range(0, alive.size() - 1)], amount, element)
 
 
-# Base mana for a single (non-chain) match of `count` blocks of one colour on this tier.
-static func match_mana(mode: int, count: int, lone := true) -> int:
-	if count <= 3:
-		return Data.MATCH3_MANA[mode] if lone else count
-	var bonus: int = Data.BIG_MATCH_BONUS[mode]
-	return count + (count - 3 if bonus < 0 else bonus)
+# Base mana for a single (non-chain) match of `count` blocks of one colour: a lone 3-match pays 1,
+# anything bigger one per block. Easier tiers get more through their higher Mana stat.
+static func match_mana(count: int, lone := true) -> int:
+	return 1 if count <= 3 and lone else count
 
 
 func _gain(color: int, amount: int) -> void:
@@ -523,14 +513,14 @@ func _on_chain_end(_chain: int) -> void:
 	if chain_waves == 0:
 		return
 	var combo := chain_waves > 1
-	var gain_bonus := maxi(0, floori(unscaled_stat(3) / 15.0))
+	var gain_bonus := maxi(0, floori(stat(3) / 15.0))
 	var potion_bonus := mana_bonus if active == 0 and not bonus else 0
 	var gains := [0, 0, 0, 0, 0, 0]
 	for i in 6:
 		var count: int = chain_counts[i]
 		if count < 3:
 			continue
-		var base: int = count * chain_depth if combo else match_mana(difficulty, count, chain_blocks == 3)
+		var base: int = count * chain_depth if combo else match_mana(count, chain_blocks == 3)
 		gains[i] = base + gain_bonus + potion_bonus
 	var matched: bool = gains.any(func(value: int) -> bool: return value > 0)
 	if matched and mana_bonus_all and potion_bonus > 0:
