@@ -21,6 +21,7 @@ var pause_view: Control
 var pause_buttons := []
 const PAUSE_STEP := 60.0
 const SQUISH_RAMP := 3.0
+const GARBAGE_COLORS := {"poison": Color("#507d39"), "tough": Color("#676580"), "confusion": Color("#8c5159"), "sand": Color("#b9965a"), "fire": Color("#a44f35"), "slime": Color("#609948"), "egg": Color("#a0809f"), "chest": Color("#cc914a"), "trick": Color("#6f40a6"), "bone": Color("#8a8295")}
 # Garbage landing shake (visual only): the board jolts down, then bounces and settles.
 const SHAKE_TIME := 0.4 # seconds until the board is still again
 const SHAKE_BASE := 2.5 # pixels for the smallest piece
@@ -881,6 +882,38 @@ func _draw_field(glyphs: Array) -> void:
 	draw_set_transform(Vector2(0, roundf(shake)))
 	_draw_board(glyphs)
 	draw_set_transform(Vector2.ZERO)
+	_draw_incoming()
+
+
+# Tetris Attack style warning: each queued garbage piece shows as a mini block above the board,
+# sized by its width and stacked by its height, carrying the sender's symbol.
+func _draw_incoming() -> void:
+	var queued: Array = battle.board.queued
+	var x := FIELD.position.x + 4
+	for entry: Dictionary in queued:
+		var rect := incoming_rect(entry, x)
+		if rect.end.x > FIELD.end.x:
+			break
+		var warn: float = entry.get("warn", 0.0)
+		var color: Color = GARBAGE_COLORS.get(entry.kind, Color("#5c5b77"))
+		var fill := color.darkened(0.29)
+		if warn < 0.4 and not reduce_motion:
+			fill = fill.lerp(Color.WHITE, 0.25 + 0.25 * sin(duration * 30.0))
+		var rows: int = mini(entry.height, 3)
+		for r in rows:
+			var offset := Vector2(r * 3.0, -r * 3.0)
+			art.box(Rect2(rect.position + offset, rect.size), fill if r == rows - 1 else fill.darkened(0.2), 4, color.lightened(0.25), 1)
+		var top := Rect2(rect.position + Vector2((rows - 1) * 3.0, -(rows - 1) * 3.0), rect.size)
+		var source: String = entry.get("source", "")
+		if Symbols.has(source):
+			Symbols.draw(art.canvas, source, top.get_center() - Vector2(0 if entry.height == 1 else 7, 0), 7.0, Art.INK.lerp(fill, 0.12), fill)
+		if entry.height > 1:
+			art.text("×%d" % entry.height, Vector2(top.end.x - 10, top.get_center().y + 4), 10, Art.INK, true, true)
+		x = rect.end.x + (rows - 1) * 3.0 + 6.0
+
+
+static func incoming_rect(entry: Dictionary, x: float) -> Rect2:
+	return Rect2(x, FIELD.position.y - 26, 18.0 + entry.width * 5.0 + (10.0 if entry.height > 1 else 0.0), 20)
 
 
 func _draw_board(glyphs: Array) -> void:
@@ -919,7 +952,10 @@ func _draw_board(glyphs: Array) -> void:
 		var drop: float = piece.get("fall", 0.0) if not reduce_motion else 0.0
 		var hidden: int = piece.get("overflow", 0)
 		var rect := _landing(Rect2(origin + Vector2(p) * TILE + Vector2(0, (drop - hidden) * TILE), Vector2(end - p + Vector2i(1, 1 + hidden)) * TILE - Vector2(4, 4)), piece.get("land", 0.0))
-		if hidden > 0:
+		if hidden > 0 and piece.has("fall"):
+			# Still dropping in from above: only the part inside the board is visible.
+			rect = rect.intersection(FIELD.grow(-3))
+		elif hidden > 0:
 			# Rows that do not fit stick out above the board and off the top of the screen.
 			var screen_top := _screen_rect().position.y
 			rect = rect.intersection(Rect2(FIELD.position.x + 3, screen_top, FIELD.size.x - 6, FIELD.end.y - 3 - screen_top))
@@ -928,7 +964,7 @@ func _draw_board(glyphs: Array) -> void:
 				rect = _squash_top(rect, squish)
 			rect = rect.intersection(FIELD.grow(-3))
 		if rect.has_area():
-			var color: Color = {"poison": Color("#507d39"), "tough": Color("#676580"), "confusion": Color("#8c5159"), "sand": Color("#b9965a"), "fire": Color("#a44f35"), "slime": Color("#609948"), "egg": Color("#a0809f"), "chest": Color("#cc914a"), "trick": Color("#6f40a6"), "bone": Color("#8a8295")}.get(piece.kind, Color("#5c5b77"))
+			var color: Color = GARBAGE_COLORS.get(piece.kind, Color("#5c5b77"))
 			var fill := color.darkened(0.29)
 			if piece.has("converting"):
 				var flash: float = 0.6 if reduce_motion else 0.35 + 0.35 * sin(duration * 30.0)
