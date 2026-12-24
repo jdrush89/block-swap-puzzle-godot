@@ -87,6 +87,7 @@ func _initialize() -> void:
 	check(awards == [[[3, 0, 0, 0, 0, 0], 1], [[0, 3, 0, 0, 0, 0], 2]], "Swap during settle followed by gravity yields exactly two awards")
 
 	_physics()
+	_map_routes()
 
 	var battle := Battle.new(["loki"], [Battle.character(0, 2)], 2, 21)
 	battle.armor = 99
@@ -190,6 +191,88 @@ func _incoming_garbage() -> void:
 	check(piece.cells.back().y == Board.PLAYABLE - 1 and piece.overflow == 0 and piece.cells.size() == 8, "Its hidden row follows it in and it lands as a whole piece")
 	var Game = load("res://game.gd")
 	check(Game.incoming_rect({"width": 8, "height": 1}, 0).size.x > Game.incoming_rect({"width": 3, "height": 1}, 0).size.x and Game.incoming_rect({"width": 3, "height": 1}, 0).end.y <= Game.FIELD.position.y, "Warning icons sit above the board and are sized by width")
+
+
+func _map_routes() -> void:
+	var Game = load("res://game.gd")
+	var Art = load("res://art.gd")
+	var measure = Art.new(null)
+	var seeds := 200
+	var reachable := 0
+	var linked := 0
+	var uncrossed := 0
+	var locked := 0
+	var single := 0
+	var nodes := 0
+	var tidy := 0
+	for seed in seeds:
+		var route := Route.new(seed, 2)
+		var again := Route.new(seed, 2)
+		var same := true
+		var reached := {}
+		for i in route.columns[0].size():
+			reached[Vector2i(0, i)] = true
+		var all_linked := true
+		var no_cross := true
+		for c in Route.COLUMNS - 1:
+			var here: Array = route.columns[c]
+			for i in here.size():
+				same = same and here[i].links == again.columns[c][i].links
+				all_linked = all_linked and not here[i].links.is_empty()
+				nodes += 1
+				if here[i].links.size() == 1:
+					single += 1
+				for j: int in here[i].links:
+					if reached.has(Vector2i(c, i)):
+						reached[Vector2i(c + 1, j)] = true
+					for k in here.size():
+						for l: int in here[k].links:
+							if (k < i and l > j) or (k > i and l < j):
+								no_cross = false
+		var total := 0
+		for column: Array in route.columns:
+			total += column.size()
+		if reached.size() == total:
+			reachable += 1
+		if all_linked and same:
+			linked += 1
+		if no_cross:
+			uncrossed += 1
+		# Locked in: from some node the only way forward stays a single link for 3 columns.
+		var found := false
+		for c in Route.COLUMNS - 4:
+			for i in route.columns[c].size():
+				var lane: int = i
+				var run := 0
+				for step in 3:
+					var links: Array = route.columns[c + step][lane].links
+					if links.size() != 1:
+						break
+					lane = links[0]
+					run += 1
+				found = found or run == 3
+		if found:
+			locked += 1
+		var labels: Dictionary = Game.map_labels(route, measure)
+		var clean := labels.size() == total
+		var rects := labels.values()
+		for a in rects.size():
+			for b in range(a + 1, rects.size()):
+				if rects[a].intersects(rects[b]):
+					clean = false
+		for key: Vector2i in labels:
+			for c in route.columns.size():
+				for i in route.columns[c].size():
+					if Vector2i(c, i) != key and Game._rect_hits_circle(labels[key], Game.node_point(route, c, i), Game.node_radius(route.columns[c][i])):
+						clean = false
+		if clean:
+			tidy += 1
+	check(reachable == seeds, "Every map node is reachable from the start (%d/%d seeds)" % [reachable, seeds])
+	check(linked == seeds, "Every non-final node has a link and links are deterministic per seed")
+	check(uncrossed == seeds, "Map links never cross (%d/%d seeds)" % [uncrossed, seeds])
+	check(locked == seeds, "Every map has a stretch where the path is locked for 3 columns (%d/%d seeds)" % [locked, seeds])
+	check(single > nodes * 0.5, "Most nodes link only to their nearest next node (%d of %d)" % [single, nodes])
+	check(tidy == seeds, "Map labels never overlap a node or another label (%d/%d seeds)" % [tidy, seeds])
 
 
 func _landing_shake() -> void:

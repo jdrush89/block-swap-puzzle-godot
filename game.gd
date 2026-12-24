@@ -48,6 +48,8 @@ var toolbar := []
 var render_scale := 1.0
 var render_origin := Vector2.ZERO
 var map_offset := 0.0
+var label_route: RefCounted
+var label_layout := {}
 var map_target := 0.0
 var mouse_point := Vector2(-100, -100)
 var fast_touch := false
@@ -646,9 +648,58 @@ static func _node_label(n: Dictionary) -> String:
 
 
 func _node_point(c: int, index: int) -> Vector2:
-	var nodes: Array = route.columns[c]
+	return node_point(route, c, index) - Vector2(map_offset, 0)
+
+
+# Unpanned map position; panning only shifts every node and label by the same amount.
+static func node_point(map: RefCounted, c: int, index: int) -> Vector2:
+	var nodes: Array = map.columns[c]
 	var n: Dictionary = nodes[index]
-	return Vector2(100 + c * 167.0 - map_offset, 170 + (index + 0.5) * 540.0 / nodes.size() + n.offset)
+	return Vector2(100 + c * 167.0, 170 + (index + 0.5) * 540.0 / nodes.size() + n.offset)
+
+
+static func node_radius(n: Dictionary) -> float:
+	return 29.0 * {"Elite": 1.15, "Boss": 1.35}.get(n.kind, 1.0)
+
+
+# Places every node's label (unpanned) below its node when there is room, otherwise above, right
+# or left: the first spot clear of every node circle and every label placed before it.
+static func map_labels(map: RefCounted, measure: RefCounted) -> Dictionary:
+	var labels := {}
+	var circles := []
+	for c in map.columns.size():
+		for index in map.columns[c].size():
+			circles.append([node_point(map, c, index), node_radius(map.columns[c][index]) + 3.0])
+	var placed := []
+	for c in map.columns.size():
+		for index in map.columns[c].size():
+			var n: Dictionary = map.columns[c][index]
+			var p := node_point(map, c, index)
+			var r := node_radius(n)
+			var size := Vector2(measure.width_of(_node_label(n), 14, true) + 14.0, 20.0)
+			var options := [Rect2(p + Vector2(-size.x * 0.5, r + 4), size), Rect2(p + Vector2(-size.x * 0.5, -r - 4 - size.y), size),
+				Rect2(p + Vector2(r + 6, -size.y * 0.5), size), Rect2(p + Vector2(-r - 6 - size.x, -size.y * 0.5), size)]
+			var chosen: Rect2 = options[0]
+			for option: Rect2 in options:
+				var clear := true
+				for circle: Array in circles:
+					if circle[0] != p and _rect_hits_circle(option, circle[0], circle[1]):
+						clear = false
+						break
+				for other: Rect2 in placed:
+					if clear and option.intersects(other):
+						clear = false
+				if clear:
+					chosen = option
+					break
+			placed.append(chosen)
+			labels[Vector2i(c, index)] = chosen
+	return labels
+
+
+static func _rect_hits_circle(rect: Rect2, center: Vector2, radius: float) -> bool:
+	var nearest := center.clamp(rect.position, rect.end)
+	return nearest.distance_to(center) < radius
 
 
 # The visible window in view coordinates, including any letterbox margins.
@@ -687,6 +738,10 @@ func _draw_map() -> void:
 			for dot in range(int(area.position.x) + 10, int(area.end.x), 37):
 				draw_circle(Vector2(dot, y), 1.1, Color(Art.REGION_LIGHT[region], 0.13), true, -1, true)
 	var available := route.available()
+	if label_route != route:
+		label_route = route
+		label_layout = map_labels(route, art)
+	var shown := []
 	for c in Route.COLUMNS - 1:
 		for index in route.columns[c].size():
 			var a := _node_point(c, index)
@@ -717,9 +772,15 @@ func _draw_map() -> void:
 			draw_circle(p, 26 * scale, tint.darkened(0.65 if open else 0.77), true, -1, true)
 			art.glyph(SERVICES[n.kind] if n.kind != "Boss" else "!", p, 16 * scale, Art.INK if open else Art.MUTED)
 			if open or Rect2(p - Vector2(35, 35), Vector2(70, 70)).has_point(mouse_point):
-				art.text(_node_label(n), p + Vector2(0, 53 + (scale - 1.0) * 29), 14, Art.INK, true, true)
+				shown.append([label_layout[Vector2i(c, index)], _node_label(n)])
 			if open:
 				toolbar.append([Rect2(p - Vector2(35, 35), Vector2(70, 70)), _select_node.bind(index)])
+	# Labels last, so no node or link is ever drawn over them.
+	for label: Array in shown:
+		var rect: Rect2 = label[0]
+		rect.position.x -= map_offset
+		art.box(rect, Color(Art.PANEL, 0.82), 9)
+		art.text(label[1], Vector2(rect.get_center().x, rect.end.y - 5), 14, Art.INK, true, true)
 	art.box(Rect2(24, 21, 95, 31), Art.PANEL, 15, Art.BORDER)
 	art.text("%d G" % route.gold, Vector2(71, 42), 15, Color("#ffc65b"), true, true)
 	for i in 4:
