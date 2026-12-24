@@ -2,6 +2,7 @@ extends RefCounted
 
 # Visual only: an ability was used against living enemy `focus` of `count` at the time of casting.
 signal ability_used(id: String, focus: int, count: int)
+signal enemy_moved(focus: int, count: int, enemy_id: String, move: String)
 
 const Board = preload("res://board.gd")
 const Data = preload("res://catalog.gd")
@@ -615,6 +616,8 @@ func _attack(enemy: Dictionary) -> void:
 	var magic := false
 	var hits := damage > 0
 	board.attacker = enemy.id
+	var alive := living()
+	enemy_moved.emit(alive.find(enemy), alive.size(), enemy.id, attack[0])
 	_tell("%s  /  %s" % [Data.ENEMIES[enemy.id][0], attack[0]])
 	match attack[2]:
 		"damage":

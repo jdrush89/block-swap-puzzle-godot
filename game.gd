@@ -7,6 +7,7 @@ const Route = preload("res://route.gd")
 const Art = preload("res://art.gd")
 const Symbols = preload("res://symbols.gd")
 const AbilityFx = preload("res://ability_fx.gd")
+const EnemyFx = preload("res://enemy_fx.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -44,6 +45,7 @@ var practice_page := 0
 var duration := 0.0
 var shake_time := SHAKE_TIME
 var effects: Array = []
+var move_effects: Array = []
 var shake_power := 0.0
 var accumulator := 0.0
 var toolbar := []
@@ -171,8 +173,10 @@ func _start_battle(id: String, preview_seed := -1) -> void:
 
 func _enter_battle() -> void:
 	battle.board.garbage_landed.connect(_on_garbage_landed)
+	battle.enemy_moved.connect(_on_enemy_moved)
 	battle.ability_used.connect(_on_ability_used)
 	effects.clear()
+	move_effects.clear()
 	shake_time = SHAKE_TIME
 	shake_power = 0.0
 	accumulator = 0.0
@@ -907,6 +911,9 @@ func _draw_battle() -> void:
 		_bar(Rect2(x, y + s + 59, s, 8), charge, Color("#ffbd4f"))
 		art.text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, Art.MUTED, true)
 		toolbar.append([rect.grow(6), battle.pick_target.bind(i)])
+	_draw_lasting(alive)
+	for fx: Dictionary in move_effects:
+		EnemyFx.draw_move(self, fx, reduce_motion)
 	for fx: Dictionary in effects:
 		AbilityFx.draw_effect(self, fx, reduce_motion)
 	if battle.message_time > 0.0:
@@ -979,10 +986,60 @@ func _on_ability_used(id: String, focus: int, count: int) -> void:
 	effects.append(AbilityFx.make(id, HERO_CENTER, points, row_y, FIELD))
 
 
+func _on_enemy_moved(focus: int, count: int, enemy_id: String, move: String) -> void:
+	var enemy: Dictionary = battle.living()[focus]
+	var column_x := BOARD_POS.x + (clampi(enemy.get("marker", 0), 0, Board.COLS - 1) + 0.5) * TILE
+	move_effects.append(EnemyFx.make(enemy_id, move, enemy_rect(focus, count).get_center(), HERO_CENTER, FIELD, column_x))
+
+
 func _age_effects(dt: float) -> void:
-	for fx: Dictionary in effects:
+	for fx: Dictionary in effects + move_effects:
 		fx.t += dt
 	effects = effects.filter(func(fx: Dictionary) -> bool: return fx.t < fx.life)
+	move_effects = move_effects.filter(func(fx: Dictionary) -> bool: return fx.t < fx.life)
+
+
+# Lasting looks that hold for as long as each status or state is active in the battle right now.
+func lasting_looks() -> Array:
+	var looks := []
+	for name: String in battle.effects:
+		if battle.has_effect(name):
+			looks.append([EnemyFx.LASTING.get(name, ""), battle.effects[name] - battle.time])
+	if battle.bind > 0:
+		looks.append(["bound", 9.0])
+	if battle.webs > 0:
+		looks.append(["webbed", 9.0])
+	return looks
+
+
+static func enemy_looks(enemy: Dictionary, time: float) -> Array:
+	var looks := []
+	if enemy.armor > 0 and enemy.armor_until > time:
+		looks.append("armor")
+	if not enemy.barrier.is_empty():
+		looks.append("barrier")
+	if enemy.bonus > 0:
+		looks.append("sun")
+	if enemy.burn > time:
+		looks.append("aflame")
+	if enemy.stun > time:
+		looks.append("stunned")
+	return looks
+
+
+func _draw_lasting(alive: Array) -> void:
+	var t := 0.0 if reduce_motion else duration
+	var centers := []
+	for i in alive.size():
+		centers.append(enemy_rect(i, alive.size()).get_center())
+	for entry: Array in lasting_looks():
+		EnemyFx.draw_lasting(self, entry[0], t, HERO_CENTER, FIELD, centers, entry[1], reduce_motion)
+	for i in alive.size():
+		var colors := []
+		for element: int in alive[i].barrier:
+			colors.append(Art.COLORS[element])
+		for look: String in enemy_looks(alive[i], battle.time):
+			EnemyFx.draw_enemy_state(self, look, enemy_rect(i, alive.size()), t + i, colors, reduce_motion)
 
 
 func _on_garbage_landed(_id: int, cells: int) -> void:
