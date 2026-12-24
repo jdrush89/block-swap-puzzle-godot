@@ -279,6 +279,32 @@ func _map_routes() -> void:
 	check(tidy == seeds, "Map labels never overlap a node or another label (%d/%d seeds)" % [tidy, seeds])
 
 
+func _ability_fx() -> void:
+	var Fx = load("res://ability_fx.gd")
+	var Game = load("res://game.gd")
+	var ids := Data.SPELLS.keys() + Data.SKILLS.keys()
+	check(ids.all(func(id: String) -> bool: return Fx.KINDS.has(Fx.base(id)) and Fx.LIFE.has(Fx.base(id)) and Fx.TINTS.has(Fx.base(id))), "Every Wizard spell and Warrior skill has a ready animation tint and a use effect")
+	var battle := Battle.new(["bat", "bat"], [Battle.character(0, 2)], 2, 9)
+	var used := []
+	battle.ability_used.connect(func(id: String, focus: int, count: int) -> void: used.append([id, focus, count]))
+	battle.target = 1
+	check(not battle.cast(0) and used.is_empty(), "No use effect when a spell can't be cast")
+	battle.resources[0] = [9, 9, 9, 9, 9, 9]
+	var hp: int = battle.enemies[1].hp
+	check(battle.cast(0) and used == [["fireball", 1, 2]] and battle.enemies[1].hp == hp - 3, "Casting reports the ability and its target without changing the hit")
+	var hero := Vector2(498, 227)
+	var target := Vector2(1040, 230)
+	check(Fx.travel_point(hero, target, 0.0, false) == hero and Fx.travel_point(hero, target, Fx.IMPACT, false).is_equal_approx(target) and Fx.travel_point(hero, target, 0.3, false).y < hero.y, "Fireball launches from the hero and arcs into its target")
+	check(Fx.travel_point(hero, target, 0.1, true) == target, "Reduce motion skips the flight and only flashes the target")
+	var previous := Rect2()
+	for count in [1, 6, 8]:
+		for slot in count:
+			var rect: Rect2 = Game.ability_rect(slot, count)
+			var clear: bool = rect.position.x > Game.EFFECTS_X + 150 and rect.end.x < 445.0 and not rect.intersects(Game.FIELD) and rect.end.y < 690.0
+			check(clear and rect.size.x >= 200.0 and rect.size.y >= 54.0 and (slot == 0 or not rect.intersects(previous)), "Ability box %d/%d is larger and clear of effects, mana, the board and its neighbours" % [slot + 1, count])
+			previous = rect
+
+
 func _landing_shake() -> void:
 	var landings := []
 	var board := empty_board()
@@ -331,6 +357,7 @@ func _landing_shake() -> void:
 
 
 func _physics() -> void:
+	_ability_fx()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
