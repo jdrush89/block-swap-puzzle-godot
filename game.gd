@@ -1701,12 +1701,14 @@ const COMPARE_W := 300.0
 const COMPARE_MAX_ITEMS := 3
 
 
-# For each hero who could equip the item: what they have in that slot now.
+# For each hero who could equip the item and already has something in that slot: what they have.
 static func compare_entries(party: Array, id: String) -> Array:
 	var entries: Array = []
 	for i in party.size():
 		if Battle.can_equip(i, id):
-			entries.append({"hero": i, "items": Battle.slot_items(party[i], id)})
+			var items := Battle.slot_items(party[i], id)
+			if not items.is_empty():
+				entries.append({"hero": i, "items": items})
 	return entries
 
 
@@ -1726,13 +1728,9 @@ static func _wrap(text: String, chars: int) -> PackedStringArray:
 
 static func compare_height(entries: Array) -> float:
 	var height := 40.0
-	if entries.is_empty():
-		return height + 22.0
 	for entry: Dictionary in entries:
 		height += 22.0
 		var items: Array = entry.items
-		if items.is_empty():
-			height += 20.0
 		for k in mini(items.size(), COMPARE_MAX_ITEMS):
 			height += 40.0 + 14.0 * _wrap(Data.EQUIPMENT[items[k]].text, 40).size()
 		if items.size() > COMPARE_MAX_ITEMS:
@@ -1770,6 +1768,8 @@ func _draw_compare() -> void:
 	var card: Rect2 = compare_cards[index][0]
 	var id: String = compare_cards[index][1]
 	var entries := compare_entries(route.party, id)
+	if entries.is_empty():
+		return
 	var popup := compare_popup_rect(card, Vector2(COMPARE_W, compare_height(entries)))
 	var definition: Dictionary = Data.EQUIPMENT[id]
 	art.box(popup.grow(3), Color(0, 0, 0, 0.35), 13)
@@ -1777,18 +1777,12 @@ func _draw_compare() -> void:
 	art.text("Currently equipped  /  %s" % Data.SLOT_NAMES[definition.slot], popup.position + Vector2(14, 25), 13, Art.INK, false, true)
 	art.line(popup.position + Vector2(12, 34), Vector2(popup.end.x - 12, popup.position.y + 34), UI_LINE, 1)
 	var y := popup.position.y + 40.0
-	if entries.is_empty():
-		art.text("No one in your party can equip this.", Vector2(popup.position.x + 14, y + 15), 12, Art.MUTED)
-		return
 	for entry: Dictionary in entries:
 		var hero_index: int = entry.hero
 		art.portrait(Rect2(popup.position.x + 12, y + 3, 16, 16), "frog-wizard" if hero_index == 0 else "warrior", _hero_name(hero_index), Color.TRANSPARENT)
 		art.text(_hero_name(hero_index), Vector2(popup.position.x + 34, y + 16), 13, UI_PRIMARY.lightened(0.3) if hero_index == 0 else UI_ORANGE, false, true)
 		y += 22.0
 		var items: Array = entry.items
-		if items.is_empty():
-			art.text("Nothing equipped in this slot", Vector2(popup.position.x + 34, y + 13), 11, Art.MUTED)
-			y += 20.0
 		for k in mini(items.size(), COMPARE_MAX_ITEMS):
 			var item: Dictionary = Data.EQUIPMENT[items[k]]
 			var tint: Color = Data.RARITY_COLORS[item.rarity]
