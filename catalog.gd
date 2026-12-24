@@ -31,6 +31,11 @@ const WIZARD_GROWTH := [1, 1, 1, 2, 1, 1]
 const WARRIOR_GROWTH := [2, 2, 1, 1, 1, 1]
 const RARITIES := ["common", "uncommon", "rare", "heroic"]
 const RARITY_COLORS := {"common": Color("#a9a6bd"), "uncommon": Color("#4ade80"), "rare": Color("#60a5fa"), "heroic": Color("#c084fc")}
+# Weapon meter text, kept in sync with each weapon's "strike": [blocks, damage] by the regression tests.
+static func strike_text(info: Array) -> String:
+	return "Weapon meter: %d damage every %d blocks cleared." % [info[1], info[0]]
+
+
 const SLOT_NAMES := {"helmet": "Helmet", "boots": "Boots", "chest": "Chest", "ring": "Ring", "trinket": "Trinket", "1h_weapon": "One-Handed", "2h_weapon": "Two-Handed"}
 const FORGE_COSTS := {"common": 10, "uncommon": 25, "rare": 50}
 const MAX_POTIONS := 3
@@ -41,11 +46,11 @@ const BONUS_SECONDS_PER_ENEMY := 7.0
 # combo_score, combo_with_fire, element_combo, match_3, garbage_cleared_match,
 # sun_moon_match, blocks_cleared, element_blocks_cleared, single_row, potion_use, would_die.
 const EQUIPMENT := {
-	"gnarled-staff": {"name": "Gnarled Staff", "slot": "2h_weapon", "rarity": "common", "price": 0, "only": "wizard", "stats": {},
-		"text": "1 damage to a random enemy on combos of 5 or more.",
+	"gnarled-staff": {"name": "Gnarled Staff", "slot": "2h_weapon", "rarity": "common", "price": 0, "only": "wizard", "strike": [12, 1], "stats": {},
+		"text": "1 damage to a random enemy on combos of 5 or more. Weapon meter: 1 damage every 12 blocks cleared.",
 		"passives": [{"trigger": "combo_score", "threshold": 5, "effect": "damage", "amount": 1}]},
-	"rusty-sword": {"name": "Rusty Sword", "slot": "1h_weapon", "rarity": "common", "price": 0, "only": "", "stats": {},
-		"text": "Strikes a random enemy for 1 for every 10 blocks cleared.",
+	"rusty-sword": {"name": "Rusty Sword", "slot": "1h_weapon", "rarity": "common", "price": 0, "only": "", "strike": [12, 1], "stats": {},
+		"text": "Strikes a random enemy for 1 for every 10 blocks cleared. Weapon meter: 1 damage every 12 blocks cleared.",
 		"passives": [{"trigger": "blocks_cleared", "threshold": 10, "effect": "damage", "amount": 1}]},
 	"sturdy-helmet": {"name": "Sturdy Helmet", "slot": "helmet", "rarity": "common", "price": 40, "only": "", "stats": {"defense": 1}, "text": "Provides 1 defense.", "passives": []},
 	"boots-of-agility": {"name": "Boots of Agility", "slot": "boots", "rarity": "common", "price": 40, "only": "", "stats": {"dexterity": 3}, "text": "Raises Dexterity by 3.", "passives": []},
@@ -53,18 +58,18 @@ const EQUIPMENT := {
 	"breastplate-of-vitality": {"name": "Breastplate of Vitality", "slot": "chest", "rarity": "common", "price": 45, "only": "", "stats": {"vitality": 3}, "text": "Gives +3 Vitality.", "passives": []},
 	"tabard-of-wizardry": {"name": "Tabard of Wizardry", "slot": "chest", "rarity": "common", "price": 40, "only": "", "stats": {"mana": 3}, "text": "Gives +3 Mana.", "passives": []},
 	"rabbits-foot": {"name": "Rabbit's Foot", "slot": "trinket", "rarity": "common", "price": 40, "only": "", "stats": {"luck": 5}, "text": "Increases Luck by 5.", "passives": []},
-	"wand-of-fire": {"name": "Wand of Fire", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "stats": {"fire_power": 2},
-		"text": "1 damage for Fire combos of 5 or more. +2 Fire power.",
+	"wand-of-fire": {"name": "Wand of Fire", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "strike": [14, 1], "stats": {"fire_power": 2},
+		"text": "1 damage for Fire combos of 5 or more. +2 Fire power. Weapon meter: 1 damage every 14 blocks cleared.",
 		"passives": [{"trigger": "element_combo", "threshold": 5, "color": 0, "effect": "damage", "amount": 1}]},
-	"wand-of-sun": {"name": "Wand of Sun", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "stats": {"sun_power": 2},
-		"text": "1 damage for Sun combos of 5 or more. +2 Sun power.",
+	"wand-of-sun": {"name": "Wand of Sun", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "strike": [14, 1], "stats": {"sun_power": 2},
+		"text": "1 damage for Sun combos of 5 or more. +2 Sun power. Weapon meter: 1 damage every 14 blocks cleared.",
 		"passives": [{"trigger": "element_combo", "threshold": 5, "color": 3, "effect": "damage", "amount": 1}]},
-	"wand-of-water": {"name": "Wand of Water", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "stats": {"water_power": 2},
-		"text": "1 damage for Water combos of 5 or more. +2 Water power.",
+	"wand-of-water": {"name": "Wand of Water", "slot": "1h_weapon", "rarity": "common", "price": 50, "only": "wizard", "strike": [14, 1], "stats": {"water_power": 2},
+		"text": "1 damage for Water combos of 5 or more. +2 Water power. Weapon meter: 1 damage every 14 blocks cleared.",
 		"passives": [{"trigger": "element_combo", "threshold": 5, "color": 1, "effect": "damage", "amount": 1}]},
 	"breastplate-of-thorns": {"name": "Breastplate of Thorns", "slot": "chest", "rarity": "common", "price": 50, "only": "", "stats": {"thorns": 1}, "text": "Deals 1 damage to attackers when they hurt you.", "passives": []},
-	"fire-sword": {"name": "Fire Sword", "slot": "1h_weapon", "rarity": "common", "price": 55, "only": "warrior", "stats": {},
-		"text": "1 fire damage to a random enemy for every 5 red blocks cleared.",
+	"fire-sword": {"name": "Fire Sword", "slot": "1h_weapon", "rarity": "common", "price": 55, "only": "warrior", "strike": [12, 1], "stats": {},
+		"text": "1 fire damage to a random enemy for every 5 red blocks cleared. Weapon meter: 1 damage every 12 blocks cleared.",
 		"passives": [{"trigger": "element_blocks_cleared", "threshold": 5, "color": 0, "effect": "fire_damage", "amount": 1}]},
 	"frog-boots": {"name": "Frog Boots", "slot": "boots", "rarity": "common", "price": 45, "only": "", "stats": {}, "passives": [],
 		"text": "Active (E): Leap, dodging all attacks for 5 seconds. 120s cooldown.",
@@ -76,8 +81,8 @@ const EQUIPMENT := {
 	"ring-of-potions": {"name": "Ring of Potions", "slot": "ring", "rarity": "uncommon", "price": 70, "only": "", "stats": {},
 		"text": "Heals 5 HP when a potion is used.",
 		"passives": [{"trigger": "potion_use", "effect": "heal", "amount": 5}]},
-	"gnarled-fire-staff": {"name": "Gnarled Fire Staff", "slot": "2h_weapon", "rarity": "uncommon", "price": 60, "only": "wizard", "stats": {},
-		"text": "1 damage on combos of 5 or more; 2 extra if the combo included Fire.",
+	"gnarled-fire-staff": {"name": "Gnarled Fire Staff", "slot": "2h_weapon", "rarity": "uncommon", "price": 60, "only": "wizard", "strike": [10, 2], "stats": {},
+		"text": "1 damage on combos of 5 or more; 2 extra if the combo included Fire. Weapon meter: 2 damage every 10 blocks cleared.",
 		"passives": [{"trigger": "combo_with_fire", "threshold": 5, "effect": "damage", "amount": 1, "bonus": 2}]},
 	"relic-of-peace": {"name": "Relic of Peace", "slot": "trinket", "rarity": "uncommon", "price": 50, "only": "", "stats": {},
 		"text": "Once per fight, 10 damage to a random enemy when the board is down to a single row.",
@@ -86,7 +91,7 @@ const EQUIPMENT := {
 	"necklace-of-regeneration": {"name": "Necklace of Regeneration", "slot": "trinket", "rarity": "uncommon", "price": 70, "only": "", "stats": {"heal_after_fight": 5}, "text": "Heals 5 HP after each fight.", "passives": []},
 	"spiked-helmet": {"name": "Spiked Helmet", "slot": "helmet", "rarity": "uncommon", "price": 70, "only": "", "stats": {"thorns": 1}, "text": "+1 thorns and doubles thorn damage.", "passives": []},
 	"alpha-crown": {"name": "Alpha Crown", "slot": "helmet", "rarity": "uncommon", "price": 65, "only": "", "stats": {"vitality": 2, "strength": 2, "dexterity": 2, "mana": 2, "speed": 2, "luck": 2}, "text": "Raises all stats by 2.", "passives": []},
-	"dire-axe": {"name": "Dire Axe", "slot": "2h_weapon", "rarity": "uncommon", "price": 85, "only": "warrior", "stats": {"crit_damage": 1.5}, "text": "Critical hits deal 1.5x damage.", "passives": []},
+	"dire-axe": {"name": "Dire Axe", "slot": "2h_weapon", "rarity": "uncommon", "price": 85, "only": "warrior", "strike": [10, 2], "stats": {"crit_damage": 1.5}, "text": "Critical hits deal 1.5x damage. Weapon meter: 2 damage every 10 blocks cleared.", "passives": []},
 	"mana-ring-of-3s": {"name": "Mana Ring of 3s", "slot": "ring", "rarity": "rare", "price": 90, "only": "", "stats": {},
 		"text": "Gives an extra mana when matching 3.",
 		"passives": [{"trigger": "match_3", "effect": "bonus_mana", "amount": 1}]},
@@ -94,13 +99,13 @@ const EQUIPMENT := {
 		"text": "Active (E): +60 Dexterity for 30 seconds. Once per fight.",
 		"active": {"name": "Quickening", "kind": "stat_boost", "stat": 2, "amount": 60, "duration": 30.0, "uses": 1}},
 	"rainbow-boots": {"name": "Rainbow Boots", "slot": "boots", "rarity": "rare", "price": 165, "only": "", "stats": {"rainbow": 30}, "text": "For the first 30 seconds of each fight, every match counts as all mana types.", "passives": []},
-	"concussive-hammer": {"name": "Concussive Hammer", "slot": "2h_weapon", "rarity": "rare", "price": 200, "only": "warrior", "stats": {"stun_chance": 1.5, "stun_damage": 1.5}, "text": "1.5x stun chance. Attacks that stun do 1.5x damage.", "passives": []},
+	"concussive-hammer": {"name": "Concussive Hammer", "slot": "2h_weapon", "rarity": "rare", "price": 200, "only": "warrior", "strike": [9, 3], "stats": {"stun_chance": 1.5, "stun_damage": 1.5}, "text": "1.5x stun chance. Attacks that stun do 1.5x damage. Weapon meter: 3 damage every 9 blocks cleared.", "passives": []},
 	"necklace-of-second-chances": {"name": "Necklace of Second Chances", "slot": "trinket", "rarity": "rare", "price": 180, "only": "", "stats": {},
 		"text": "Once per fight, prevent death and restore 10% max HP.",
 		"passives": [{"trigger": "would_die", "effect": "heal", "amount": 10, "once": true}]},
 	"breastplate-of-mana-burning": {"name": "Breastplate of Mana Burning", "slot": "chest", "rarity": "rare", "price": 200, "only": "wizard", "stats": {"mana_burn": 1}, "text": "Mana constantly drains. Spells require half mana.", "passives": []},
-	"staff-of-dreams-and-nightmares": {"name": "Staff of Dreams and Nightmares", "slot": "2h_weapon", "rarity": "heroic", "price": 300, "only": "wizard", "stats": {},
-		"text": "2 damage on combos of 5 or more. Sun or Moon matches grant mana of all colors.",
+	"staff-of-dreams-and-nightmares": {"name": "Staff of Dreams and Nightmares", "slot": "2h_weapon", "rarity": "heroic", "price": 300, "only": "wizard", "strike": [8, 4], "stats": {},
+		"text": "2 damage on combos of 5 or more. Sun or Moon matches grant mana of all colors. Weapon meter: 4 damage every 8 blocks cleared.",
 		"passives": [{"trigger": "combo_score", "threshold": 5, "effect": "damage", "amount": 2}, {"trigger": "sun_moon_match", "effect": "all_mana", "amount": 1}]},
 }
 const STARTER_GEAR := ["gnarled-staff", "rusty-sword"]
