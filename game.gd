@@ -425,6 +425,7 @@ func _next_step() -> void:
 
 
 func _step_done(text := "") -> void:
+	card_focus = -1
 	if not text.is_empty():
 		reward_text = text
 	steps.pop_front()
@@ -515,6 +516,7 @@ func _advance_route() -> void:
 
 
 func _open_service() -> void:
+	card_focus = -1
 	service = {"done": false, "text": ""}
 	match node.kind:
 		"Shop":
@@ -636,6 +638,8 @@ func _key(event: InputEventKey) -> void:
 		return
 	if paused:
 		_pause_key(key)
+		return
+	if scene in ["service", "victory"] and not event.echo and _card_key(key):
 		return
 	match scene:
 		"title":
@@ -779,6 +783,7 @@ func _draw() -> void:
 	render_origin = (size - VIEW * render_scale) * 0.5
 	draw_set_transform(render_origin, 0, Vector2.ONE * render_scale)
 	toolbar.clear()
+	compare_cards.clear()
 	_background()
 	match scene:
 		"title":
@@ -793,6 +798,8 @@ func _draw() -> void:
 			_draw_service()
 		"victory", "defeat", "complete", "bonus":
 			_draw_result()
+	if not paused:
+		_draw_compare()
 	pause_view.visible = paused
 	if paused:
 		toolbar.clear()
@@ -1687,10 +1694,135 @@ func _item_line(id: String) -> String:
 const ITEM_ICON := 54.0 # icon size on reward, shop and forge cards
 
 
+# Reward and shop cards that get the equipped-gear comparison popup this frame: [rect, id].
+var compare_cards: Array = []
+var card_focus := -1 # keyboard-selected compare card, -1 for none
+const COMPARE_W := 300.0
+const COMPARE_MAX_ITEMS := 3
+
+
+# For each hero who could equip the item: what they have in that slot now.
+static func compare_entries(party: Array, id: String) -> Array:
+	var entries: Array = []
+	for i in party.size():
+		if Battle.can_equip(i, id):
+			entries.append({"hero": i, "items": Battle.slot_items(party[i], id)})
+	return entries
+
+
+static func _wrap(text: String, chars: int) -> PackedStringArray:
+	var lines := PackedStringArray()
+	var line := ""
+	for word in text.split(" "):
+		if not line.is_empty() and (line + " " + word).length() > chars:
+			lines.append(line)
+			line = word
+		else:
+			line = word if line.is_empty() else line + " " + word
+	if not line.is_empty():
+		lines.append(line)
+	return lines
+
+
+static func compare_height(entries: Array) -> float:
+	var height := 40.0
+	if entries.is_empty():
+		return height + 22.0
+	for entry: Dictionary in entries:
+		height += 22.0
+		var items: Array = entry.items
+		if items.is_empty():
+			height += 20.0
+		for k in mini(items.size(), COMPARE_MAX_ITEMS):
+			height += 40.0 + 14.0 * _wrap(Data.EQUIPMENT[items[k]].text, 40).size()
+		if items.size() > COMPARE_MAX_ITEMS:
+			height += 16.0
+		height += 6.0
+	return height
+
+
+# Beside the card (right, else left, else above/below), always inside the screen and never over the card.
+static func compare_popup_rect(card: Rect2, popup_size: Vector2) -> Rect2:
+	var margin := 8.0
+	var y := clampf(card.position.y, margin, VIEW.y - margin - popup_size.y)
+	if card.end.x + 10.0 + popup_size.x <= VIEW.x - margin:
+		return Rect2(card.end.x + 10.0, y, popup_size.x, popup_size.y)
+	if card.position.x - 10.0 - popup_size.x >= margin:
+		return Rect2(card.position.x - 10.0 - popup_size.x, y, popup_size.x, popup_size.y)
+	var x := clampf(card.get_center().x - popup_size.x * 0.5, margin, VIEW.x - margin - popup_size.x)
+	if card.position.y - 10.0 - popup_size.y >= margin:
+		return Rect2(x, card.position.y - 10.0 - popup_size.y, popup_size.x, popup_size.y)
+	return Rect2(x, minf(card.end.y + 10.0, VIEW.y - margin - popup_size.y), popup_size.x, popup_size.y)
+
+
+# The card the popup compares: the hovered card, otherwise the keyboard-focused one.
+func compare_target() -> int:
+	for i in compare_cards.size():
+		if compare_cards[i][0].has_point(mouse_point):
+			return i
+	return card_focus if card_focus >= 0 and card_focus < compare_cards.size() else -1
+
+
+func _draw_compare() -> void:
+	var index := compare_target()
+	if index < 0:
+		return
+	var card: Rect2 = compare_cards[index][0]
+	var id: String = compare_cards[index][1]
+	var entries := compare_entries(route.party, id)
+	var popup := compare_popup_rect(card, Vector2(COMPARE_W, compare_height(entries)))
+	var definition: Dictionary = Data.EQUIPMENT[id]
+	art.box(popup.grow(3), Color(0, 0, 0, 0.35), 13)
+	art.box(popup, Color("#17142a"), 10, Data.RARITY_COLORS[definition.rarity], 2)
+	art.text("Currently equipped  /  %s" % Data.SLOT_NAMES[definition.slot], popup.position + Vector2(14, 25), 13, Art.INK, false, true)
+	art.line(popup.position + Vector2(12, 34), Vector2(popup.end.x - 12, popup.position.y + 34), UI_LINE, 1)
+	var y := popup.position.y + 40.0
+	if entries.is_empty():
+		art.text("No one in your party can equip this.", Vector2(popup.position.x + 14, y + 15), 12, Art.MUTED)
+		return
+	for entry: Dictionary in entries:
+		var hero_index: int = entry.hero
+		art.portrait(Rect2(popup.position.x + 12, y + 3, 16, 16), "frog-wizard" if hero_index == 0 else "warrior", _hero_name(hero_index), Color.TRANSPARENT)
+		art.text(_hero_name(hero_index), Vector2(popup.position.x + 34, y + 16), 13, UI_PRIMARY.lightened(0.3) if hero_index == 0 else UI_ORANGE, false, true)
+		y += 22.0
+		var items: Array = entry.items
+		if items.is_empty():
+			art.text("Nothing equipped in this slot", Vector2(popup.position.x + 34, y + 13), 11, Art.MUTED)
+			y += 20.0
+		for k in mini(items.size(), COMPARE_MAX_ITEMS):
+			var item: Dictionary = Data.EQUIPMENT[items[k]]
+			var tint: Color = Data.RARITY_COLORS[item.rarity]
+			GearIcons.draw(art.canvas, items[k], Rect2(popup.position.x + 14, y + 2, 32, 32))
+			art.text(item.name, Vector2(popup.position.x + 54, y + 15), 12, tint, false, true)
+			art.text("%s %s" % [item.rarity.capitalize(), Data.SLOT_NAMES[item.slot]], Vector2(popup.position.x + 54, y + 30), 10, Art.MUTED)
+			var line_y := y + 44.0
+			for line in _wrap(item.text, 40):
+				art.text(line, Vector2(popup.position.x + 54, line_y), 10, Art.INK)
+				line_y += 14.0
+			y = line_y - 4.0
+		if items.size() > COMPARE_MAX_ITEMS:
+			art.text("+%d more" % (items.size() - COMPARE_MAX_ITEMS), Vector2(popup.position.x + 54, y + 12), 10, Art.MUTED)
+			y += 16.0
+		y += 6.0
+
+
+func _card_key(key: int) -> bool:
+	if compare_cards.is_empty():
+		return false
+	if key in [KEY_LEFT, KEY_A, KEY_RIGHT, KEY_D]:
+		var step := -1 if key in [KEY_LEFT, KEY_A] else 1
+		card_focus = posmod(card_focus + step, compare_cards.size()) if card_focus >= 0 else (0 if step > 0 else compare_cards.size() - 1)
+		return true
+	if key in [KEY_ENTER, KEY_SPACE] and card_focus >= 0 and card_focus < compare_cards.size():
+		_click(compare_cards[card_focus][0].get_center())
+		return true
+	return false
+
+
 func _item_card(rect: Rect2, id: String, action: Callable, footer := "", enabled := true) -> void:
 	var definition: Dictionary = Data.EQUIPMENT[id]
 	var tint: Color = Data.RARITY_COLORS[definition.rarity]
-	var hover := enabled and rect.has_point(mouse_point)
+	var hover: bool = enabled and (rect.has_point(mouse_point) or (card_focus >= 0 and card_focus < compare_cards.size() and compare_cards[card_focus][0] == rect))
 	art.box(rect, Art.PANEL.lightened(0.08) if hover else Art.PANEL, 10, tint if enabled else Art.BORDER, 2 if hover else 1)
 	GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(rect.size.x * 0.5 - ITEM_ICON * 0.5, 10), Vector2.ONE * ITEM_ICON), not enabled)
 	var top := ITEM_ICON + 10.0
@@ -1749,6 +1881,7 @@ func _draw_service() -> void:
 							toolbar.append([rect, _buy.bind(i)])
 					else:
 						var price: int = Data.EQUIPMENT[id].price
+						compare_cards.append([rect, id])
 						_item_card(rect, id, _buy.bind(i), "%d G" % price, route.gold >= price and not _eligible(id).is_empty())
 		"Blacksmith":
 			if service.has("result"):
@@ -1841,7 +1974,9 @@ func _draw_step() -> void:
 			art.text("Choose equipment", Vector2(640, 540), 17, Art.INK, true, true)
 			for i in step.items.size():
 				var id: String = step.items[i]
-				_item_card(Rect2(640 - step.items.size() * 115 + i * 230, 553, 220, 210), id, _choose_loot.bind(id), "", not _eligible(id).is_empty())
+				var card := Rect2(640 - step.items.size() * 115 + i * 230, 553, 220, 210)
+				compare_cards.append([card, id])
+				_item_card(card, id, _choose_loot.bind(id), "", not _eligible(id).is_empty())
 			_button(Rect2(1075, 640, 120, 40), "Skip", _step_done.bind("Skipped equipment."))
 		"assign":
 			art.text("Who should equip %s?" % Data.EQUIPMENT[step.id].name, Vector2(640, 560), 18, Art.INK, true, true)

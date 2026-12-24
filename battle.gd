@@ -136,6 +136,25 @@ static func element_level(hero: Dictionary, index: int) -> int:
 	return hero.elements[index] + (int(gear_value(hero, POWER_KEYS[index])) if POWER_KEYS[index] != "" else 0)
 
 
+# Pieces a hero has equipped where a new item of this kind would go (weapons share both hands).
+static func slot_items(hero: Dictionary, id: String) -> Array:
+	var slots: Array = []
+	match Data.EQUIPMENT[id].slot:
+		"ring":
+			slots = ["ring1", "ring2"]
+		"1h_weapon", "2h_weapon":
+			slots = ["weapon1", "weapon2"]
+		"trinket":
+			return hero.trinkets.map(func(piece: Dictionary) -> String: return piece.id)
+		_:
+			slots = [Data.EQUIPMENT[id].slot]
+	var ids: Array = []
+	for slot: String in slots:
+		if hero.gear.get(slot) != null:
+			ids.append(hero.gear[slot].id)
+	return ids
+
+
 static func can_equip(hero_index: int, id: String) -> bool:
 	var only: String = Data.EQUIPMENT[id].only
 	return only == "" or only == ("wizard" if hero_index == 0 else "warrior")

@@ -297,6 +297,51 @@ func _resource_meters() -> void:
 	game.free()
 
 
+func _gear_compare() -> void:
+	var Game = load("res://game.gd")
+	var wizard := Battle.character(0, 2)
+	var warrior := Battle.character(1, 2)
+	Battle.equip(wizard, "sturdy-helmet")
+	Battle.equip(warrior, "ring-of-purity")
+	var party := [wizard, warrior]
+	var helmet: Array = Game.compare_entries(party, "alpha-crown")
+	check(helmet.size() == 2 and helmet[0].hero == 0 and helmet[0].items == ["sturdy-helmet"] and helmet[1].items.is_empty(), "Helmet reward compares the Wizard's helmet and shows the Warrior has none")
+	var axe: Array = Game.compare_entries(party, "dire-axe")
+	check(axe.size() == 1 and axe[0].hero == 1 and axe[0].items == ["rusty-sword"], "Warrior-only weapon lists only the Warrior and his current weapon")
+	var wand: Array = Game.compare_entries(party, "wand-of-fire")
+	check(wand.size() == 1 and wand[0].hero == 0 and wand[0].items == ["gnarled-staff"], "Wizard-only wand lists only the Wizard's staff")
+	check(Game.compare_entries([wizard], "dire-axe").is_empty(), "No eligible hero gives an empty comparison")
+	Battle.equip(warrior, "mana-ring-of-3s")
+	check(Game.compare_entries(party, "ring-of-purity")[1].items == ["ring-of-purity", "mana-ring-of-3s"], "Rings compare both ring slots")
+	var clear := true
+	var cards: Array = []
+	for i in 3:
+		cards.append(Rect2(640 - 3 * 115 + i * 230, 553, 220, 210))
+	for i in 5:
+		cards.append(Rect2(95 + i * 185, 250, 175, 250))
+	cards.append(Rect2(5, 5, 100, 100))
+	cards.append(Rect2(1175, 740, 100, 100))
+	for card: Rect2 in cards:
+		for height: float in [62.0, Game.compare_height(helmet), 420.0]:
+			var popup: Rect2 = Game.compare_popup_rect(card, Vector2(Game.COMPARE_W, height))
+			clear = clear and Rect2(Vector2.ZERO, Game.VIEW).encloses(popup) and not popup.intersects(card)
+	check(clear, "The comparison popup stays on screen and never covers the card it compares")
+	var game = Game.new()
+	game.compare_cards = [[cards[0], "alpha-crown"], [cards[1], "dire-axe"], [cards[2], "mana-ring-of-3s"]]
+	game.mouse_point = Vector2(-100, -100)
+	check(game.compare_target() == -1, "No popup without hover or keyboard focus")
+	game.mouse_point = cards[1].get_center()
+	check(game.compare_target() == 1, "Hovering a reward card targets it for the popup")
+	game.mouse_point = Vector2(-100, -100)
+	game._card_key(KEY_RIGHT)
+	game._card_key(KEY_RIGHT)
+	check(game.compare_target() == 1, "Arrow keys focus reward cards and show the popup")
+	game._card_key(KEY_LEFT)
+	game._card_key(KEY_LEFT)
+	check(game.compare_target() == 2, "Card focus wraps around")
+	game.free()
+
+
 func _enemy_intent() -> void:
 	var Game = load("res://game.gd")
 	var empty := []
@@ -614,6 +659,7 @@ func _physics() -> void:
 	_ignite_glow()
 	_pause_fit()
 	_enemy_intent()
+	_gear_compare()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
