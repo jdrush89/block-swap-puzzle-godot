@@ -1330,6 +1330,8 @@ func _draw_board(glyphs: Array) -> void:
 		var row_y := origin.y + y * TILE
 		if row_y > FIELD.position.y + 2 and row_y < FIELD.end.y - 2:
 			art.line(Vector2(FIELD.position.x + 3, row_y), Vector2(FIELD.end.x - 3, row_y), Color("#1c1c31"), 1)
+	var ignited := battle.garbage_ignited()
+	var glow := ignite_glow(reduce_motion, duration)
 	for id: int in board.garbage:
 		var piece: Dictionary = board.garbage[id]
 		var p: Vector2i = piece.cells[0]
@@ -1349,8 +1351,12 @@ func _draw_board(glyphs: Array) -> void:
 				rect = _squash_top(rect, squish)
 			rect = rect.intersection(FIELD.grow(-3))
 		if rect.has_area():
-			var color: Color = GARBAGE_COLORS.get(piece.kind, Color("#5c5b77"))
+			var color := garbage_tint(piece.kind, ignited)
 			var fill := color.darkened(0.29)
+			if ignited:
+				# Burning garbage: a hot red halo that breathes (steady with reduce motion).
+				for ring in 3:
+					art.box(rect.grow(3.0 + ring * 3.0), Color(1.0, 0.18, 0.12, glow * (0.34 - ring * 0.09)), 9 + ring * 3)
 			if piece.has("converting"):
 				var flash: float = 0.6 if reduce_motion else 0.35 + 0.35 * sin(duration * 30.0)
 				fill = fill.lerp(Color.WHITE, flash if piece.converting.index == 0 else 0.12)
@@ -1370,6 +1376,10 @@ func _draw_board(glyphs: Array) -> void:
 				if end.y > p.y:
 					art.line(Vector2(rect.position.x + 5, band.end.y + 2), Vector2(rect.end.x - 5, band.end.y + 2), color.lightened(0.25), 2)
 					mark_rect = Rect2(rect.position.x, band.end.y + 3, rect.size.x, rect.end.y - band.end.y - 3)
+			if ignited and not piece.has("converting"):
+				var core := rect.grow(-4.0)
+				if core.has_area():
+					art.box(core, Color(1.0, 0.32, 0.22, glow * 0.28), 6)
 			if mark_rect.size.y > 21 and not piece.has("converting"):
 				_garbage_mark(piece, mark_rect, color.darkened(0.29))
 	for y in Board.ROWS:
@@ -1428,6 +1438,18 @@ func _draw_board(glyphs: Array) -> void:
 	if battle.squished():
 		art.box(FIELD, Color.TRANSPARENT, 14, Color("#ff4867"), 2)
 		art.text("CEILING PRESSURE", Vector2(FIELD.get_center().x, FIELD.position.y + 23), 12, Color("#ff8395"), true, true)
+
+
+const IGNITED_GARBAGE := Color("#d23a2a")
+
+
+static func garbage_tint(kind: String, ignited: bool) -> Color:
+	return IGNITED_GARBAGE if ignited else GARBAGE_COLORS.get(kind, Color("#5c5b77"))
+
+
+# Strength of the ignited garbage glow: pulses over ~1s, steady with reduce motion.
+static func ignite_glow(still: bool, t: float) -> float:
+	return 0.75 if still else 0.6 + 0.4 * sin(t * TAU)
 
 
 # Stone tile over one garbage cell, with the board's normal block gap as the seam.
