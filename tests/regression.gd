@@ -235,6 +235,11 @@ func _landing_shake() -> void:
 	for i in 6:
 		game._on_garbage_landed(0, 48)
 	check(game.shake_power == Game.SHAKE_MAX, "Several landings together don't stack past SHAKE_MAX")
+	game.render_origin = Vector2(40, 295)
+	game.render_scale = 0.75
+	var board_xf: Transform2D = game.board_transform(6.0)
+	var hud_xf: Transform2D = game._screen_transform()
+	check(board_xf * Game.FIELD.position == hud_xf * (Game.FIELD.position + Vector2(0, 6)) and hud_xf * Vector2(445, 349) == Vector2(40, 295) + Vector2(445, 349) * 0.75, "The shaking board stays in the same letterboxed layout as the mana HUD at any window size")
 	game.free()
 
 
