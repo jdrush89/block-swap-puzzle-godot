@@ -37,7 +37,7 @@ const END_SETTLE_MIN := 0.35 # always let the final hit register
 const END_SETTLE_MAX := 1.6 # stop waiting for long effects after this
 const END_FLASH := 0.8 # the beaten side flashes, then shows its defeated portrait
 const END_DROP := 0.45 # the wall falls over the board
-const END_HOLD := 1.4 # the wall stays up before the result screen
+const END_HOLD := 0.4 # the continue prompt fades in; the wall then waits for Enter or a click
 var pause_hero := 0
 var difficulty := 2
 var route: Route
@@ -252,11 +252,12 @@ func ending_phase() -> Array:
 	var settle: float = ending.settle
 	if settle < 0.0:
 		return ["settle", t / END_SETTLE_MAX]
-	for phase: Array in [["flash", END_FLASH], ["drop", END_DROP], ["hold", END_HOLD]]:
+	for phase: Array in [["flash", END_FLASH], ["drop", END_DROP]]:
 		if t < settle + phase[1]:
 			return [phase[0], (t - settle) / phase[1]]
 		settle += phase[1]
-	return ["done", 1.0]
+	# The wall stays up until the player continues.
+	return ["hold", minf(1.0, (t - settle) / END_HOLD)]
 
 
 func _advance_ending(dt: float) -> void:
@@ -266,11 +267,9 @@ func _advance_ending(dt: float) -> void:
 		if (ending.t >= END_SETTLE_MIN and quiet) or ending.t >= END_SETTLE_MAX:
 			ending.settle = ending.t
 	var phase: String = ending_phase()[0]
-	if phase in ["hold", "done"] and not ending.landed:
+	if phase == "hold" and not ending.landed:
 		ending.landed = true
 		_on_garbage_landed(-1, 24)
-	if phase == "done":
-		_finish_battle()
 
 
 # The beaten side keeps a hurt look while the last hit lands, flashes, then shows its defeated art.
@@ -340,7 +339,8 @@ func _draw_end_wall(phase: Array) -> void:
 		art.box(plaque, Color(Art.PANEL, 0.96 * fade), 14, Color(accent, fade), 3)
 		art.text("VICTORY" if won else "DEFEAT", plaque.get_center() + Vector2(0, 16), 44, Color(accent, fade), true, true)
 		if phase[0] == "hold":
-			art.text("Press Enter to continue", Vector2(FIELD.get_center().x, plaque.end.y + 30), 13, Color(Art.MUTED, fade), true)
+			var prompt := 1.0 if reduce_motion else snappedf(phase[1], 0.05)
+			art.text("Press Enter or click to continue", Vector2(FIELD.get_center().x, plaque.end.y + 30), 13, Color(Art.INK, prompt * fade), true, true)
 
 
 # Once the wall is down, Enter, Space or a click goes straight to the result screen.
@@ -1041,11 +1041,20 @@ func _draw_battle() -> void:
 	art.text("MANA" if battle.active == 0 else "METERS", Vector2(498, 334), 13, Art.MUTED, true, true)
 	for i in 6:
 		var y := 349 + i * 37
-		art.box(Rect2(445, y, 106, 31), Art.PANEL, 7, Art.BORDER)
+		var value: int = battle.resources[battle.active][i]
+		var cap := resource_max(i)
+		var full := value >= cap
+		art.box(Rect2(445, y, 106, 31), Art.PANEL, 7, Art.COLORS[i].darkened(0.2) if full else Art.BORDER)
 		art.box(Rect2(451, y + 4, 23, 23), Art.COLORS[i].darkened(0.17), 5)
 		art.glyph(glyphs[i], Vector2(462, y + 15.5), 8)
-		art.text(names[i], Vector2(479, y + 19), 11, Art.MUTED)
-		art.text(str(battle.resources[battle.active][i]), Vector2(536, y + 20), 12, Art.INK, true, true, true)
+		art.text(names[i], Vector2(479, y + 14), 10, Art.MUTED)
+		var amount := "%d/%d" % [value, cap]
+		art.text(amount, Vector2(546 - art.width_of(amount, 11, true), y + 14), 11, Art.INK if value > 0 else Art.MUTED, false, true, true)
+		var meter := resource_meter_rect(i)
+		art.box(meter, Color("#0d0c18"), 3)
+		var fill := clampf(float(value) / maxf(1.0, cap), 0.0, 1.0)
+		if fill > 0.0:
+			art.box(Rect2(meter.position, Vector2(maxf(6.0, meter.size.x * fill), meter.size.y)), Art.COLORS[i].lightened(0.15 if full else 0.0), 3)
 	if battle.party.size() == 2:
 		var ally: Dictionary = battle.party[1 - battle.active]
 		art.portrait(Rect2(451, 586, 38, 38), "warrior" if battle.active == 0 else "frog-wizard", "Ally", Art.MUTED)
@@ -1123,6 +1132,15 @@ func _draw_battle() -> void:
 		var gear_label: String = "E  " + Data.EQUIPMENT[gear.id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
 		_button(Rect2(612, 785, 160, 38), gear_label, func() -> void: battle.use_gear(), false, wait == 0.0)
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
+
+
+# Max for the active hero's mana colour (Wizard) or meter (Warrior).
+func resource_max(color: int) -> int:
+	return battle.max_mana() if battle.active == 0 else battle.meter_max(color)
+
+
+static func resource_meter_rect(color: int) -> Rect2:
+	return Rect2(479, 349 + color * 37 + 19, 67, 6)
 
 
 const EFFECTS_X := 40.0

@@ -279,6 +279,24 @@ func _map_routes() -> void:
 	check(tidy == seeds, "Map labels never overlap a node or another label (%d/%d seeds)" % [tidy, seeds])
 
 
+func _resource_meters() -> void:
+	var Game = load("res://game.gd")
+	var clear := true
+	for color in 6:
+		var meter: Rect2 = Game.resource_meter_rect(color)
+		var box := Rect2(445, 349 + color * 37, 106, 31)
+		clear = clear and box.encloses(meter) and not meter.intersects(Game.FIELD)
+		for slot in 8:
+			clear = clear and not box.intersects(Game.ability_rect(slot, 8))
+	check(clear, "Mana and meter bars sit inside their HUD boxes, clear of the board and ability boxes")
+	var game = Game.new()
+	game.battle = Battle.new(["wolf"], [Battle.character(0, 2), Battle.character(1, 2)], 2, 3)
+	var wizard_max: int = game.resource_max(0)
+	game.battle.active = 1
+	check(wizard_max == game.battle.max_mana() and game.resource_max(2) == game.battle.meter_max(2), "Meters fill toward the Wizard's mana cap and each Warrior meter's max")
+	game.free()
+
+
 func _gear_icons() -> void:
 	var Icons = load("res://gear_icons.gd")
 	var looks := {}
@@ -453,6 +471,7 @@ func _physics() -> void:
 	_move_fx()
 	_xp_bar()
 	_gear_icons()
+	_resource_meters()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
