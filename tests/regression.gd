@@ -315,12 +315,12 @@ func _difficulty_tiers() -> void:
 	for mode in 5:
 		var row := []
 		for size in [3, 4, 5, 6]:
-			var battle := Battle.new(["golem"], [Battle.character(0, 3)], mode, 3)
+			var battle := Battle.new(["golem"], [Battle.character(0, mode)], mode, 3)
 			battle.chain_counts = [size, 0, 0, 0, 0, 0]
 			battle.chain_blocks = size
 			battle.chain_waves = 1
 			battle.chain_depth = 1
-			var stat_bonus := floori(battle.stat(3) / 15.0)
+			var stat_bonus := floori(battle.unscaled_stat(3) / 15.0)
 			battle._on_chain_end(1)
 			row.append(battle.resources[0][0] - stat_bonus)
 		paid.append(row)
@@ -596,6 +596,26 @@ func _steps_to_row(battle: Battle, fast_steps: int, limit := 4000) -> int:
 		if battle.raised > start:
 			return i + 1
 	return -1
+
+
+# Mana for one plain match of `count` blocks of colour 0 by a fresh hero on this tier.
+func _fresh_match_mana(mode: int, count: int, extra_mana_stat := 0) -> int:
+	var battle := Battle.new(["golem"], [Battle.character(0, mode)], mode, 5)
+	battle.party[0].stats[3] += extra_mana_stat
+	battle.resources[0] = [0, 0, 0, 0, 0, 0]
+	battle.chain_waves = 1
+	battle.chain_blocks = count
+	battle.chain_counts = [count, 0, 0, 0, 0, 0]
+	battle._on_chain_end(1)
+	return battle.resources[0][0]
+
+
+func _mana_stat_unscaled() -> void:
+	var got := []
+	for mode in Data.DIFFICULTIES.size():
+		got.append([_fresh_match_mana(mode, 3), _fresh_match_mana(mode, 4)])
+	check(got == [[3, 5], [3, 5], [3, 5], [1, 4], [1, 4]], "A fresh Wizard's 3/4-block match mana ignores the difficulty stat multiplier: %s" % [got])
+	check(_fresh_match_mana(0, 3, 5) == 4 and _fresh_match_mana(3, 3, 5) == 2, "Mana stat gained beyond the start (+5 to 15) still adds +1 per match on every tier")
 
 
 func _fast_raise() -> void:
@@ -1078,6 +1098,7 @@ func _physics() -> void:
 	_full_meter_glow()
 	_ability_targeting()
 	_fast_raise()
+	_mana_stat_unscaled()
 	_ignite_glow()
 	_pause_fit()
 	_enemy_intent()
