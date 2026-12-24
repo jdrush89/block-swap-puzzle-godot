@@ -577,6 +577,144 @@ func _ignite_glow() -> void:
 	check(Game.ignite_glow(true, 0.1) == Game.ignite_glow(true, 0.6) and Game.ignite_glow(false, 0.25) != Game.ignite_glow(false, 0.75), "Reduce motion keeps a steady red glow; otherwise it pulses")
 
 
+var made_games: Array = []
+
+
+func _targeting_game(pack: Array, active := 0):
+	var game = load("res://game.gd").new()
+	made_games.append(game)
+	game.scene = "battle"
+	game.battle = Battle.new(pack, [Battle.character(0, 3), Battle.character(1, 3)], 3, 11)
+	game.battle.active = active
+	game.battle.resources[0] = [9, 9, 9, 9, 9, 9]
+	return game
+
+
+func _hps(game) -> Array:
+	return game.battle.enemies.map(func(e: Dictionary) -> int: return e.hp)
+
+
+func _press(game, key: Key) -> void:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.physical_keycode = key
+	game._key(event)
+
+
+func _ability_targeting() -> void:
+	var Game = load("res://game.gd")
+	var targeted := []
+	for id: String in Data.SPELLS.keys() + Data.SKILLS.keys():
+		if Battle.needs_target(id):
+			targeted.append(id)
+	check(targeted == ["fireball", "fireball-2", "slash", "slash-2", "concussion", "concussion-2", "shield-bash", "shield-bash-2"], "Only single-enemy abilities ask for a target: %s" % [targeted])
+	var pack := ["golem", "golem", "golem"]
+	# Choose target: the key enters targeting without spending, then the enemy number casts on it.
+	var game = _targeting_game(pack)
+	var before := _hps(game)
+	_press(game, KEY_1)
+	check(game.targeting == 0 and _hps(game) == before and game.battle.resources[0][0] == 9 and game.battle.cooldown_left(0) == 0.0, "Choose target: pressing Fireball with 3 enemies waits for a target and spends nothing")
+	_press(game, KEY_3)
+	var after := _hps(game)
+	check(game.targeting == -1 and after[2] < before[2] and after[0] == before[0] and after[1] == before[1], "Pressing 3 casts Fireball on the third enemy only")
+	check(game.battle.resources[0][0] == 6 and game.battle.cooldown_left(0) != 0.0, "Mana and cooldown are spent only when the cast happens")
+	# Cancelling with the same ability key and with Esc.
+	game = _targeting_game(["golem", "golem"])
+	before = _hps(game)
+	game.use_ability(0)
+	game.use_ability(0)
+	check(game.targeting == -1 and _hps(game) == before and game.battle.resources[0][0] == 9, "Using the same ability again cancels targeting without spending")
+	_press(game, KEY_1)
+	_press(game, KEY_ESCAPE)
+	check(game.targeting == -1 and not game.paused and game.battle.resources[0][0] == 9 and _hps(game) == before, "Esc cancels targeting (without pausing) and spends nothing")
+	_press(game, KEY_ESCAPE)
+	check(game.paused, "Esc still pauses when not targeting")
+	game.paused = false
+	# Clicking an enemy while targeting casts on it; the board keeps running meanwhile.
+	game.use_ability(0)
+	var t: float = game.battle.time
+	for i in 30:
+		game.battle.advance(false, false)
+	check(game.targeting == 0 and game.battle.time > t, "The battle keeps running while a target is being chosen")
+	game.click_enemy(1)
+	check(game.targeting == -1 and _hps(game)[1] < before[1] and _hps(game)[0] == before[0], "Clicking an enemy while targeting casts on it")
+	# A single enemy, or an ability that doesn't hit one enemy, casts at once.
+	game = _targeting_game(["golem"])
+	before = _hps(game)
+	game.use_ability(0)
+	check(game.targeting == -1 and _hps(game)[0] < before[0], "With one enemy Fireball casts immediately")
+	game = _targeting_game(pack)
+	game.use_ability(1)
+	check(game.targeting == -1 and game.battle.has_effect("Leaf Shield"), "Leaf Shield (self) casts immediately with several enemies")
+	game = _targeting_game(pack, 1)
+	game.battle.party[1].abilities = ["slash", "wild-strike"]
+	game.use_ability(1)
+	check(game.targeting == -1 and _hps(game).all(func(hp: int) -> bool: return hp < Data.ENEMIES.golem[1]), "Wild Strike hits all enemies without asking for a target")
+	game = _targeting_game(pack, 1)
+	game.battle.party[1].abilities = ["slash", "wild-strike"]
+	before = _hps(game)
+	_press(game, KEY_1)
+	check(game.targeting == 0 and _hps(game) == before, "Warrior Slash also asks for a target")
+	_press(game, KEY_2)
+	check(_hps(game)[1] < before[1] and _hps(game)[0] == before[0] and _hps(game)[2] == before[2], "Pressing 2 slashes the second enemy")
+	# A key past the enemy count with a different ability switches to that ability.
+	game = _targeting_game(["golem", "golem"])
+	game.battle.party[0].abilities = ["leaf-shield", "cleanse", "fireball"]
+	game.battle.resources[0] = [9, 9, 9, 9, 9, 9]
+	_press(game, KEY_3)
+	check(game.targeting == 2, "Fireball in slot 3 waits for a target")
+	_press(game, KEY_3)
+	check(game.targeting == -1 and game.battle.resources[0][0] == 9, "Its own key (3, past the 2 enemies) cancels it")
+	# First enemy and Lowest HP modes skip the badges.
+	game = _targeting_game(pack)
+	game.target_mode = 1
+	game.battle.target = 2
+	before = _hps(game)
+	game.use_ability(0)
+	check(game.targeting == -1 and _hps(game)[0] < before[0] and _hps(game)[2] == before[2], "First enemy mode casts on the first enemy at once")
+	game = _targeting_game(pack)
+	game.target_mode = 2
+	game.battle.enemies[1].hp = 5
+	game.battle.enemies[2].hp = 7
+	before = _hps(game)
+	game.use_ability(0)
+	check(game.targeting == -1 and _hps(game)[1] < before[1] and _hps(game)[0] == before[0] and _hps(game)[2] == before[2], "Lowest HP mode casts on the weakest enemy")
+	check(Battle.lowest_hp([{"hp": 4}, {"hp": 4}, {"hp": 9}]) == 0, "Lowest HP picks the first on ties")
+	# Targeting ends if the fight is decided or only one enemy is left.
+	game = _targeting_game(["golem", "golem"])
+	game.use_ability(0)
+	game.battle.enemies[1].hp = 0
+	game._process(0.0)
+	check(game.targeting == -1, "Targeting is dropped once only one enemy remains")
+	# Badges sit beside portraits without covering portraits, bars, intents or the board.
+	var overlaps := []
+	for count in range(2, 7):
+		for i in count:
+			var badge: Rect2 = Game.target_badge_rect(i, count)
+			if badge.intersects(Game.FIELD) or not Rect2(Vector2.ZERO, Game.VIEW).encloses(badge):
+				overlaps.append([count, i, "board"])
+			for j in count:
+				if badge.intersects(Game.enemy_slot_rect(j, count)) or badge.intersects(Game.intent_rect(j, count)):
+					overlaps.append([count, i, j])
+	check(overlaps.is_empty(), "Target badges overlap nothing: %s" % [overlaps])
+	# The option is saved with the other settings.
+	game = Game.new()
+	game.settings_path = "user://test-settings.cfg"
+	game.target_mode = 2
+	game.reduce_motion = true
+	game.save_settings()
+	var loaded = Game.new()
+	loaded.settings_path = "user://test-settings.cfg"
+	loaded.load_settings()
+	check(loaded.target_mode == 2 and loaded.reduce_motion, "Targeting and reduce motion persist in settings")
+	var fresh = Game.new()
+	check(fresh.target_mode == 0, "Choose target is the default")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test-settings.cfg"))
+	for node: Node in made_games + [game, loaded, fresh]:
+		node.free()
+	made_games.clear()
+
+
 func _full_meter_glow() -> void:
 	var Game = load("res://game.gd")
 	var missing: Array = []
@@ -881,6 +1019,7 @@ func _physics() -> void:
 	_stone_crack()
 	_garbage_no_match()
 	_full_meter_glow()
+	_ability_targeting()
 	_ignite_glow()
 	_pause_fit()
 	_enemy_intent()

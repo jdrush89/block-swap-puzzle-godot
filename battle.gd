@@ -315,6 +315,23 @@ func living() -> Array:
 	return enemies.filter(func(enemy: Dictionary) -> bool: return enemy.hp > 0)
 
 
+# Spells and skills that hit one chosen enemy; everything else hits all enemies, the board or the hero.
+const TARGETED := ["fireball", "slash", "concussion", "shield-bash"]
+
+
+static func needs_target(id: String) -> bool:
+	return id.trim_suffix("-2") in TARGETED
+
+
+# Index among living enemies with the least HP (the first one on ties).
+static func lowest_hp(alive: Array) -> int:
+	var best := 0
+	for i in alive.size():
+		if alive[i].hp < alive[best].hp:
+			best = i
+	return best
+
+
 func pick_target(index: int) -> void:
 	var alive := living()
 	if not alive.is_empty():

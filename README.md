@@ -14,7 +14,7 @@ godot --path .
 |---|---|
 | Move and swap | Arrows or WASD, then Space or Enter. Click a board tile to move and swap. |
 | Raise and hint | Hold Shift to speed up the stack. H highlights a match or setup move. |
-| Abilities and items | 1–8 use spells or skills, Z/X/C drink potions, E uses an equipment ability. Tab cycles targets. |
+| Abilities and items | 1–8 use spells or skills, Z/X/C drink potions, E uses an equipment ability. With several enemies, single-target spells and skills (Fireball, Slash, Concussion, Shield Bash) show 1–N badges by the enemies: press a number or click one to cast, or press Esc or the same ability key to cancel. The Controls tab can switch this to always hit the first enemy or the lowest HP. Tab cycles targets. |
 | Switch and pause | Hold Q after recruiting the Warrior. Escape pauses. |
 
 Use **Encyclopedia & Practice** on the title screen to play any of the 35 enemy entries with either character. Cycle **Loadout** to try their other spells or skills. Practice never modifies the campaign checkpoint. Campaign progress is saved locally when you enter the route map; quitting mid-fight resumes at the prior map checkpoint. No Spark account, runtime, or service is required. The browser build saves progress in the browser's local storage.
