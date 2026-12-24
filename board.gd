@@ -313,6 +313,25 @@ static func reveal_order(cells: Array) -> Array:
 
 
 # Flashing garbage reveals one block at a time; the blocks stay put until every cell is revealed.
+# A random colour for a revealed garbage cell that can't complete 3 in a row (either direction) with
+# the piece's other revealed cells, so cleared garbage never contains a ready-made match.
+static func reveal_color(colors: Dictionary, p: Vector2i, random: RandomNumberGenerator) -> int:
+	var allowed: Array = []
+	for color in 6:
+		var ok := true
+		for axis: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
+			var run := 1
+			for step: int in [-1, 1]:
+				var q: Vector2i = p + axis * step
+				while colors.get(q, -1) == color:
+					run += 1
+					q += axis * step
+			ok = ok and run < 3
+		if ok:
+			allowed.append(color)
+	return allowed[random.randi_range(0, allowed.size() - 1)]
+
+
 func _advance_conversion(id: int, dt: float) -> void:
 	var piece: Dictionary = garbage[id]
 	var state: Dictionary = piece.converting
@@ -320,7 +339,11 @@ func _advance_conversion(id: int, dt: float) -> void:
 	var order := reveal_order(piece.cells)
 	while state.time <= 0.00001 and state.index < order.size():
 		var p: Vector2i = order[state.index]
-		var block := _block(rng.randi_range(0, 5))
+		if not state.has("colors"):
+			state.colors = {}
+		var color := reveal_color(state.colors, p, rng)
+		state.colors[p] = color
+		var block := _block(color)
 		block.pending = true
 		if piece.kind == "sand":
 			block.mark = "sand"
