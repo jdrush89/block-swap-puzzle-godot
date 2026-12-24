@@ -79,7 +79,7 @@ var next_chest := 12
 static func character(index: int, mode: int) -> Dictionary:
 	var stats: Array = (Data.WIZARD_STATS if index == 0 else Data.WARRIOR_STATS).duplicate()
 	for i in stats.size():
-		stats[i] = maxi(1, roundi(stats[i] * Data.PLAYER_SCALE[mode]))
+		stats[i] = maxi(1, roundi(stats[i] * Data.PLAYER_SCALE[mode] * (Data.VITALITY_SCALE[mode] if i == 0 else 1.0)))
 	var hero := {
 		"hp": 0, "max_hp": 0, "stats": stats, "xp": 0, "level": 1, "elements": [3, 3, 3, 3, 3, 3],
 		"abilities": (Data.STARTING_SPELLS if index == 0 else Data.STARTING_SKILLS).duplicate(),
@@ -453,6 +453,11 @@ func _hit_random(amount: int, element := -1) -> void:
 		strike(alive[rng.randi_range(0, alive.size() - 1)], amount, element)
 
 
+# Mana for a lone 3-block match; bigger matches pay one per block on every tier.
+static func match_mana(mode: int) -> int:
+	return Data.MATCH3_MANA[mode]
+
+
 func _gain(color: int, amount: int) -> void:
 	if amount <= 0:
 		return
@@ -477,7 +482,7 @@ func _on_chain_end(_chain: int) -> void:
 		var count: int = chain_counts[i]
 		if count < 3:
 			continue
-		var base: int = count * chain_depth if combo else (1 if chain_blocks == 3 else count)
+		var base: int = count * chain_depth if combo else (match_mana(difficulty) if chain_blocks == 3 else count)
 		gains[i] = base + gain_bonus + potion_bonus
 	var matched: bool = gains.any(func(value: int) -> bool: return value > 0)
 	if matched and mana_bonus_all and potion_bonus > 0:
@@ -1219,7 +1224,8 @@ func advance(fast: bool, switching: bool) -> void:
 		pressure += STEP
 		if pressure >= interval:
 			pressure -= interval
-			_player_damage(1, true)
+			if difficulty > Data.NO_SQUISH_DAMAGE:
+				_player_damage(1, true)
 	else:
 		pressure = 0.0
 	status_tick -= STEP

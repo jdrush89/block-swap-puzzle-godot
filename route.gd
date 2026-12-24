@@ -12,7 +12,8 @@ const BANDS := [Vector2i(2, 5), Vector2i(5, 10), Vector2i(11, 15), Vector2i(16, 
 
 static var save_path := SAVE
 
-var difficulty := 2
+const SAVE_VERSION := 4 # 4: five difficulty tiers (v3 indices shift up by one)
+var difficulty := Data.DEFAULT_DIFFICULTY
 var seed_value := 0
 var order := []
 var columns := []
@@ -437,7 +438,7 @@ func store() -> Error:
 	if file == null:
 		return FileAccess.get_open_error()
 	file.store_var({
-		"version": 3, "difficulty": difficulty, "seed": seed_value, "column": column, "lane": lane, "gold": gold, "party": party,
+		"version": SAVE_VERSION, "difficulty": difficulty, "seed": seed_value, "column": column, "lane": lane, "gold": gold, "party": party,
 		"potions": potions, "potion_chance": potion_chance, "shrines": shrines, "events": events, "defeated": defeated,
 	})
 	var error := file.get_error()
@@ -456,8 +457,12 @@ static func restore() -> RefCounted:
 	if file == null:
 		return null
 	var saved: Variant = file.get_var(false)
-	if not saved is Dictionary or saved.get("version") != 3 or not saved.get("party") is Array:
+	if not saved is Dictionary or saved.get("version") not in [3, SAVE_VERSION] or not saved.get("party") is Array:
 		return null
+	if saved.version == 3 and saved.get("difficulty") is int:
+		# Version 3 had four tiers; each moved up one when Very Easy was added in front.
+		saved.difficulty += 1
+		saved.version = SAVE_VERSION
 	for field in ["difficulty", "seed", "column", "lane", "gold"]:
 		if not saved.get(field) is int:
 			return null
@@ -475,7 +480,7 @@ static func restore() -> RefCounted:
 	for entry: Variant in saved.events:
 		if not entry is Dictionary or not entry.get("type") is String or not entry.get("fights") is int:
 			return null
-	if saved.difficulty not in range(4) or saved.column not in range(COLUMNS):
+	if saved.difficulty not in range(Data.DIFFICULTIES.size()) or saved.column not in range(COLUMNS):
 		return null
 	var route := new(saved.seed, saved.difficulty)
 	if saved.column > 0 and saved.lane not in range(route.columns[saved.column - 1].size()):

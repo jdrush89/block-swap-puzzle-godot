@@ -89,14 +89,14 @@ func _initialize() -> void:
 	_physics()
 	_map_routes()
 
-	var battle := Battle.new(["loki"], [Battle.character(0, 2)], 2, 21)
+	var battle := Battle.new(["loki"], [Battle.character(0, 3)], 3, 21)
 	battle.armor = 99
 	battle._status("Leaf Shield", 25)
 	battle.enemies[0].attack = Data.ENEMIES.loki[6][1]
 	battle._attack(battle.enemies[0])
 	check(battle.party[0].hp == 25, "Shadow Bolt does 5 armor-ignoring damage")
 
-	battle = Battle.new(["phoenix"], [Battle.character(0, 2)], 2, 1)
+	battle = Battle.new(["phoenix"], [Battle.character(0, 3)], 3, 1)
 	battle.strike(battle.enemies[0], 100)
 	battle._check_victory()
 	check(battle.result.is_empty() and battle.enemies[0].hp == 30, "Phoenix revives before victory")
@@ -104,19 +104,19 @@ func _initialize() -> void:
 	battle._check_victory()
 	check(battle.result == "victory", "Phoenix revives only once")
 
-	battle = Battle.new(["dragon"], [Battle.character(0, 2)], 2, 2)
+	battle = Battle.new(["dragon"], [Battle.character(0, 3)], 3, 2)
 	battle.strike(battle.enemies[0], 100)
 	battle._check_victory()
 	check(battle.result.is_empty() and battle.living()[0].id == "bone_dragon", "Dragon phase spawns before victory")
 
-	battle = Battle.new(["slime"], [Battle.character(0, 2)], 2, 2)
+	battle = Battle.new(["slime"], [Battle.character(0, 3)], 3, 2)
 	battle.strike(battle.living()[0], 20)
 	check(battle.living().size() == 2 and battle.living()[0].id == "slime_jr", "Slime creates two Junior descendants before victory")
 	for junior: Dictionary in battle.living():
 		battle.strike(junior, 10)
 	check(battle.living().size() == 4 and battle.living()[0].id == "baby_slime", "Each surviving Junior can split once")
 
-	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 21)
+	battle = Battle.new(["golem"], [Battle.character(0, 3)], 3, 21)
 	battle.enemies[0].attack = Data.ENEMIES.golem[6][0]
 	battle._attack(battle.enemies[0])
 	for i in 100:
@@ -124,7 +124,7 @@ func _initialize() -> void:
 	check(battle.board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "tough" and piece.hits == 2 and piece.source == "golem"), "Boulder resolves into two-hit garbage marked with the Golem")
 
 	check(Data.ENEMIES.keys().all(func(id: String) -> bool: return Symbols.has(id)), "Every enemy has a garbage symbol")
-	battle = Battle.new(["shaman"], [Battle.character(0, 2)], 2, 4)
+	battle = Battle.new(["shaman"], [Battle.character(0, 3)], 3, 4)
 	battle.board.attacker = ""
 	battle.living()[0].matches = 2
 	_wave(battle, [3, 0, 0, 0, 0, 0])
@@ -143,7 +143,7 @@ func _initialize() -> void:
 	check(described == 35 and Data.MOVE_INFO.size() == 35, "Every move of all 35 enemies has a pause-menu description")
 	for id: String in Data.ENEMIES:
 		for attack: Array in Data.ENEMIES[id][6]:
-			battle = Battle.new([id], [Battle.character(0, 0), Battle.character(1, 0)], 2, 8)
+			battle = Battle.new([id], [Battle.character(0, 1), Battle.character(1, 1)], 3, 8)
 			var enemy: Dictionary = battle.enemies[0]
 			enemy.attack = attack
 			battle._attack(enemy)
@@ -151,8 +151,8 @@ func _initialize() -> void:
 			for i in 120:
 				battle.advance(false, false)
 
-	var first := Battle.new(["wolf"], [Battle.character(0, 2)], 2, 36)
-	var second := Battle.new(["wolf"], [Battle.character(0, 2)], 2, 36)
+	var first := Battle.new(["wolf"], [Battle.character(0, 3)], 3, 36)
+	var second := Battle.new(["wolf"], [Battle.character(0, 3)], 3, 36)
 	for i in 900:
 		first.advance(i < 100, false)
 		second.advance(i < 100, false)
@@ -290,17 +290,81 @@ func _resource_meters() -> void:
 			clear = clear and not box.intersects(Game.ability_rect(slot, 8))
 	check(clear, "Mana and meter bars sit inside their HUD boxes, clear of the board and ability boxes")
 	var game = Game.new()
-	game.battle = Battle.new(["wolf"], [Battle.character(0, 2), Battle.character(1, 2)], 2, 3)
+	game.battle = Battle.new(["wolf"], [Battle.character(0, 3), Battle.character(1, 3)], 3, 3)
 	var wizard_max: int = game.resource_max(0)
 	game.battle.active = 1
 	check(wizard_max == game.battle.max_mana() and game.resource_max(2) == game.battle.meter_max(2), "Meters fill toward the Wizard's mana cap and each Warrior meter's max")
 	game.free()
 
 
+func _difficulty_tiers() -> void:
+	check(Data.DIFFICULTIES == ["Very Easy", "Easy", "Medium", "Hard", "Wizard"], "Five tiers from Very Easy to Wizard")
+	var wizard_hp := []
+	var warrior_hp := []
+	var strength := []
+	for mode in 5:
+		wizard_hp.append(Battle.character(0, mode).max_hp)
+		warrior_hp.append(Battle.character(1, mode).max_hp)
+		strength.append(Battle.character(1, mode).stats[1])
+	check(wizard_hp == [150, 90, 60, 30, 25] and warrior_hp == [200, 120, 80, 40, 30], "HP per tier: Very Easy is x4 stats plus 25%% more HP; the rest keep their old values: %s %s" % [wizard_hp, warrior_hp])
+	check(strength == [20, 15, 10, 5, 4], "Other stats scale x4 / x3 / x2 / x1 / x0.75")
+	check(Data.SPEED_SCALE == [0.5, 0.5, 0.667, 1.0, 1.25], "Enemy and rise speed: Very Easy matches Easy, the others keep their old speeds")
+	check(Data.DEFAULT_DIFFICULTY == 3 and Data.RETRY_DIFFICULTY == 3 and Data.FULL_HP_RETRY == 1, "Hard is the default; Very Easy to Medium retry, Very Easy and Easy at full HP")
+	# Mana from one match: 3 blocks pay 3 on Very Easy to Medium (1 on Hard and Wizard), bigger matches pay per block.
+	var paid := []
+	for mode in 5:
+		var row := []
+		for size in [3, 4, 5]:
+			var battle := Battle.new(["golem"], [Battle.character(0, 3)], mode, 3)
+			battle.chain_counts = [size, 0, 0, 0, 0, 0]
+			battle.chain_blocks = size
+			battle.chain_waves = 1
+			battle.chain_depth = 1
+			var stat_bonus := floori(battle.stat(3) / 15.0)
+			battle._on_chain_end(1)
+			row.append(battle.resources[0][0] - stat_bonus)
+		paid.append(row)
+	check(paid == [[3, 4, 5], [3, 4, 5], [3, 4, 5], [1, 4, 5], [1, 4, 5]], "Mana per 3/4/5-block match by tier: %s" % [paid])
+	# Squish: Very Easy keeps the squish but takes no damage from it.
+	var hp_lost := []
+	for mode in [0, 1]:
+		var battle := Battle.new(["golem"], [Battle.character(0, mode)], mode, 3)
+		battle.enemies[0].charge = -9999.0
+		for y in Board.PLAYABLE:
+			for x in Board.COLS:
+				battle.board.grid[y][x] = battle.board._block((x + y * 2 + (y % 2) * 3) % 6)
+		battle.board.garbage.clear()
+		var before: int = battle.party[0].hp
+		for i in 61:
+			battle.advance(false, false)
+		check(battle.squished(), "Tier %d still squishes at the ceiling" % mode)
+		hp_lost.append(before - battle.party[0].hp)
+	check(hp_lost[0] == 0 and hp_lost[1] > 0, "Very Easy takes no squish damage; Easy does: %s" % [hp_lost])
+	# Version 3 saves had four tiers; restoring shifts them up so each run keeps its settings.
+	Route.save_path = "user://regression-tiers.save"
+	var route := Route.new(5, 2)
+	check(route.store() == OK, "Store a save to migrate")
+	var file := FileAccess.open(Route.save_path, FileAccess.READ)
+	var saved: Dictionary = file.get_var(false)
+	file.close()
+	check(saved.version == Route.SAVE_VERSION and saved.difficulty == 2, "New saves write version 4 with the five-tier index")
+	var migrated := []
+	for old in 4:
+		saved.version = 3
+		saved.difficulty = old
+		file = FileAccess.open(Route.save_path, FileAccess.WRITE)
+		file.store_var(saved)
+		file.close()
+		var restored: RefCounted = Route.restore()
+		migrated.append(restored.difficulty if restored != null else -1)
+	check(migrated == [1, 2, 3, 4], "Old Very Easy/Easy/Medium/Hard saves load as Easy/Medium/Hard/Wizard: %s" % [migrated])
+	Route.erase_save()
+
+
 func _gear_compare() -> void:
 	var Game = load("res://game.gd")
-	var wizard := Battle.character(0, 2)
-	var warrior := Battle.character(1, 2)
+	var wizard := Battle.character(0, 3)
+	var warrior := Battle.character(1, 3)
 	Battle.equip(wizard, "sturdy-helmet")
 	Battle.equip(warrior, "ring-of-purity")
 	var party := [wizard, warrior]
@@ -357,7 +421,7 @@ func _enemy_intent() -> void:
 				if not Game.INTENT_EFFECTS.has(effect):
 					mismatched.append("%s effect %s" % [id, effect])
 			# Run the real handler and compare the garbage it queues with the preview.
-			var battle := Battle.new([id], [Battle.character(0, 2)], 2, 7)
+			var battle := Battle.new([id], [Battle.character(0, 3)], 3, 7)
 			battle.board.queued.clear()
 			var enemy: Dictionary = battle.enemies[0]
 			enemy.attack = attack
@@ -385,7 +449,7 @@ func _enemy_intent() -> void:
 	check(smash.damage == 7 and smash.garbage[0].height == 2, "Strength and stored bonus add to previewed damage")
 	check(Battle.intent("hyena", Data.ENEMIES.hyena[6][1]).damage == 8 and Battle.intent("trex", Data.ENEMIES.trex[6][1]).up_to, "Board-dependent hits show as up to their damage")
 	check(Battle.intent("bat", Data.ENEMIES.bat[6][1]).effects == ["Poison"] and Battle.intent("magma_snake", Data.ENEMIES.magma_snake[6][1]).effects == ["Bind"], "Status moves list their effect words")
-	var blast := Battle.new(["shaman"], [Battle.character(0, 2)], 2, 3)
+	var blast := Battle.new(["shaman"], [Battle.character(0, 3)], 3, 3)
 	blast.enemies[0].attack = Data.ENEMIES.shaman[6][1]
 	check(blast.enemy_intent(blast.enemies[0]).damage == blast._count_color(blast.enemies[0].marker), "Elemental Blast previews its live block count")
 	var clear := true
@@ -425,7 +489,7 @@ func _pause_fit() -> void:
 
 func _ignite_glow() -> void:
 	var Game = load("res://game.gd")
-	var battle := Battle.new(["flameo"], [Battle.character(0, 2)], 2, 5)
+	var battle := Battle.new(["flameo"], [Battle.character(0, 3)], 3, 5)
 	battle.enemies[0].attack = ["Ignite", 9, "garbage_burn"]
 	battle._attack(battle.enemies[0])
 	check(battle.board.garbage.is_empty() and not battle.garbage_ignited(), "Ignite with no garbage on the board neither burns nor glows")
@@ -498,7 +562,7 @@ func _gear_icons() -> void:
 
 func _xp_bar() -> void:
 	var Game = load("res://game.gd")
-	var route := Route.new(12, 2)
+	var route := Route.new(12, 3)
 	route.recruit()
 	route.party[0].xp = 70
 	route.party[1].level = 2
@@ -546,7 +610,7 @@ func _move_fx() -> void:
 	var unanimated := statuses.filter(func(name: String) -> bool: return Fx.LASTING.get(name, "") not in Fx.LOOKS)
 	check(statuses.size() >= 15 and unanimated.is_empty(), "Every timed status has a lasting animation %s" % [unanimated])
 
-	var battle := Battle.new(["wolf", "bat"], [Battle.character(0, 2)], 2, 5)
+	var battle := Battle.new(["wolf", "bat"], [Battle.character(0, 3)], 3, 5)
 	var moves := []
 	battle.enemy_moved.connect(func(focus: int, total: int, enemy_id: String, move: String) -> void: moves.append([focus, total, enemy_id, move]))
 	var wolf: Dictionary = battle.enemies[0]
@@ -566,7 +630,7 @@ func _move_fx() -> void:
 	battle.webs = 1
 	check(game.lasting_looks().map(func(entry: Array) -> String: return entry[0]) == ["bound", "webbed"], "Bind and webs show a lasting animation")
 	game.free()
-	var armadillo := Battle.new(["armadillo"], [Battle.character(0, 2)], 2, 5)
+	var armadillo := Battle.new(["armadillo"], [Battle.character(0, 3)], 3, 5)
 	var curled: Dictionary = armadillo.enemies[0]
 	curled.attack = Data.ENEMIES.armadillo[6][0]
 	curled.charge = curled.attack[1]
@@ -579,7 +643,7 @@ func _ability_fx() -> void:
 	var Game = load("res://game.gd")
 	var ids := Data.SPELLS.keys() + Data.SKILLS.keys()
 	check(ids.all(func(id: String) -> bool: return Fx.KINDS.has(Fx.base(id)) and Fx.LIFE.has(Fx.base(id)) and Fx.TINTS.has(Fx.base(id))), "Every Wizard spell and Warrior skill has a ready animation tint and a use effect")
-	var battle := Battle.new(["bat", "bat"], [Battle.character(0, 2)], 2, 9)
+	var battle := Battle.new(["bat", "bat"], [Battle.character(0, 3)], 3, 9)
 	var used := []
 	battle.ability_used.connect(func(id: String, focus: int, count: int) -> void: used.append([id, focus, count]))
 	battle.target = 1
@@ -662,6 +726,7 @@ func _physics() -> void:
 	_pause_fit()
 	_enemy_intent()
 	_gear_compare()
+	_difficulty_tiers()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
@@ -795,7 +860,7 @@ func _wave(battle: RefCounted, counts: Array, depth := 1) -> void:
 
 func _systems() -> void:
 	# Resources are awarded once at chain end from the accumulated counts, using the chain multiplier.
-	var battle := Battle.new(["golem"], [Battle.character(0, 2)], 2, 5)
+	var battle := Battle.new(["golem"], [Battle.character(0, 3)], 3, 5)
 	for row: Array in battle.board.grid:
 		row.fill(null)
 	var board: RefCounted = battle.board
@@ -825,7 +890,7 @@ func _systems() -> void:
 	check(battle.resources[0][3] == 4, "A single four-block match grants its block count")
 
 	# Equipment slot rules mirror React equipItem.
-	var wizard := Battle.character(0, 2)
+	var wizard := Battle.character(0, 3)
 	check(wizard.gear.weapon1.id == "gnarled-staff" and wizard.max_hp == 30, "Wizard starts with the Gnarled Staff")
 	Battle.equip(wizard, "wand-of-fire")
 	check(wizard.gear.weapon1.id == "wand-of-fire" and wizard.inventory[0].id == "gnarled-staff", "A one-hander replaces an equipped two-hander")
@@ -845,7 +910,7 @@ func _systems() -> void:
 	check(not Battle.can_equip(0, "fire-sword") and Battle.can_equip(1, "fire-sword") and not Battle.can_equip(1, "wand-of-fire"), "Character restrictions are enforced")
 
 	# Spells use source formulas, costs, upgrades and cooldown timing.
-	battle = Battle.new(["wolf"], [Battle.character(0, 2)], 2, 9)
+	battle = Battle.new(["wolf"], [Battle.character(0, 3)], 3, 9)
 	battle.resources[0] = [9, 9, 9, 9, 9, 9]
 	check(battle.cast(0) and battle.enemies[0].hp == 7, "Fireball deals Fire level damage")
 	check(absf(battle.cooldown_left(0) - 7.0 * 0.96) < 0.01, "Fireball cooldown is ceil(20 / Sun) reduced by Speed")
@@ -853,9 +918,9 @@ func _systems() -> void:
 	battle.effects["Leaf Shield"] = battle.time
 	battle.advance(false, false)
 	check(battle.cooldown_left(1) > 9.0, "Leaf Shield cooldown starts when the shield ends")
-	var route := Route.new(4, 2)
+	var route := Route.new(4, 3)
 	check(route.upgrade(0, "fireball") and route.party[0].abilities[0] == "fireball-2", "Bonfire upgrades a spell to level 2")
-	battle = Battle.new(["golem"], route.party, 2, 9)
+	battle = Battle.new(["golem"], route.party, 3, 9)
 	battle.resources[0] = [9, 9, 9, 9, 9, 9]
 	check(battle.cast(0) and battle.enemies[0].hp == 25 and battle.resources[0][0] == 5, "Fireball lv 2 costs 4/4 and deals 5")
 	Battle.equip(route.party[0], "breastplate-of-mana-burning")
@@ -864,7 +929,7 @@ func _systems() -> void:
 	battle.advance(false, false)
 	check(battle.resources[0][1] == 8, "Mana Burning drains mana over time")
 	route.party[0].abilities = ["void-out-2"]
-	battle = Battle.new(["golem"], route.party, 2, 9)
+	battle = Battle.new(["golem"], route.party, 3, 9)
 	battle.resources[0][5] = 9
 	battle.board.cursor.y = 10
 	var purple := 0
@@ -875,7 +940,7 @@ func _systems() -> void:
 	check(battle.board.chain == 0, "Void Out lv 2 has no combo bonus")
 
 	# Warrior skills.
-	battle = Battle.new(["golem"], [Battle.character(0, 2), Battle.character(1, 2)], 2, 9)
+	battle = Battle.new(["golem"], [Battle.character(0, 3), Battle.character(1, 3)], 3, 9)
 	battle.active = 1
 	battle.resources[1] = [0, 0, 3, 0, 0, 0]
 	check(battle.cast(0) and battle.enemies[0].hp == 22 and battle.resources[1][2] == 0, "Slash adds double Power and spends it")
@@ -892,7 +957,7 @@ func _systems() -> void:
 	check(before - battle.enemies[0].hp == 5 and battle.resources[1][4] == 0, "Counter adds Power while Riposte is active")
 
 	# Potions, equipment passives and actives.
-	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3, 1.0, {"potions": ["health_potion", "mana_potion", "armor_potion"]})
+	battle = Battle.new(["golem"], [Battle.character(0, 3)], 3, 3, 1.0, {"potions": ["health_potion", "mana_potion", "armor_potion"]})
 	Battle.equip(battle.party[0], "ring-of-potions")
 	battle.party[0].hp = 5
 	check(battle.use_potion(0) and battle.party[0].hp == 20 and battle.potions.size() == 2, "Health potion heals and Ring of Potions adds 5")
@@ -901,13 +966,13 @@ func _systems() -> void:
 	battle._on_chain_end(1)
 	check(battle.resources[0][0] == 6 and battle.mana_bonus == 0, "Mana potion bonus applies to one match")
 	check(battle.use_potion(0) and battle.current_armor() == 5, "Armor potion grants temporary armor")
-	battle = Battle.new(["wolf"], [Battle.character(0, 2)], 2, 3)
+	battle = Battle.new(["wolf"], [Battle.character(0, 3)], 3, 3)
 	Battle.equip(battle.party[0], "necklace-of-second-chances")
 	battle._player_damage(99, true)
 	check(battle.result.is_empty() and battle.party[0].hp == 3, "Necklace of Second Chances prevents one death")
 	battle._player_damage(99, true)
 	check(battle.result == "defeat", "Second chance works once per fight")
-	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	battle = Battle.new(["golem"], [Battle.character(0, 3)], 3, 3)
 	Battle.equip(battle.party[0], "breastplate-of-thorns")
 	Battle.equip(battle.party[0], "spiked-helmet")
 	battle.party[0].stats[2] = 0
@@ -918,16 +983,16 @@ func _systems() -> void:
 	var hp: int = battle.party[0].hp
 	battle._player_damage(10, false, battle.enemies[0])
 	check(battle.party[0].hp == hp, "Leap dodges attacks")
-	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	battle = Battle.new(["golem"], [Battle.character(0, 3)], 3, 3)
 	_wave(battle, [0, 0, 5, 0, 0, 0])
 	check(battle.enemies[0].hp == 29, "Gnarled Staff hits on a five-block combo")
-	battle = Battle.new(["golem"], [Battle.character(0, 2), Battle.character(1, 2)], 2, 3)
+	battle = Battle.new(["golem"], [Battle.character(0, 3), Battle.character(1, 3)], 3, 3)
 	battle.active = 1
 	_wave(battle, [4, 3, 3, 0, 0, 0])
 	check(battle.enemies[0].hp == 29 and battle.party[1].gear.weapon1.progress == 0, "Rusty Sword strikes every 10 blocks")
 
 	# Route services, loot and save.
-	route = Route.new(8, 2)
+	route = Route.new(8, 3)
 	for i in 20:
 		var picks := route.roll_equipment(5)
 		check(picks.size() == 3 and picks[0] != picks[1] and picks[1] != picks[2] and picks[0] != picks[2], "Equipment drops are unique")
@@ -936,7 +1001,7 @@ func _systems() -> void:
 	check(route.shrine_bonus()[1] == 15, "Shrine bonuses apply to stats")
 	route.choose_event(Data.EVENTS[0], 0)
 	check(route.gold == 200 and route.events[0].type == "damage_reduction", "Water Mirage first choice")
-	battle = Battle.new(["golem"], route.party, 2, 3, 1.0, {"events": route.events, "shrine": route.shrine_bonus()})
+	battle = Battle.new(["golem"], route.party, 3, 3, 1.0, {"events": route.events, "shrine": route.shrine_bonus()})
 	battle.strike(battle.enemies[0], 4)
 	check(battle.enemies[0].hp == 27 and battle.stat(1) == 16, "Event damage reduction and shrine strength apply in battle")
 	route.finish_fight(["golem"])
@@ -960,7 +1025,7 @@ func _systems() -> void:
 	Route.erase_save()
 
 	# Bonus round.
-	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	battle = Battle.new(["golem"], [Battle.character(0, 3)], 3, 3)
 	battle.enemies[0].charge = -9999.0
 	for y in Board.PLAYABLE:
 		for x in Board.COLS:
@@ -984,7 +1049,7 @@ func _systems() -> void:
 	check(battle.squish_time > 0.8, "Squish time accumulates while pressed against the ceiling")
 
 	# Garbage already on the board that the rising stack pushes into the top row squishes too.
-	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	battle = Battle.new(["golem"], [Battle.character(0, 3)], 3, 3)
 	battle.enemies[0].charge = -9999.0
 	battle.board.garbage.clear()
 	for y in Board.PLAYABLE:
@@ -1015,7 +1080,7 @@ func _systems() -> void:
 	check(Game._squash_top(garbage_rect, 0.0) == garbage_rect, "No squash when the stack is not pressed against the ceiling")
 
 	# Garbage hanging or falling in from the top is not pressed against the ceiling (Armadillo's Curl).
-	battle = Battle.new(["armadillo"], [Battle.character(0, 2)], 2, 3)
+	battle = Battle.new(["armadillo"], [Battle.character(0, 3)], 3, 3)
 	var curl_hp: int = battle.party[0].hp
 	battle.enemies[0].charge = battle.enemies[0].attack[1] - 0.02
 	var spawned := false
@@ -1031,7 +1096,7 @@ func _systems() -> void:
 				landed_at = i
 	check(spawned and not spawn_squish and battle.squish_time == 0.0 and battle.party[0].hp == curl_hp, "Curl's garbage spawning at the top never squishes or flashes ceiling pressure")
 	check(landed_at > 0 and battle.enemies[0].armor_until > battle.time, "Curl's garbage keeps dropping and lands while the Armadillo gains armor")
-	battle = Battle.new(["golem"], [Battle.character(0, 2)], 2, 3)
+	battle = Battle.new(["golem"], [Battle.character(0, 3)], 3, 3)
 	battle.enemies[0].charge = -9999.0
 	battle.board.garbage.clear()
 	for y in Board.PLAYABLE:
@@ -1055,7 +1120,7 @@ func _systems() -> void:
 			falling_squish = falling_squish or battle.squished()
 	check(fell and not falling_squish and overflow_piece.overflow == 0 and not battle.squished(), "Overflowing garbage does not squish while it falls into view")
 
-	battle = Battle.new([], [Battle.character(0, 2)], 2, 3, 1.0, {"bonus": ["wolf", "trex"]})
+	battle = Battle.new([], [Battle.character(0, 3)], 3, 3, 1.0, {"bonus": ["wolf", "trex"]})
 	check(battle.bonus_total == 14.0 and battle.living().is_empty() and battle.board.queued.size() == 2, "Bonus round places trophies and sets 7s per foe")
 	check(battle.board.queued[1].width == 8 and battle.board.queued[1].height == 3, "T-Rex trophy is 8x3 garbage")
 	check(battle.board.queued.map(func(entry: Dictionary) -> String: return entry.source) == ["wolf", "trex"], "Bonus trophies show the defeated enemy's symbol")

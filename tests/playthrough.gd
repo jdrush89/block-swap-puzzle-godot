@@ -89,7 +89,7 @@ func _run() -> void:
 	game.set_process(false)
 	_check(game.scene == "title", "Boots to title")
 	await _shot("01-title.png")
-	game.difficulty = 0
+	game.difficulty = 1
 	_key(KEY_ENTER)
 	_check(game.scene == "map", "New Game goes straight to the route")
 	var saved := Route.restore()
@@ -232,11 +232,11 @@ func _run() -> void:
 		await _shot("07-gear.png")
 		game.paused = false
 
-	game.difficulty = 2
+	game.difficulty = 3
 	game.practice = true
 	game.practice_warrior = true
-	game.route = Route.new(7, 2)
-	game.route.party.append(Battle.character(1, 2))
+	game.route = Route.new(7, 3)
+	game.route.party.append(Battle.character(1, 3))
 	game._start_battle("loki", 58)
 	var warrior_hint := game.battle.board.match_hint()
 	_check(warrior_hint.x >= 0, "Warrior fixture has a legal match")
@@ -334,7 +334,7 @@ func _run() -> void:
 	_check(previous != game.battle and is_equal_approx(game.battle.time, 1.0), "Replacing a fight discards its pending state")
 
 	game.practice = false
-	game.route = Route.new(11, 2)
+	game.route = Route.new(11, 3)
 	game.route.recruit()
 	game.route.gold = 400
 	game.node = {"kind": "Shop", "region": 0, "pack": []}
