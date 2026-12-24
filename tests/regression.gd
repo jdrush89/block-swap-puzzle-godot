@@ -915,6 +915,17 @@ func _stone_crack() -> void:
 	check(game.shards.is_empty(), "Stone shards expire after their short break-away")
 	var tile: Rect2 = game.stone_rect(game.BOARD_POS, Vector2i(2, 5))
 	check(tile.size.x == game.TILE - 4 and not tile.intersects(game.stone_rect(game.BOARD_POS, Vector2i(3, 5))), "Stone tiles are separate per cell with a visible seam")
+	var Game = load("res://game.gd")
+	var full := Rect2(Game.BOARD_POS + Vector2(Game.TILE, Game.TILE * 4), Vector2(3, 2) * Game.TILE - Vector2(4, 4))
+	var seams: Array = Game.garbage_seams(full, Vector2i(3, 2), full)
+	var gaps_ok := seams.size() == 3
+	for k in 2:
+		var x: float = seams[k][0].x
+		gaps_ok = gaps_ok and is_equal_approx(x, game.stone_rect(game.BOARD_POS, Vector2i(1 + k, 4)).end.x + 2.0) and is_equal_approx(x + 2.0, game.stone_rect(game.BOARD_POS, Vector2i(2 + k, 4)).position.x)
+	gaps_ok = gaps_ok and is_equal_approx(seams[2][0].y, game.stone_rect(game.BOARD_POS, Vector2i(1, 4)).end.y + 2.0)
+	check(gaps_ok, "A flashing 3x2 piece shows 2 vertical and 1 horizontal seam, centred in the gaps between its blocks")
+	var clipped := Rect2(full.position + Vector2(0, Game.TILE), full.size - Vector2(0, Game.TILE))
+	check(Game.garbage_seams(full, Vector2i(3, 2), clipped).size() == 2 and Game.garbage_seams(full, Vector2i(1, 1), full).is_empty(), "Seams outside the visible part are skipped, and a 1x1 piece has none")
 	game.free()
 
 
