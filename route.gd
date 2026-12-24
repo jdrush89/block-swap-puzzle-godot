@@ -12,7 +12,7 @@ const BANDS := [Vector2i(2, 5), Vector2i(5, 10), Vector2i(11, 15), Vector2i(16, 
 
 static var save_path := SAVE
 
-const SAVE_VERSION := 4 # 4: five difficulty tiers (v3 indices shift up by one)
+const SAVE_VERSION := 5 # 4: five difficulty tiers (v3 indices shift up by one); 5: XP curve starts at 20
 var difficulty := Data.DEFAULT_DIFFICULTY
 var seed_value := 0
 var order := []
@@ -183,8 +183,20 @@ func finish(index: int) -> void:
 	attempts = 0
 
 
+# XP from level n to n+1: 20, rising 20% per level, rounded to the nearest point (20, 24, 29, 35, 41, 50...).
 static func xp_needed(level: int) -> int:
+	return roundi(20.0 * pow(1.2, level - 1))
+
+
+# The curve before save version 5, used only to migrate old saves.
+static func old_xp_needed(level: int) -> int:
 	return floori(100.0 * pow(1.2, level - 1))
+
+
+# Keeps the hero's level and the same fraction of the way to the next one.
+static func migrate_xp(level: int, xp: int) -> int:
+	var fraction := clampf(float(xp) / old_xp_needed(level), 0.0, 1.0)
+	return mini(floori(fraction * xp_needed(level)), xp_needed(level) - 1)
 
 
 func award(experience: int) -> Array:
@@ -457,11 +469,16 @@ static func restore() -> RefCounted:
 	if file == null:
 		return null
 	var saved: Variant = file.get_var(false)
-	if not saved is Dictionary or saved.get("version") not in [3, SAVE_VERSION] or not saved.get("party") is Array:
+	if not saved is Dictionary or saved.get("version") not in [3, 4, SAVE_VERSION] or not saved.get("party") is Array:
 		return null
 	if saved.version == 3 and saved.get("difficulty") is int:
 		# Version 3 had four tiers; each moved up one when Very Easy was added in front.
 		saved.difficulty += 1
+		saved.version = 4
+	if saved.version == 4:
+		for hero: Variant in saved.party:
+			if hero is Dictionary and hero.get("level") is int and hero.get("xp") is int and hero.level >= 1:
+				hero.xp = migrate_xp(hero.level, hero.xp)
 		saved.version = SAVE_VERSION
 	for field in ["difficulty", "seed", "column", "lane", "gold"]:
 		if not saved.get(field) is int:
