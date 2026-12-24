@@ -241,6 +241,16 @@ func _run() -> void:
 	await _shot("06b-spell-effects.png")
 	_tick(90)
 	_check(game.effects.is_empty(), "Spell use effects finish and clear")
+	game._start_battle("wolf", 77)
+	var wolf: Dictionary = game.battle.enemies[0]
+	wolf.attack = Data.ENEMIES.wolf[6][1]
+	wolf.charge = wolf.attack[1] - Battle.STEP
+	game.battle.effects["Leaf Shield"] = game.battle.time + 30.0
+	_tick(20)
+	_check(game.move_effects.size() == 1 and game.move_effects[0].style == "leap", "Wolf Lunge plays its leap over the board")
+	await _shot("06c-wolf-lunge.png")
+	_tick(70)
+	_check(game.move_effects.is_empty(), "Enemy move animations finish and clear")
 	game._start_battle("golem", 61)
 	var board: RefCounted = game.battle.board
 	board.add_garbage(4, 1, "normal", "wolf")

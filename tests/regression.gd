@@ -279,6 +279,57 @@ func _map_routes() -> void:
 	check(tidy == seeds, "Map labels never overlap a node or another label (%d/%d seeds)" % [tidy, seeds])
 
 
+func _move_fx() -> void:
+	var Fx = load("res://enemy_fx.gd")
+	var Game = load("res://game.gd")
+	var missing := []
+	var count := 0
+	for id: String in Data.ENEMIES:
+		for attack: Array in Data.ENEMIES[id][6]:
+			count += 1
+			var spec: Array = Fx.move(id, attack[0])
+			if spec.is_empty() or spec[0] not in Fx.STYLES:
+				missing.append("%s/%s" % [id, attack[0]])
+	check(Data.ENEMIES.size() == 35 and count == 67 and missing.is_empty(), "All 67 moves of the 35 enemies have a themed animation %s" % [missing])
+	var statuses := []
+	var source := FileAccess.get_file_as_string("res://battle.gd")
+	var pattern := RegEx.create_from_string("_(?:status|debuff)\\(\"([^\"]+)\"")
+	for found in pattern.search_all(source):
+		statuses.append(found.get_string(1))
+	for gear: String in Data.EQUIPMENT:
+		if Data.EQUIPMENT[gear].has("active"):
+			statuses.append(Data.EQUIPMENT[gear].active.name)
+	var unanimated := statuses.filter(func(name: String) -> bool: return Fx.LASTING.get(name, "") not in Fx.LOOKS)
+	check(statuses.size() >= 15 and unanimated.is_empty(), "Every timed status has a lasting animation %s" % [unanimated])
+
+	var battle := Battle.new(["wolf", "bat"], [Battle.character(0, 2)], 2, 5)
+	var moves := []
+	battle.enemy_moved.connect(func(focus: int, total: int, enemy_id: String, move: String) -> void: moves.append([focus, total, enemy_id, move]))
+	var wolf: Dictionary = battle.enemies[0]
+	wolf.attack = Data.ENEMIES.wolf[6][0]
+	wolf.charge = wolf.attack[1] - Battle.STEP * 0.5
+	battle.enemies[1].charge = -999.0
+	var hp: int = battle.party[0].hp
+	battle.advance(false, false)
+	check(moves == [[0, 2, "wolf", "Bite"]] and battle.party[0].hp == hp - 2, "Wolf Bite reports its move for the animation and still deals its damage")
+	var game = Game.new()
+	game.battle = battle
+	battle.effects["Leaf Shield"] = battle.time + 0.5
+	check(game.lasting_looks().map(func(entry: Array) -> String: return entry[0]) == ["leaves"], "Leaf Shield's orbiting leaves show while it is active")
+	battle.time += 0.6
+	check(game.lasting_looks().is_empty(), "Lasting animations end when their effect ends")
+	battle.bind = 2
+	battle.webs = 1
+	check(game.lasting_looks().map(func(entry: Array) -> String: return entry[0]) == ["bound", "webbed"], "Bind and webs show a lasting animation")
+	game.free()
+	var armadillo := Battle.new(["armadillo"], [Battle.character(0, 2)], 2, 5)
+	var curled: Dictionary = armadillo.enemies[0]
+	curled.attack = Data.ENEMIES.armadillo[6][0]
+	curled.charge = curled.attack[1]
+	armadillo.advance(false, false)
+	check(Game.enemy_looks(curled, armadillo.time) == ["armor"] and Game.enemy_looks(curled, armadillo.time + 21.0).is_empty(), "Curl armor animates around the Armadillo until it wears off")
+
+
 func _ability_fx() -> void:
 	var Fx = load("res://ability_fx.gd")
 	var Game = load("res://game.gd")
@@ -358,6 +409,7 @@ func _landing_shake() -> void:
 
 func _physics() -> void:
 	_ability_fx()
+	_move_fx()
 	_incoming_garbage()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
