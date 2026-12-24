@@ -1342,7 +1342,11 @@ func _draw_board(glyphs: Array) -> void:
 			if piece.has("converting"):
 				var flash: float = 0.6 if reduce_motion else 0.35 + 0.35 * sin(duration * 30.0)
 				fill = fill.lerp(Color.WHITE, flash if piece.converting.index == 0 else 0.12)
-			art.box(rect, fill, 7, color.lightened(0.25), 2)
+			# Clearing garbage drops its outline so it reads as blocks being revealed.
+			if piece.has("converting"):
+				art.box(rect, fill, 7)
+			else:
+				art.box(rect, fill, 7, color.lightened(0.25), 2)
 			var mark_rect := rect
 			if p.y == 0 and squish > 0.0 and hidden == 0 and board._settled(board.grid[p.y][p.x]):
 				# Pressed top row: a squashed band (with a crease on taller pieces), like the blocks beside it.
