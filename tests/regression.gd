@@ -432,6 +432,66 @@ func _esc_pause() -> void:
 	Route.save_path = Route.SAVE
 
 
+# Items already offered as rewards come back at a tenth of the weight, never twice in one set,
+# and the memory survives a save.
+func _reward_repeats() -> void:
+	var route := Route.new(21, 3)
+	var commons := route._equipment_pool("common", [])
+	var half := commons.slice(0, commons.size() / 2)
+	route.offered = half.duplicate()
+	var hits := 0
+	var trials := 4000
+	for i in trials:
+		if half.has(route._pick_equipment("common", [])):
+			hits += 1
+	var n := float(half.size())
+	var expected := Route.REPEAT_WEIGHT * n / (Route.REPEAT_WEIGHT * n + commons.size() - n)
+	var rate := float(hits) / trials
+	check(absf(rate - expected) < 0.03, "Offered items roll at ~10%% weight: %.3f vs %.3f" % [rate, expected])
+	route.offered = commons.duplicate()
+	check(commons.has(route._pick_equipment("common", [])), "A fully offered pool can still repeat")
+	var shop_hits := 0
+	route.offered = half.duplicate()
+	for i in 500:
+		for id: String in route.shop_stock():
+			if half.has(id):
+				shop_hits += 1
+	check(route.offered.size() == half.size(), "Shop stock doesn't mark items as offered")
+	check(shop_hits < 500 * 3 * 0.5 * 0.4, "Shops also down-weight offered items: %d" % shop_hits)
+	route.offered = []
+	var duplicates := 0
+	var unmarked := 0
+	for i in 300:
+		var picks := route.roll_equipment(10)
+		var unique := {}
+		for id: String in picks:
+			unique[id] = true
+			if not route.offered.has(id):
+				unmarked += 1
+		if unique.size() != picks.size():
+			duplicates += 1
+	check(duplicates == 0 and unmarked == 0, "Reward sets never repeat an item and every pick is remembered (%d, %d)" % [duplicates, unmarked])
+	var first := Route.new(22, 3).roll_equipment(0)
+	var weighted := Route.new(23, 3)
+	var plain := Route.new(24, 3)
+	var again := [0, 0]
+	for i in 400:
+		weighted.offered = first.duplicate()
+		plain.offered = []
+		for id: String in weighted.roll_equipment(0):
+			again[0] += 1 if first.has(id) else 0
+		for id: String in plain.roll_equipment(0):
+			again[1] += 1 if first.has(id) else 0
+	check(again[0] * 3 < again[1], "A just-offered set rarely shows up again: %d vs %d repeats unweighted" % again)
+	Route.save_path = "user://regression-offered.save"
+	route.offered = [commons[0], "nope"]
+	check(route.store() == OK, "Store a route with offered items")
+	var loaded: Route = Route.restore()
+	check(loaded != null and loaded.offered == [commons[0]], "Offered items persist and unknown ids are dropped: %s" % [loaded.offered if loaded else null])
+	Route.erase_save()
+	Route.save_path = Route.SAVE
+
+
 func _armor_minimum() -> void:
 	var moves: Array = Data.ENEMIES.armadillo[6]
 	var battle := Battle.new(["armadillo"], [Battle.character(0, 3)], 3, 9)
@@ -1551,6 +1611,7 @@ func _physics() -> void:
 	_chomp_zone()
 	_armor_minimum()
 	_esc_pause()
+	_reward_repeats()
 	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()

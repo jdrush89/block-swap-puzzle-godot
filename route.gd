@@ -26,6 +26,8 @@ var potion_chance := 0.4
 var shrines: Array = []
 var events: Array = []
 var defeated: Array = []
+# Every equipment id offered as a battle reward this run; repeats are rolled at REPEAT_WEIGHT.
+var offered: Array = []
 # A won fight's unresolved victory screen (summary, reward steps, XP bars), saved so quitting keeps it.
 var pending: Dictionary = {}
 var attempts := 0
@@ -306,22 +308,46 @@ func _equipment_pool(rarity: String, exclude: Array) -> Array:
 	return pool
 
 
+# Items already offered as rewards keep a small chance, so a thin pool can still repeat one.
+const REPEAT_WEIGHT := 0.1
+
+
+func item_weight(id: String) -> float:
+	return REPEAT_WEIGHT if offered.has(id) else 1.0
+
+
+func _weighted_pick(pool: Array) -> String:
+	var total := 0.0
+	for id: String in pool:
+		total += item_weight(id)
+	var roll := rng.randf() * total
+	for id: String in pool:
+		roll -= item_weight(id)
+		if roll < 0.0:
+			return id
+	return pool.back()
+
+
 func _pick_equipment(rarity: String, exclude: Array) -> String:
 	var index: int = Data.RARITIES.find(rarity)
 	while index >= 0:
 		var pool := _equipment_pool(Data.RARITIES[index], exclude)
 		if not pool.is_empty():
-			return pool[rng.randi_range(0, pool.size() - 1)]
+			return _weighted_pick(pool)
 		index -= 1
 	return ""
 
 
+# Three distinct reward choices; each is remembered as offered for the rest of the run.
 func roll_equipment(enemy_difficulty: int) -> Array:
 	var picks := []
 	for i in 3:
 		var id := _pick_equipment(roll_rarity(enemy_difficulty), picks)
 		if id != "":
 			picks.append(id)
+	for id: String in picks:
+		if not offered.has(id):
+			offered.append(id)
 	return picks
 
 
@@ -343,7 +369,7 @@ func shop_stock() -> Array:
 	for rarity: String in ["common", "common", "common", "uncommon", "rare"]:
 		var pool := _equipment_pool(rarity, stock)
 		if not pool.is_empty():
-			stock.append(pool[rng.randi_range(0, pool.size() - 1)])
+			stock.append(_weighted_pick(pool))
 	var commons := []
 	for id: String in Data.POTIONS:
 		if Data.POTIONS[id][1] == "common":
@@ -453,7 +479,7 @@ func store() -> Error:
 		return FileAccess.get_open_error()
 	file.store_var({
 		"version": SAVE_VERSION, "difficulty": difficulty, "seed": seed_value, "column": column, "lane": lane, "gold": gold, "party": party,
-		"potions": potions, "potion_chance": potion_chance, "shrines": shrines, "events": events, "defeated": defeated, "pending": pending,
+		"potions": potions, "potion_chance": potion_chance, "shrines": shrines, "events": events, "defeated": defeated, "pending": pending, "offered": offered,
 	})
 	var error := file.get_error()
 	file.close()
@@ -518,6 +544,7 @@ static func restore() -> RefCounted:
 	route.shrines = saved.shrines
 	route.events = saved.events
 	route.defeated = saved.defeated
+	route.offered = saved.get("offered", []).filter(func(id: Variant) -> bool: return Data.EQUIPMENT.has(id)) if saved.get("offered") is Array else []
 	route.pending = saved.get("pending", {}) if _valid_pending(saved.get("pending"), route.party.size()) else {}
 	return route
 
