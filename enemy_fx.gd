@@ -43,6 +43,15 @@ const MOVES := {
 	"mantis": {"Pincer": ["pinch", "#7fd36b"], "Drop": ["drop", "#7fd36b", "rock"]},
 	"hyena": {"Pounce": ["leap", "#e0c088", "beast"], "Crushing Bite": ["bite", "#f4f1e8"]},
 	"loki": {"Trick Block": ["lob", "#b46cff", "trick"], "Shadow Bolt": ["bolt", "#7a3cff"]},
+	"cactadillo": {"Needle Up": ["shell", "#9fdc6a"], "Thorn Volley": ["claw", "#9fdc6a", "stab"]},
+	"sun_sprite": {"Flutter": ["dust", "#ffd84a"], "Pixie Dust": ["dust", "#fff0a0"]},
+	"fishcrow": {"Peck Flurry": ["claw", "#9fc3ff", "stab"], "Sharpen Beak": ["aura", "#9fc3ff"]},
+	"troll": {"Club": ["roll", "#8a7a5a"], "Bonk": ["smash", "#7d8a5a"]},
+	"owl_man": {"Talon Flurry": ["claw", "#d8bf94", "claws"], "Pellet Drop": ["drop", "#a8957a", "rock"]},
+	"bomb": {"Blast": ["roll", "#4a4a5c"], "Fuse Spark": ["bolt", "#ff7a2f"], "Self-Destruct": ["flames", "#ff5a2a"]},
+	"goblin_wizard": {"Hex Bolt": ["bolt", "#a35cff"], "Silence": ["hex", "#c4a0ff"]},
+	"carnivorous_plant": {"Consume": ["aura", "#7fd36b"], "Vine Lash": ["coil", "#5fae4a"]},
+	"fly": {"Buzz": ["bite", "#c9e86a"]},
 }
 const STYLES := ["bite", "claw", "leap", "drop", "drip", "drain", "shell", "roll", "hex", "shade", "lob",
 	"smash", "summon", "rise", "flames", "breath", "web", "pinch", "aura", "bolt", "sweep", "jaws", "stomp",
@@ -59,17 +68,17 @@ const LASTING := {
 	"Slow": "clocks", "Time potion": "clocks", "Energize": "sparks", "Riposte": "blades",
 	"Armor potion": "guard", "Leap": "afterimage", "Quickening": "arrows", "Burning": "burn",
 	"Searing burn": "burn", "Venom": "venom", "Garbage burn": "smoulder", "Crushed": "crushed",
-	"Haste": "haste",
+	"Haste": "haste", "Pixie dust": "haste", "Stunned": "dazed", "Sealed": "sealed",
 }
 const LOOKS := ["leaves", "bubbles", "orb", "embers", "clocks", "sparks", "blades", "guard", "afterimage",
 	"arrows", "burn", "venom", "smoulder", "crushed", "haste", "bound", "webbed",
-	"armor", "barrier", "sun", "aflame", "stunned"]
+	"armor", "barrier", "sun", "aflame", "stunned", "dazed", "sealed", "enraged"]
 const TINTS := {
 	"leaves": "#3ddc71", "bubbles": "#4fb6ff", "orb": "#ffe14d", "embers": "#ff6a3a", "clocks": "#8fb7ff",
 	"sparks": "#ffd84a", "blades": "#f0d080", "guard": "#9fc3ff", "afterimage": "#c9d6ff", "arrows": "#7fe07f",
 	"burn": "#ff6a2a", "venom": "#8be04a", "smoulder": "#ff9a2a", "crushed": "#c9b8a0", "haste": "#ffcf5a",
 	"bound": "#d6b26a", "webbed": "#e8ecff", "armor": "#c9a27a", "barrier": "#8fd0ff", "sun": "#ffd84a",
-	"aflame": "#ff6a2a", "stunned": "#ffe14d",
+	"aflame": "#ff6a2a", "stunned": "#ffe14d", "dazed": "#ffe14d", "sealed": "#c4a0ff", "enraged": "#ff3a3a",
 }
 
 # Leaping silhouettes in a 100x50 box, facing right.
@@ -556,7 +565,20 @@ static func draw_lasting(cv: CanvasItem, look: String, t: float, hero: Vector2, 
 				cv.draw_arc(Vector2(hero.x, y), 54.0, PI * 0.08 + sin(t * 2.0) * 0.05, PI * 0.92, 18, col, 7.0, true)
 		"webbed":
 			_web(cv, hero, 56.0, Color(col, alpha * 0.7))
-		"armor", "barrier", "sun", "aflame", "stunned":
+		"dazed":
+			for k in 4:
+				var a := t * 3.2 + TAU * k / 4.0
+				cv.draw_colored_polygon(Fx._star(hero + Vector2(cos(a) * 34.0, -50.0 + sin(a) * 6.0), 7.0, 3.0, 5, t), col)
+		"sealed":
+			# Padlocked board: a pulsing frame with chain links across the corners.
+			var pulse := 0.6 + 0.4 * sin(t * 3.0)
+			cv.draw_rect(field.grow(4.0), Color(col, alpha * pulse), false, 3.0)
+			for corner: Vector2 in [field.position, Vector2(field.end.x, field.position.y), Vector2(field.position.x, field.end.y), field.end]:
+				var inward := (field.get_center() - corner).normalized()
+				for k in 3:
+					var c := corner + inward * (10.0 + k * 12.0)
+					cv.draw_arc(c, 5.0, 0.0, TAU, 12, Color(col, alpha * 0.85), 2.0, true)
+		"armor", "barrier", "sun", "aflame", "stunned", "enraged":
 			pass
 		_:
 			push_error("No drawing for lasting look %s" % look)
@@ -589,6 +611,13 @@ static func draw_enemy_state(cv: CanvasItem, look: String, rect: Rect2, t: float
 		"aflame":
 			for k in 3:
 				_flame(cv, rect.end - Vector2(14.0 + k * 16.0, 4.0), 5.0, 12.0 + 4.0 * sin(t * 8.0 + k), col, t, k)
+		"enraged":
+			var pulse := 0.5 + 0.5 * sin(t * 6.0)
+			cv.draw_arc(c, r + 5.0 + pulse * 3.0, 0.0, TAU, 32, Color(col, col.a * (0.45 + 0.4 * pulse)), 4.0, true)
+			for k in 4:
+				var a := TAU * k / 4.0 + PI / 4.0
+				var p := c + Vector2.from_angle(a) * (r + 2.0)
+				cv.draw_line(p, p + Vector2.from_angle(a) * (7.0 + pulse * 4.0), col, 3.0, true)
 		"stunned":
 			for k in 3:
 				var a := t * 3.0 + TAU * k / 3.0

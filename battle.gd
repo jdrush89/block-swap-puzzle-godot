@@ -318,7 +318,9 @@ func current_armor() -> int:
 func _spawn(id: String, hp := -1) -> void:
 	var definition: Array = Data.ENEMIES[id]
 	var health: int = hp if hp > 0 else definition[1]
-	var enemy := {"id": id, "hp": health, "max_hp": health, "charge": 0.0, "strength": 0, "armor": 0, "armor_until": 0.0, "stun": 0.0, "hurt": 0.0, "revived": false, "summoned": 0, "matches": 0, "barrier": [], "bonus": 0, "burn": 0.0}
+	var enemy := {"id": id, "hp": health, "max_hp": health, "charge": 0.0, "strength": 0, "armor": 0, "armor_until": 0.0, "stun": 0.0, "hurt": 0.0, "revived": false, "summoned": 0, "matches": 0, "barrier": [], "bonus": 0, "burn": 0.0,
+		"thorns": Data.THORNS_START.get(id, 0), "hits": 0, "rage": 0.0, "fuse": Data.BOMB_FUSE if id == "bomb" else 0.0,
+		"flies": Data.FLY_SPAWN if id == "carnivorous_plant" else 0.0}
 	_choose_attack(enemy)
 	enemies.append(enemy)
 
@@ -332,6 +334,11 @@ func _choose_attack(enemy: Dictionary, different := false) -> void:
 	# The Armadillo doesn't curl up again while its armor is still up, so it can't stay armored forever.
 	if enemy.id == "armadillo" and armored(enemy):
 		attacks = attacks.filter(func(move: Array) -> bool: return move[2] != "curl")
+	# Thorn Volley needs 2+ thorns and Consume needs a fly to eat; otherwise the other move is used.
+	if enemy.get("thorns", 0) < 2:
+		attacks = attacks.filter(func(move: Array) -> bool: return move[2] != "thorn_volley")
+	if flies_alive() == 0:
+		attacks = attacks.filter(func(move: Array) -> bool: return move[2] != "consume")
 	if different and attacks.size() > 1:
 		attacks = attacks.filter(func(move: Array) -> bool: return move != enemy.attack)
 	enemy.attack = attacks[rng.randi_range(0, attacks.size() - 1)]
@@ -342,6 +349,36 @@ func _choose_attack(enemy: Dictionary, different := false) -> void:
 
 func living() -> Array:
 	return enemies.filter(func(enemy: Dictionary) -> bool: return enemy.hp > 0)
+
+
+func flies_alive() -> int:
+	return living().filter(func(enemy: Dictionary) -> bool: return enemy.id == "fly").size()
+
+
+func enraged(enemy: Dictionary) -> bool:
+	return enemy.get("rage", 0.0) > time
+
+
+# Smallest run that clears: 4 while fiery confusion garbage is down or a Goblin Wizard lives, and none
+# at all while the Goblin Wizard's Silence holds. Cleanse lifts all of these.
+func min_match() -> int:
+	if has_effect("Cleanse"):
+		return 3
+	if has_effect("Sealed"):
+		return 99
+	var confusion := board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "confusion")
+	var wizard := living().any(func(enemy: Dictionary) -> bool: return enemy.id == "goblin_wizard")
+	return 4 if confusion or wizard else 3
+
+
+# The Troll's Bonk stuns the hero: no swapping or moving the cursor until it wears off.
+func stunned() -> bool:
+	return has_effect("Stunned")
+
+
+func move_cursor(delta: Vector2i) -> void:
+	if not stunned():
+		board.move(delta)
 
 
 # Spells and skills that hit one chosen enemy; everything else hits all enemies, the board or the hero.
@@ -658,7 +695,8 @@ func _player_damage(amount: int, magic := false, attacker := {}) -> void:
 		strike(attacker, counter + thorns + reflect, 2 if reflect > 0 and counter == 0 and thorns == 0 else -1)
 
 
-func strike(enemy: Dictionary, amount: int, element := -1) -> void:
+# direct is false for damage over time (burning), which doesn't trigger on-hit reactions like thorns.
+func strike(enemy: Dictionary, amount: int, element := -1, direct := true) -> void:
 	if enemy.hp <= 0 or amount <= 0:
 		return
 	amount = floori(amount * damage_mult)
@@ -674,7 +712,23 @@ func strike(enemy: Dictionary, amount: int, element := -1) -> void:
 	var before: int = enemy.hp
 	enemy.hp = maxi(0, enemy.hp - amount)
 	enemy.hurt = time + 0.35
+	if direct and enemy.get("thorns", 0) > 0:
+		_player_damage(enemy.thorns)
 	match enemy.id:
+		"troll":
+			if enemy.hp > 0:
+				enemy.rage = time + Data.TROLL_RAGE
+		"owl_man":
+			enemy.hits += 1
+			if enemy.hp > 0 and enemy.hits % Data.OWL_STUN_HITS == 0:
+				enemy.stun = maxf(enemy.stun, time + Data.OWL_STUN)
+				enemy.charge = 0.0
+				_tell("The Owl Man is stunned!")
+		"carnivorous_plant":
+			if enemy.hp == 0:
+				for fly: Dictionary in living():
+					if fly.id == "fly":
+						fly.hp = 0
 		"hyena":
 			enemy.charge = 0.0
 		"magma_snake":
@@ -737,6 +791,7 @@ static func intent(enemy_id: String, attack: Array, strength := 0, bonus := 0) -
 	var magic := false
 	var garbage: Array = []
 	var effects: Array = []
+	var times := 1
 	match attack[2]:
 		"magic":
 			magic = true
@@ -759,7 +814,7 @@ static func intent(enemy_id: String, attack: Array, strength := 0, bonus := 0) -
 			garbage.append(garbage_shape("normal", 1))
 		"giant_stomp":
 			conditional = true
-			effects.append("Crush")
+			effects.append("Slam")
 		"curse":
 			effects.append("Curse")
 		"bomb":
@@ -829,7 +884,35 @@ static func intent(enemy_id: String, attack: Array, strength := 0, bonus := 0) -
 			effects.append("Haste")
 		"burn":
 			effects.append("Burn")
-	return {"damage": damage + strength + bonus if hits else 0, "magic": magic, "up_to": conditional and hits, "garbage": garbage, "effects": effects}
+		"thorn_up":
+			garbage.append(garbage_shape())
+			effects.append("Thorns")
+		"thorn_volley":
+			# One damage per thorn; enemy_intent fills in the real count (it's only used with 2+).
+			hits = true
+			damage = 2
+		"sun_flutter":
+			garbage.append({"width": 2, "height": 1, "kind": "sun", "count": 2})
+		"sun_pixie":
+			effects.append("Haste")
+		"flurry":
+			times = maxi(1, parameter)
+		"bonk":
+			garbage.append(garbage_shape("normal", parameter))
+			effects.append("Stun")
+		"pellets":
+			garbage.append({"width": 3, "height": 1, "kind": "normal", "count": 3})
+		"hex_bolt":
+			magic = true
+			garbage.append({"width": Board.COLS, "height": 1, "kind": "normal", "count": parameter})
+		"seal":
+			effects.append("Seal")
+		"consume":
+			effects.append("Strength")
+		"vine_lash":
+			times = maxi(1, parameter)
+			garbage.append({"width": Board.COLS, "height": 1, "kind": "normal", "count": 2})
+	return {"damage": damage + strength + bonus if hits else 0, "times": times, "magic": magic, "up_to": conditional and hits, "garbage": garbage, "effects": effects}
 
 
 # Intent for a living enemy, with board-dependent values filled in from the current board.
@@ -852,6 +935,12 @@ func enemy_intent(enemy: Dictionary) -> Dictionary:
 	if enemy.attack[2] == "elemental_blast":
 		info.damage = _count_color(enemy.marker)
 		info.up_to = false
+	if enemy.attack[2] == "thorn_volley":
+		info.damage = enemy.thorns + enemy.strength + enemy.bonus
+	if enemy.attack[2] == "consume":
+		info.strength_gain = flies_alive()
+	if enraged(enemy):
+		info.damage *= 2
 	return info
 
 
@@ -861,6 +950,7 @@ func _attack(enemy: Dictionary) -> void:
 	var parameter: int = attack[4] if attack.size() > 4 else 0
 	var magic := false
 	var hits := damage > 0
+	var times := 1
 	board.attacker = enemy.id
 	var alive := living()
 	enemy_moved.emit(alive.find(enemy), alive.size(), enemy.id, attack[0])
@@ -890,8 +980,7 @@ func _attack(enemy: Dictionary) -> void:
 		"giant_stomp":
 			hits = not board.top_occupied()
 			if hits:
-				board.rise = 0.0
-				_status("Crushed", 2.0)
+				board.slam()
 			else:
 				strike(enemy, 5)
 		"curse":
@@ -988,13 +1077,83 @@ func _attack(enemy: Dictionary) -> void:
 			_debuff("Burning", 3600.0 if enemy.id == "fire_ant" else 18.0)
 		"pincer":
 			hits = not board.destroy_top_color(2)
+		"thorn_up":
+			enemy.thorns += 1
+			_garbage()
+		"thorn_volley":
+			damage = enemy.thorns
+			hits = damage > 0
+			enemy.thorns = 0
+		"sun_flutter":
+			for i in 2:
+				board.add_garbage(2, 1, "sun")
+		"sun_pixie":
+			_debuff("Pixie dust", Data.PIXIE_TIME)
+		"flurry":
+			times = maxi(1, parameter)
+		"bonk":
+			_garbage("normal", parameter)
+			_debuff("Stunned", Data.PLAYER_STUN)
+		"pellets":
+			for i in 3:
+				board.add_garbage(3, 1)
+		"hex_bolt":
+			magic = true
+			for i in parameter:
+				_garbage("normal", 1)
+		"seal":
+			_debuff("Sealed", Data.SEAL_TIME)
+		"consume":
+			var eaten := 0
+			for fly: Dictionary in living():
+				if fly.id == "fly":
+					fly.hp = 0
+					eaten += 1
+			enemy.strength += eaten
+			if eaten > 0:
+				_tell("The plant ate %d %s!" % [eaten, "fly" if eaten == 1 else "flies"])
+		"vine_lash":
+			times = maxi(1, parameter)
+			for i in 2:
+				_garbage("normal", 1)
 		_:
 			push_error("Missing enemy attack: %s" % attack[2])
 	if hits:
-		_player_damage(damage + enemy.strength + enemy.bonus, magic, enemy)
+		var total: int = (damage + enemy.strength + enemy.bonus) * (2 if enraged(enemy) else 1)
+		for i in times:
+			if not result.is_empty():
+				break
+			_player_damage(total, magic, enemy)
 		enemy.bonus = 0
 	if enemy.hp > 0:
 		_choose_attack(enemy, attack[2] in ["garbage_burn", "bull_charge", "block_sun", "pinch", "sun_charge"])
+
+
+# Passive timers: the Bomb's self-destruct fuse and the Carnivorous Plant's flies. They run in real time
+# on every difficulty, slow down with Slow and Time potions, and keep running while the enemy is stunned.
+func _enemy_timers(speed: float) -> void:
+	for enemy: Dictionary in living():
+		if not result.is_empty():
+			return
+		if enemy.id == "bomb":
+			enemy.fuse -= STEP * speed
+			if enemy.fuse <= 0.0:
+				enemy.fuse = 0.0
+				var alive := living()
+				enemy_moved.emit(alive.find(enemy), alive.size(), enemy.id, "Self-Destruct")
+				_tell("The Bomb self-destructed!")
+				enemy.hp = 0
+				_player_damage(Data.BOMB_BLAST, true)
+				pick_target(target)
+		elif enemy.id == "carnivorous_plant":
+			enemy.flies -= STEP * speed
+			if enemy.flies <= 0.0:
+				enemy.flies += Data.FLY_SPAWN
+				var room := Data.MAX_ENEMIES - living().size()
+				for i in mini(Data.FLY_COUNT, room):
+					_spawn("fly")
+				if room > 0:
+					_tell("Flies swarm to the plant!")
 
 
 func _count_color(color: int) -> int:
@@ -1256,7 +1415,7 @@ func swap() -> bool:
 						covered = true
 						break
 				spines = spines or not covered
-	if not board.swap():
+	if stunned() or not board.swap():
 		return false
 	if spines:
 		_player_damage(2, true)
@@ -1313,10 +1472,10 @@ func advance(fast: bool, switching: bool) -> void:
 			result = "bonus"
 		return
 	var speed: float = Data.SPEED_SCALE[difficulty] * slow_factor()
-	var rise_speed := FAST_RISE if fast_locked else RISE_SPEED * speed * (1.6 if has_effect("Haste") else 1.0)
+	var rise_speed := FAST_RISE if fast_locked else RISE_SPEED * speed * (1.6 if has_effect("Haste") else 1.0) * (Data.PIXIE_RISE if has_effect("Pixie dust") else 1.0)
 	if has_effect("Crushed"):
 		rise_speed = 0.0
-	board.minimum = 4 if not has_effect("Cleanse") and board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "confusion") else 3
+	board.minimum = min_match()
 	board.advance(STEP, rise_speed)
 	_check_victory()
 	if not result.is_empty():
@@ -1345,7 +1504,8 @@ func advance(fast: bool, switching: bool) -> void:
 				resources[0][i] = maxi(0, resources[0][i] - 1)
 		for enemy: Dictionary in living():
 			if enemy.burn > time:
-				strike(enemy, 1, -1)
+				strike(enemy, 1, -1, false)
+	_enemy_timers(slow_factor())
 	for enemy: Dictionary in living():
 		if not result.is_empty():
 			break

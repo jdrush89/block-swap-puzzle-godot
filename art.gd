@@ -1,6 +1,12 @@
 extends RefCounted
 
+const Symbols = preload("res://symbols.gd")
 const INK := Color("#e9e9fa")
+# Enemies without painted art whose portrait shows their garbage symbol ("symbol:<id>"), in this colour.
+const SYMBOL_TINTS := {
+	"cactadillo": "#8fd46a", "sun_sprite": "#ffd23f", "fishcrow": "#7fb4ff", "troll": "#9bb36a",
+	"owl_man": "#d8b48a", "bomb": "#8a8aa8", "goblin_wizard": "#b77cff", "carnivorous_plant": "#5fd07a", "fly": "#c9d0a0",
+}
 const MUTED := Color("#9999b4")
 const ACCENT := Color("#a48cff")
 const PANEL := Color("#141425")
@@ -208,6 +214,14 @@ func portrait(rect: Rect2, art_id: String, label: String, tint: Color, pose := "
 				points.append(p)
 				uv.append(Vector2.ONE * 0.5 + ((p - inner.position) / inner.size - Vector2.ONE * 0.5) * square / image_size)
 		canvas.draw_polygon(points, PackedColorArray([Color.WHITE]), uv, image)
+	elif art_id.begins_with("symbol:"):
+		var id := art_id.trim_prefix("symbol:")
+		var hue := Color(SYMBOL_TINTS.get(id, "#c9c9e0"))
+		var back := PANEL.lerp(hue.darkened(0.8), 0.6)
+		box(inner, back, 9)
+		canvas.draw_circle(inner.get_center(), inner.size.x * 0.42, Color(hue, 0.12), true, -1, true)
+		var shade := hue.darkened(0.35) if pose == "hurt" else (hue.darkened(0.6) if pose == "defeat" else hue)
+		Symbols.draw(canvas, id, inner.get_center(), inner.size.x * 0.33, shade, back)
 	else:
 		var p := inner.get_center()
 		var s := inner.size.x * 0.35

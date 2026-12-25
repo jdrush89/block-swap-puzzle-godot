@@ -2,10 +2,10 @@ extends RefCounted
 
 const REGIONS := ["Forest", "Desert", "Cave", "Volcano"]
 const POOLS := [
-	["wolf", "sprite", "hyena", "velociraptor", "mantis"],
-	["armadillo", "vulture", "sand_worm", "golem"],
-	["bat", "shadow", "slime"],
-	["flameo", "fire_ant", "magma_snake", "fire_lizard", "imp"],
+	["wolf", "sprite", "hyena", "velociraptor", "mantis", "fishcrow", "owl_man", "goblin_wizard"],
+	["armadillo", "vulture", "sand_worm", "golem", "cactadillo", "sun_sprite"],
+	["bat", "shadow", "slime", "troll", "goblin_wizard"],
+	["flameo", "fire_ant", "magma_snake", "fire_lizard", "imp", "bomb"],
 ]
 const ELITES := [["trex", "loki"], ["utahraptor", "giant_worm"], ["blob", "giant"], ["phoenix", "bull"]]
 const BOSSES := ["spider_wolf", "crab", "shaman", "dragon"]
@@ -150,12 +150,19 @@ const EVENTS := [
 			{"label": "Ignore it", "text": "You harvest water from a cactus. Gain +3 Water element level, but lose 4 speed next fight.",
 				"element": [1, 3], "effects": [{"type": "speed_reduction", "value": 4, "fights": 1}]},
 		]},
+	{"id": "sweet-scent", "name": "Sweet Scent", "region": 0,
+		"text": "A sickly-sweet smell drifts from a clearing full of buzzing flies.",
+		"choices": [
+			{"label": "Follow the scent", "text": "A Carnivorous Plant rears up from the clearing! Fight it as an elite.", "fight": "carnivorous_plant"},
+			{"label": "Keep to the path", "text": "You hurry past and find a dropped coin purse. Gain 40 gold.", "gold": 40},
+		]},
 ]
 
 const BONUS_GARBAGE := {
 	"shadow": Vector2i(8, 1), "flameo": Vector2i(8, 1), "mantis": Vector2i(8, 1), "blob": Vector2i(8, 1), "utahraptor": Vector2i(8, 1),
 	"magma_snake": Vector2i(8, 1), "velociraptor": Vector2i(8, 1), "goblin_boss": Vector2i(8, 2), "giant": Vector2i(8, 2),
 	"giant_worm": Vector2i(8, 2), "bull": Vector2i(8, 3), "trex": Vector2i(8, 3),
+	"troll": Vector2i(8, 2), "owl_man": Vector2i(8, 2), "carnivorous_plant": Vector2i(8, 2), "goblin_wizard": Vector2i(8, 1), "bomb": Vector2i(8, 1),
 }
 
 # Enemy record: name, HP, difficulty, XP, gold, art, attack records.
@@ -196,9 +203,33 @@ const ENEMIES := {
 	"mantis": ["Giant Mantis", 25, 10, 30, 55, "", [["Pincer", 10, "pincer", 5], ["Drop", 12, "garbage", 0, 1]]],
 	"hyena": ["Hyena", 25, 7, 20, 40, "", [["Pounce", 5, "damage", 2], ["Crushing Bite", 18, "damage", 8]]],
 	"loki": ["Loki", 70, 25, 60, 100, "", [["Trick Block", 15, "trick"], ["Shadow Bolt", 12, "magic", 5]]],
+	"cactadillo": ["Cactadillo", 15, 7, 20, 40, "symbol:cactadillo", [["Needle Up", 10, "thorn_up"], ["Thorn Volley", 12, "thorn_volley"]]],
+	"sun_sprite": ["Sun Sprite", 8, 2, 10, 20, "symbol:sun_sprite", [["Flutter", 10, "sun_flutter"], ["Pixie Dust", 14, "sun_pixie"]]],
+	"fishcrow": ["Fishcrow", 10, 9, 18, 35, "symbol:fishcrow", [["Peck Flurry", 12, "flurry", 1, 5], ["Sharpen Beak", 10, "grow"]]],
+	"troll": ["Troll", 50, 17, 40, 75, "symbol:troll", [["Club", 20, "damage", 5], ["Bonk", 12, "bonk", 0, 2]]],
+	"owl_man": ["Owl Man", 40, 16, 40, 70, "symbol:owl_man", [["Talon Flurry", 12, "flurry", 2, 3], ["Pellet Drop", 12, "pellets"]]],
+	"bomb": ["Bomb", 20, 9, 30, 55, "symbol:bomb", [["Blast", 10, "damage", 2], ["Fuse Spark", 10, "burn"]]],
+	"goblin_wizard": ["Goblin Wizard", 20, 9, 30, 55, "symbol:goblin_wizard", [["Hex Bolt", 12, "hex_bolt", 2, 2], ["Silence", 16, "seal"]]],
+	"carnivorous_plant": ["Carnivorous Plant", 50, 22, 65, 120, "symbol:carnivorous_plant", [["Consume", 10, "consume"], ["Vine Lash", 14, "vine_lash", 2, 2]]],
+	"fly": ["Fly", 1, 1, 1, 2, "symbol:fly", [["Buzz", 12, "damage", 1]]],
 }
 
-const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_ant": 3}
+# Enemy passives (shown with their first move in the pause menu and handled in battle.gd).
+const THORNS_START := {"cactadillo": 1}
+const BOMB_FUSE := 240.0 # Bomb self-destructs after 4 minutes
+const BOMB_BLAST := 20
+const TROLL_RAGE := 10.0 # seconds of double damage after each hit
+const OWL_STUN_HITS := 3 # every third hit stuns the Owl Man and restarts its attack meter
+const OWL_STUN := 2.0
+const FLY_SPAWN := 60.0 # the Carnivorous Plant attracts flies every 60 seconds
+const FLY_COUNT := 3
+const MAX_ENEMIES := 6
+const PLAYER_STUN := 3.0 # Troll's Bonk: no swapping or moving the cursor
+const SEAL_TIME := 15.0 # Goblin Wizard's Silence: no matches clear
+const PIXIE_TIME := 10.0
+const PIXIE_RISE := 1.5
+
+const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_ant": 3, "cactadillo": 2, "sun_sprite": 2, "fishcrow": 3}
 # What each enemy move does, in the same order as the moves in ENEMIES. Damage is the base value;
 # Strength (Blob's Grow, Phoenix's Sun Power, Vulture's rally) adds to it.
 const MOVE_INFO := {
@@ -222,7 +253,7 @@ const MOVE_INFO := {
 	"shaman": ["Raises a barrier against two elements (shown on the shaman). Damage of those elements is blocked.", "Deals magic damage equal to the number of blocks of the marked color on your board."],
 	"trex": ["Sweeps its tail, dropping 3 or 4 full garbage rows.", "Chomps for 8 damage if any block is in the top 3 rows."],
 	"blob": ["Flops onto the board, dropping a full garbage row and dealing 1 damage.", "Grows, permanently gaining 1 Strength (+1 damage to every hit)."],
-	"giant": ["Stomps for 10 damage and stops the stack rising for 2s. If a block is in the top row, you brace and the Giant takes 5 damage instead.", "Drops 2 full garbage rows and deals 4 damage."],
+	"giant": ["Stomps for 10 damage and slams every hanging or falling block and garbage piece straight down to where it lands. If any block is in the top row, the stack braces and the Giant takes 5 damage instead.", "Drops 2 full garbage rows and deals 4 damage."],
 	"utahraptor": ["Drops a full garbage row and speeds up the rising stack for 12s.", "Swipes for 8 damage if the top 3 rows are empty."],
 	"giant_worm": ["Drops 2 full rows of sand garbage. Revealed blocks are sand, which only matches sand and gives no mana.", "Binds you for 3 damage every 3s until you make 3 matches."],
 	"phoenix": ["Deals 5 damage if your cursor is within one column of the marked column.", "Stores sun power: its next hit deals 5 extra damage. Revives once at half HP with +4 Strength."],
@@ -237,6 +268,15 @@ const MOVE_INFO := {
 	"mantis": ["Destroys the green blocks in your top row. If there are none, deals 5 damage instead.", "Drops a full garbage row."],
 	"hyena": ["Pounces for 2 damage. Hitting the hyena resets its charge.", "Bites for 8 damage."],
 	"loki": ["Drops a full row of trick garbage that adjacent clears can't break.", "Fires a shadow bolt for 5 magic damage, which ignores armor."],
+	"cactadillo": ["Grows a thorn and drops a 4-wide garbage block. Starts with 1 thorn; every hit you land on it pricks you for 1 damage per thorn.", "Fires its thorns for 1 damage each and loses them all. Only used with 2 or more thorns."],
+	"sun_sprite": ["Drops two 2-wide garbage blocks that clear into Sun blocks.", "Sprinkles pixie dust, making the stack rise 50% faster for 10s."],
+	"fishcrow": ["Pecks 5 times for 1 damage each.", "Sharpens its beak, permanently gaining 1 Strength (+1 damage to every peck)."],
+	"troll": ["Clubs you for 5 damage. Every hit you land enrages the Troll for 10s, doubling its damage.", "Drops 2 full garbage rows and stuns you for 3s: you can't swap or move the cursor."],
+	"owl_man": ["Rakes you 3 times for 2 damage each. Every third hit you land stuns the Owl Man for 2s and restarts its attack.", "Drops three 3-wide garbage blocks."],
+	"bomb": ["Slams into you for 2 damage. Self-destructs after 4 minutes for 20 damage that ignores armor.", "Sets you burning for 1 damage every 3s for 18s (water matches put it out)."],
+	"goblin_wizard": ["Deals 2 magic damage and drops 2 full garbage rows. While the Goblin Wizard lives, matches of 3 don't clear: you need 4 or more.", "Silences the board for 15s: no matches clear at all."],
+	"carnivorous_plant": ["Eats every fly on the board, gaining 1 Strength per fly. Attracts 3 flies every 60s. Only used while a fly is alive.", "Drops 2 full garbage rows and lashes you twice for 2 damage each."],
+	"fly": ["Buzzes you for 1 damage."],
 }
 # Wizard spell record: name, mana costs by color, upgrade id. Formulas live in spell_* helpers.
 const SPELLS := {

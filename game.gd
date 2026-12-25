@@ -25,7 +25,7 @@ var pause_view: Control
 var pause_buttons := []
 const PAUSE_STEP := 60.0
 const SQUISH_RAMP := 3.0
-const GARBAGE_COLORS := {"poison": Color("#507d39"), "tough": Color("#676580"), "confusion": Color("#8c5159"), "sand": Color("#b9965a"), "fire": Color("#a44f35"), "slime": Color("#609948"), "egg": Color("#a0809f"), "chest": Color("#cc914a"), "trick": Color("#6f40a6"), "bone": Color("#8a8295")}
+const GARBAGE_COLORS := {"poison": Color("#507d39"), "tough": Color("#676580"), "confusion": Color("#8c5159"), "sand": Color("#b9965a"), "fire": Color("#a44f35"), "slime": Color("#609948"), "egg": Color("#a0809f"), "chest": Color("#cc914a"), "trick": Color("#6f40a6"), "bone": Color("#8a8295"), "sun": Color("#b58a1c")}
 # Garbage landing shake (visual only): the board jolts down, then bounces and settles.
 const SHAKE_TIME := 0.4 # seconds until the board is still again
 const SHAKE_BASE := 2.5 # pixels for the smallest piece
@@ -224,7 +224,7 @@ func _start_battle(id: String, preview_seed := -1) -> void:
 	if not practice:
 		pack = node.pack
 	var scale := 1.0
-	if not practice and node.kind == "Elite":
+	if not practice and (node.kind == "Elite" or node.get("elite", false)):
 		scale = [0.5, 0.75, 1.0, 1.0][floori(route.column / 6.0)]
 	var seed_number: int = hash([route.seed_value, route.column, lane, route.attempts]) if preview_seed < 0 else preview_seed
 	retry_party = route.party.duplicate(true)
@@ -648,9 +648,16 @@ func _blessing() -> void:
 
 
 func _event_choice(choice: int) -> void:
+	var option: Dictionary = service.event.choices[choice]
 	route.choose_event(service.event, choice)
 	service.done = true
-	service.text = service.event.choices[choice].text
+	service.text = option.text
+	# Some events lead into a fight (the Carnivorous Plant elite); winning it moves on along the route.
+	if option.has("fight"):
+		node.pack = [option.fight]
+		node.enemy = option.fight
+		node.elite = true
+		_start_battle(option.fight)
 
 
 func _recruit() -> void:
@@ -727,7 +734,7 @@ func _key(event: InputEventKey) -> void:
 				return
 			var movement: Vector2i = {KEY_LEFT: Vector2i.LEFT, KEY_A: Vector2i.LEFT, KEY_RIGHT: Vector2i.RIGHT, KEY_D: Vector2i.RIGHT, KEY_UP: Vector2i.UP, KEY_W: Vector2i.UP, KEY_DOWN: Vector2i.DOWN, KEY_S: Vector2i.DOWN}.get(key, Vector2i.ZERO)
 			if movement != Vector2i.ZERO:
-				battle.board.move(movement)
+				battle.move_cursor(movement)
 			elif not event.echo:
 				match key:
 					KEY_SPACE, KEY_ENTER:
@@ -804,7 +811,7 @@ func _click(p: Vector2) -> void:
 		if toolbar[i][0].has_point(p):
 			toolbar[i][1].call()
 			return
-	if not paused and scene == "battle" and FIELD.has_point(p):
+	if not paused and scene == "battle" and FIELD.has_point(p) and not battle.stunned():
 		var offset := p - BOARD_POS + Vector2(0, battle.board.rise * TILE)
 		var cell := Vector2i(floori(offset.x / TILE), floori(offset.y / TILE))
 		if cell.x in range(Board.COLS) and cell.y in range(Board.PLAYABLE):
@@ -1088,6 +1095,9 @@ func _draw_battle() -> void:
 	if battle.speed_penalty > 0:
 		art.text("Speed -%d" % battle.speed_penalty, Vector2(EFFECTS_X, status_y), 12, Color("#fc6681"))
 		status_y += 21
+	if battle.min_match() == 4:
+		art.text("Matches need 4+", Vector2(EFFECTS_X, status_y), 12, Color("#fc6681"))
+		status_y += 21
 	if battle.bind > 0:
 		art.text("Bound: %d" % battle.bind, Vector2(EFFECTS_X, status_y), 13, Art.ACCENT)
 		status_y += 21
@@ -1181,6 +1191,8 @@ func _draw_battle() -> void:
 		if pose == "defeat" and not art.has_pose(definition[5], "defeat"):
 			_knocked_out(rect)
 		_beaten_flash(rect, phase, ending.get("result", "") == "victory")
+		if ending.is_empty():
+			_draw_enemy_badges(rect, enemy, multiple)
 		if enemy.armor > 0 and enemy.armor_until > battle.time:
 			_armor_badge(rect.end - Vector2(14, 14), minf(1.0, (enemy.armor_until - battle.time) / 20.0), enemy.armor, multiple)
 		_bar(Rect2(x, y + s + 26, s, 9), float(enemy.hp) / enemy.max_hp, Color("#ff3057"))
@@ -1484,7 +1496,7 @@ const INTENT_EFFECTS := {
 	"Bind": ["counter", "#d6a25c"], "Curse": ["moon", "#b98cff"], "Bomb": ["fire", "#ff4a4a"],
 	"Goop": ["water", "#8fdc5a"], "Ignite": ["fire", "#ff5a2a"], "Web": ["wind", "#d8d8e8"],
 	"Swap": ["counter", "#a6b8ff"], "Venom": ["water", "#c06bff"], "Sand": ["sun", "#e0bb78"],
-	"Crush": ["stun", "#ff9e57"], "Summon": ["sword", "#ffb257"], "Armor": ["shield", "#9fb6d8"],
+	"Slam": ["stun", "#ff9e57"], "Thorns": ["spark", "#9fdc6a"], "Stun": ["stun", "#ffe14d"], "Seal": ["shield", "#c4a0ff"], "Summon": ["sword", "#ffb257"], "Armor": ["shield", "#9fb6d8"],
 	"Heal": ["heart", "#ff6b81"], "Barrier": ["shield", "#7fd6ff"], "Strength": ["sword", "#ff9e57"],
 	"Haste": ["bolt", "#ffd15f"], "Charge": ["sun", "#ffd15f"],
 }
@@ -1495,6 +1507,8 @@ func _draw_intent(info: Dictionary, area: Rect2, multiple: bool) -> void:
 	var chips: Array = []
 	if info.damage > 0:
 		var label: String = ("≤%d" if info.up_to else "%d") % info.damage
+		if info.get("times", 1) > 1:
+			label += "×%d" % info.times
 		chips.append(["damage", 24.0 + art.width_of(label, 11, true), label])
 	for piece: Dictionary in info.garbage:
 		var count := "×%d" % piece.count if not piece.has("count_max") else "×%d-%d" % [piece.count, piece.count_max]
@@ -1612,7 +1626,39 @@ static func enemy_looks(enemy: Dictionary, time: float) -> Array:
 		looks.append("aflame")
 	if enemy.stun > time:
 		looks.append("stunned")
+	if enemy.get("rage", 0.0) > time:
+		looks.append("enraged")
 	return looks
+
+
+# Small counters drawn in the portrait's top-left corner for enemy passives: [glyph, text, colour].
+static func enemy_badges(enemy: Dictionary) -> Array:
+	var badges := []
+	if enemy.get("thorns", 0) > 0:
+		badges.append(["spark", str(enemy.thorns), "#9fdc6a"])
+	match enemy.id:
+		"bomb":
+			var left := ceili(enemy.fuse)
+			badges.append(["fire", "%d:%02d" % [floori(left / 60.0), left % 60], "#ff7a3a"])
+		"owl_man":
+			badges.append(["stun", "%d/%d" % [enemy.hits % Data.OWL_STUN_HITS, Data.OWL_STUN_HITS], "#ffe14d"])
+		"carnivorous_plant":
+			badges.append(["wind", "%ds" % ceili(enemy.flies), "#c9e86a"])
+	return badges
+
+
+func _draw_enemy_badges(rect: Rect2, enemy: Dictionary, small: bool) -> void:
+	var y := rect.position.y + 3.0
+	var h := 14.0 if small else 17.0
+	for badge: Array in enemy_badges(enemy):
+		var size := 9 if small else 11
+		var w := h + 2.0 + art.width_of(badge[1], size, true)
+		var chip := Rect2(rect.position.x + 3.0, y, w, h)
+		var tint := Color(badge[2])
+		art.box(chip, Color("#0d0c18", 0.85), 5, tint.darkened(0.2), 1)
+		art.glyph(badge[0], Vector2(chip.position.x + h * 0.5, chip.get_center().y), h * 0.3, tint)
+		art.text(badge[1], Vector2(chip.position.x + h, chip.end.y - h * 0.28), size, Art.INK, false, true, true)
+		y += h + 2.0
 
 
 func _draw_lasting(alive: Array) -> void:
