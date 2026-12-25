@@ -134,13 +134,13 @@ func _initialize() -> void:
 	bones.replace_bottom_with_bone("bone_dragon")
 	check(not bones.garbage.is_empty() and bones.garbage.values().all(func(piece: Dictionary) -> bool: return piece.source == "bone_dragon"), "Graveyard bones carry their sender")
 
-	check(Data.ENEMIES.size() == 35, "All 35 source enemy definitions are available")
+	check(Data.ENEMIES.size() == 44, "All 35 source enemies, the 8 new chart enemies and the Fly are defined")
 	var described := 0
 	for id: String in Data.ENEMIES:
 		var notes: Array = Data.MOVE_INFO.get(id, [])
 		if notes.size() == Data.ENEMIES[id][6].size() and notes.all(func(note: String) -> bool: return note.length() > 12):
 			described += 1
-	check(described == 35 and Data.MOVE_INFO.size() == 35, "Every move of all 35 enemies has a pause-menu description")
+	check(described == 44 and Data.MOVE_INFO.size() == 44, "Every move of all 44 enemies has a pause-menu description")
 	for id: String in Data.ENEMIES:
 		for attack: Array in Data.ENEMIES[id][6]:
 			battle = Battle.new([id], [Battle.character(0, 1), Battle.character(1, 1)], 3, 8)
@@ -520,6 +520,289 @@ func _learn_icons() -> void:
 					chips += 32.0 + measure.width_of(str(Data.SPELLS[id][1][color]), 12, true)
 				check(chips <= Game.learn_card_rect(0, 3).size.x, "%s's cost chips fit its learn card (%d px)" % [id, chips])
 	game.free()
+
+
+# A battle against one enemy with a hero who never dodges, so every hit lands.
+func _sure_battle(id: String, seed_value := 5) -> RefCounted:
+	var hero := Battle.character(0, 3)
+	hero.stats[2] = 0
+	hero.max_hp = 400
+	hero.hp = 400
+	var battle := Battle.new([id], [hero], 3, seed_value)
+	battle.party[0].max_hp = 400
+	battle.party[0].hp = 400
+	return battle
+
+
+func _move(id: String, behavior: String) -> Array:
+	for attack: Array in Data.ENEMIES[id][6]:
+		if attack[2] == behavior:
+			return attack
+	return []
+
+
+func _chart_enemies() -> void:
+	# Giant: a stomp with an empty top row slams hanging blocks down and deals 10; a full top row hurts the Giant.
+	var battle := _sure_battle("giant")
+	var giant: Dictionary = battle.enemies[0]
+	for row: Array in battle.board.grid:
+		row.fill(null)
+	_floor(battle.board)
+	for x in Board.COLS:
+		battle.board.grid[Board.PLAYABLE - 1][x] = battle.board._block(x % 6)
+	var floating: Dictionary = battle.board._block(2)
+	floating.hang = Board.HANG_TIME
+	floating.chain = true
+	battle.board.grid[4][3] = floating
+	giant.attack = _move("giant", "giant_stomp")
+	var hp: int = battle.party[0].hp
+	var rise: float = battle.board.rise
+	battle._attack(giant)
+	check(battle.board.grid[Board.PLAYABLE - 2][3] == floating and battle.board.grid[4][3] == null, "Titan Step slams a hanging block straight to the bottom")
+	check(not floating.has("hang") and floating.has("chain"), "The slammed block lands at once and keeps its chain mark")
+	check(battle.party[0].hp == hp - 10 and giant.hp == giant.max_hp, "With the top row empty the stomp deals 10")
+	check(not battle.has_effect("Crushed") and battle.board.rise == rise, "The stomp no longer stops or resets the rising stack")
+	battle.board.grid[0][5] = battle.board._block(1)
+	hp = battle.party[0].hp
+	giant.attack = _move("giant", "giant_stomp")
+	battle._attack(giant)
+	check(battle.party[0].hp == hp and giant.hp == giant.max_hp - 5, "A block in the top row braces the stack: the Giant takes 5 instead")
+	var rigid := empty_board()
+	_floor(rigid)
+	for y in range(5, Board.PLAYABLE):
+		rigid.grid[y][0] = rigid._block(y % 3)
+	rigid.add_garbage(Board.COLS, 1)
+	rigid.queued[0].warn = 0.0
+	for i in 200:
+		rigid.advance(Battle.STEP, 0.0)
+	var cells: Array = rigid.garbage.values()[0].cells.duplicate()
+	rigid.slam()
+	check(rigid.garbage.values()[0].cells == cells, "Settled garbage resting on a column stays put when slammed")
+	check(Data.ELITES[2].has("giant"), "The Giant is in the Cave elite pool")
+	var giant_seen := false
+	for seed_value in 60:
+		var route := Route.new(seed_value, 3)
+		for column: Array in route.columns:
+			for node: Dictionary in column:
+				giant_seen = giant_seen or (node.kind == "Elite" and node.enemy == "giant")
+	check(giant_seen, "Giant elites actually spawn on generated maps")
+
+	# Cactadillo: 1 thorn to start; hits prick you per thorn; Thorn Volley needs 2+ thorns.
+	battle = _sure_battle("cactadillo")
+	var cacti: Dictionary = battle.enemies[0]
+	check(cacti.thorns == 1 and cacti.attack[2] == "thorn_up", "The Cactadillo starts with 1 thorn and can't volley yet")
+	hp = battle.party[0].hp
+	battle.strike(cacti, 2)
+	check(battle.party[0].hp == hp - 1 and cacti.hp == cacti.max_hp - 2, "Hitting it pricks you for 1 per thorn")
+	hp = battle.party[0].hp
+	cacti.burn = battle.time + 10.0
+	battle.strike(cacti, 1, -1, false)
+	check(battle.party[0].hp == hp, "Burn ticks don't trigger thorns")
+	battle.board.queued.clear()
+	cacti.attack = _move("cactadillo", "thorn_up")
+	battle._attack(cacti)
+	check(cacti.thorns == 2 and battle.board.queued.size() == 1 and battle.board.queued[0].width == 4, "Needle Up adds a thorn and drops a 4-wide garbage block")
+	var volleys := 0
+	for i in 40:
+		battle._choose_attack(cacti)
+		volleys += 1 if cacti.attack[2] == "thorn_volley" else 0
+	check(volleys > 0, "With 2 thorns it can choose Thorn Volley")
+	cacti.attack = _move("cactadillo", "thorn_volley")
+	check(battle.enemy_intent(cacti).damage == 2, "The volley preview shows 1 damage per thorn")
+	hp = battle.party[0].hp
+	battle._attack(cacti)
+	check(battle.party[0].hp == hp - 2 and cacti.thorns == 0, "Thorn Volley deals 1 per thorn and spends them all")
+	for i in 40:
+		battle._choose_attack(cacti)
+		check(cacti.attack[2] != "thorn_volley", "Without 2 thorns the volley isn't chosen")
+	check(Data.encounter("cactadillo").size() == 2 and Data.encounter("sun_sprite").size() == 2 and Data.encounter("fishcrow").size() == 3, "Cactadillos and Sun Sprites come in pairs, Fishcrows in threes")
+
+	# Sun Sprite: two small garbage blocks that clear into Sun blocks; pixie dust speeds the rise by 50%.
+	battle = _sure_battle("sun_sprite")
+	var sprite: Dictionary = battle.enemies[0]
+	battle.board.queued.clear()
+	sprite.attack = _move("sun_sprite", "sun_flutter")
+	battle._attack(sprite)
+	check(battle.board.queued.map(func(entry: Dictionary) -> String: return "%dx%d %s" % [entry.width, entry.height, entry.kind]) == ["2x1 sun", "2x1 sun"], "Flutter drops two 2-wide sun garbage blocks")
+	var sunny := empty_board()
+	_floor(sunny)
+	sunny.add_garbage(2, 1, "sun")
+	sunny.queued[0].warn = 0.0
+	for i in 200:
+		sunny.advance(Battle.STEP, 0.0)
+	var id: int = sunny.garbage.keys()[0]
+	sunny._convert(id, true)
+	var revealed: Array = sunny.garbage[id].cells.duplicate()
+	for i in 200:
+		sunny.advance(Battle.STEP, 0.0)
+	check(revealed.size() == 2 and revealed.all(func(p: Vector2i) -> bool: return sunny.grid[p.y][p.x] != null and sunny.grid[p.y][p.x].get("color", -1) == 3), "Sun garbage clears into Sun blocks")
+	var plain := _sure_battle("wolf", 3)
+	var dusted := _sure_battle("wolf", 3)
+	dusted.enemies[0].attack = _move("sun_sprite", "sun_pixie")
+	dusted._attack(dusted.enemies[0])
+	for i in 30:
+		plain.advance(false, false)
+		dusted.advance(false, false)
+	check(dusted.has_effect("Pixie dust") and absf(dusted.board.rise / plain.board.rise - Data.PIXIE_RISE) < 0.01, "Pixie dust makes the stack rise 50%% faster: %.4f vs %.4f" % [dusted.board.rise, plain.board.rise])
+	dusted.time += Data.PIXIE_TIME
+	check(not dusted.has_effect("Pixie dust"), "Pixie dust wears off after 10s")
+
+	# Fishcrow: five 1-damage pecks; Sharpen Beak adds 1 to each peck.
+	battle = _sure_battle("fishcrow")
+	var crow: Dictionary = battle.enemies[0]
+	crow.attack = _move("fishcrow", "flurry")
+	var info: Dictionary = battle.enemy_intent(crow)
+	check(info.damage == 1 and info.times == 5, "The Peck Flurry preview shows 1 x5")
+	hp = battle.party[0].hp
+	battle._attack(crow)
+	check(battle.party[0].hp == hp - 5, "Peck Flurry hits 5 times for 1")
+	crow.attack = _move("fishcrow", "grow")
+	battle._attack(crow)
+	crow.attack = _move("fishcrow", "flurry")
+	hp = battle.party[0].hp
+	battle._attack(crow)
+	check(crow.strength == 1 and battle.party[0].hp == hp - 10, "After Sharpen Beak each peck deals 2")
+
+	# Troll: every hit enrages it for 10s (double damage); Bonk drops 2 rows and stuns you for 3s.
+	battle = _sure_battle("troll")
+	var troll: Dictionary = battle.enemies[0]
+	troll.attack = _move("troll", "damage")
+	hp = battle.party[0].hp
+	battle._attack(troll)
+	check(battle.party[0].hp == hp - 5, "Club deals 5 while calm")
+	battle.strike(troll, 1)
+	check(battle.enraged(troll) and battle.enemy_intent(troll).damage == 10, "A hit enrages the Troll and its preview doubles")
+	hp = battle.party[0].hp
+	battle._attack(troll)
+	check(battle.party[0].hp == hp - 10, "An enraged Club deals 10")
+	troll.rage = battle.time - 1.0
+	battle.board.queued.clear()
+	troll.attack = _move("troll", "bonk")
+	battle._attack(troll)
+	check(battle.board.queued.size() == 1 and battle.board.queued[0].width == Board.COLS and battle.board.queued[0].height == 2, "Bonk drops a 2-row garbage block")
+	var cursor: Vector2i = battle.board.cursor
+	battle.move_cursor(Vector2i.LEFT)
+	check(battle.stunned() and battle.board.cursor == cursor and not battle.swap(), "While stunned you can't move the cursor or swap")
+	battle.time += Data.PLAYER_STUN
+	battle.move_cursor(Vector2i.LEFT)
+	check(not battle.stunned() and battle.board.cursor == cursor + Vector2i.LEFT, "The stun wears off after 3s")
+
+	# Owl Man: every third hit stuns it and restarts its attack meter.
+	battle = _sure_battle("owl_man")
+	var owl: Dictionary = battle.enemies[0]
+	owl.charge = 5.0
+	battle.strike(owl, 1)
+	battle.strike(owl, 1)
+	check(owl.stun <= battle.time and owl.charge == 5.0, "Two hits don't stun the Owl Man")
+	battle.strike(owl, 1)
+	check(owl.stun > battle.time and owl.charge == 0.0, "The third hit stuns it and restarts its attack")
+	owl.attack = _move("owl_man", "flurry")
+	hp = battle.party[0].hp
+	battle._attack(owl)
+	check(battle.party[0].hp == hp - 6, "Talon Flurry hits 3 times for 2")
+	battle.board.queued.clear()
+	owl.attack = _move("owl_man", "pellets")
+	battle._attack(owl)
+	check(battle.board.queued.size() == 3 and battle.board.queued.all(func(entry: Dictionary) -> bool: return entry.width == 3 and entry.height == 1), "Pellet Drop drops three 3x1 garbage blocks")
+
+	# Bomb: self-destructs after 4 minutes for 20 damage, ending itself.
+	battle = _sure_battle("bomb")
+	var bomb: Dictionary = battle.enemies[0]
+	check(bomb.fuse == Data.BOMB_FUSE, "The Bomb's fuse starts at 4 minutes")
+	bomb.fuse = 0.05
+	bomb.charge = 0.0
+	hp = battle.party[0].hp
+	for i in 10:
+		battle.advance(false, false)
+	check(bomb.hp == 0 and battle.party[0].hp == hp - Data.BOMB_BLAST and battle.result == "victory", "The Bomb blows itself up for 20 damage")
+	battle = _sure_battle("bomb")
+	battle.enemies[0].attack = _move("bomb", "burn")
+	battle._attack(battle.enemies[0])
+	check(battle.has_effect("Burning"), "Fuse Spark sets you burning")
+
+	# Goblin Wizard: 3-matches don't clear while it lives; Silence stops all clears for 15s.
+	battle = _sure_battle("goblin_wizard")
+	var wizard: Dictionary = battle.enemies[0]
+	battle.advance(false, false)
+	check(battle.min_match() == 4 and battle.board.minimum == 4, "While the Goblin Wizard lives you need 4-block matches")
+	wizard.attack = _move("goblin_wizard", "seal")
+	battle._attack(wizard)
+	battle.advance(false, false)
+	check(battle.board.minimum == 99, "Silence stops every match from clearing")
+	var sealed := empty_board()
+	_floor(sealed)
+	for x in 5:
+		sealed.grid[Board.PLAYABLE - 2][x] = sealed._block(1)
+	sealed.minimum = 99
+	sealed.advance(Battle.STEP, 0.0)
+	check(sealed.waves.is_empty(), "A sealed board doesn't clear even 5 in a row")
+	battle.time += Data.SEAL_TIME
+	battle.advance(false, false)
+	check(battle.board.minimum == 4, "Silence ends after 15s")
+	battle._status("Cleanse", 5.0)
+	check(battle.min_match() == 3, "Cleanse lifts the 4-match rule")
+	battle.effects.erase("Cleanse")
+	battle.board.queued.clear()
+	wizard.attack = _move("goblin_wizard", "hex_bolt")
+	hp = battle.party[0].hp
+	battle._attack(wizard)
+	check(battle.party[0].hp == hp - 2 and battle.board.queued.size() == 2 and battle.board.queued.all(func(entry: Dictionary) -> bool: return entry.width == Board.COLS and entry.height == 1), "Hex Bolt deals 2 magic damage and drops 2 one-row blocks")
+	battle.strike(wizard, 999)
+	check(battle.min_match() == 3, "Once the Goblin Wizard falls, 3-matches clear again")
+
+	# Carnivorous Plant: 3 flies every 60s; Consume eats them for Strength; flies leave when it dies.
+	battle = _sure_battle("carnivorous_plant")
+	var plant: Dictionary = battle.enemies[0]
+	for i in 40:
+		battle._choose_attack(plant)
+		check(plant.attack[2] != "consume", "Without flies the plant never picks Consume")
+	plant.flies = 0.01
+	plant.charge = 0.0
+	battle.advance(false, false)
+	check(battle.flies_alive() == 3 and plant.flies > Data.FLY_SPAWN - 1.0, "3 flies arrive every 60s")
+	plant.attack = _move("carnivorous_plant", "consume")
+	check(battle.enemy_intent(plant).get("strength_gain", 0) == 3, "Consume's preview counts the flies")
+	battle._attack(plant)
+	check(battle.flies_alive() == 0 and plant.strength == 3, "Consume eats every fly for 1 Strength each")
+	battle.board.queued.clear()
+	plant.attack = _move("carnivorous_plant", "vine_lash")
+	hp = battle.party[0].hp
+	battle._attack(plant)
+	check(battle.party[0].hp == hp - 10 and battle.board.queued.size() == 2, "Vine Lash drops 2 rows and lashes twice for 2 + Strength")
+	for i in 3:
+		plant.flies = 0.01
+		battle.advance(false, false)
+	check(battle.living().size() == Data.MAX_ENEMIES, "Flies stop arriving when 6 enemies are out: %d" % battle.living().size())
+	battle.strike(plant, 999)
+	check(battle.living().is_empty() and battle.flies_alive() == 0, "The flies scatter when the plant dies")
+	var scent: Dictionary = {}
+	for event: Dictionary in Data.EVENTS:
+		if event.id == "sweet-scent":
+			scent = event
+	check(not scent.is_empty() and scent.region == 0 and scent.choices[0].get("fight") == "carnivorous_plant", "The Forest's Sweet Scent event leads to the plant")
+	var game = load("res://game.gd").new()
+	game.route = Route.new(11, 3)
+	game.difficulty = 3
+	game.lane = 0
+	game.route.column = 12
+	game.node = {"lane": 0, "region": 0, "kind": "Event", "offset": 0.0, "enemy": "", "pack": [], "links": []}
+	game.service = {"done": false, "text": "", "event": scent}
+	game.scene = "service"
+	game._event_choice(0)
+	check(game.scene == "battle" and game.battle.enemies.size() == 1 and game.battle.enemies[0].id == "carnivorous_plant", "Following the scent starts the plant fight")
+	check(game.battle.enemies[0].max_hp == Data.ENEMIES.carnivorous_plant[1], "It is scaled like an elite (full HP from column 12)")
+	game.free()
+	var pooled := {}
+	for seed_value in 80:
+		var route := Route.new(seed_value, 3)
+		for column: Array in route.columns:
+			for node: Dictionary in column:
+				for enemy_id: String in node.pack:
+					pooled[enemy_id] = true
+	var missing := ["cactadillo", "sun_sprite", "fishcrow", "troll", "owl_man", "bomb", "goblin_wizard"].filter(func(enemy_id: String) -> bool: return not pooled.has(enemy_id))
+	check(missing.is_empty(), "Every new regular enemy shows up on generated maps (missing %s)" % [missing])
+	var Game = load("res://game.gd")
+	check(Game.enemy_badges(plant).size() == 1 and Game.enemy_badges(Battle.new(["cactadillo"], [Battle.character(0, 3)], 3, 1).enemies[0])[0][1] == "1", "Passive counters show as portrait badges")
 
 
 func _armor_minimum() -> void:
@@ -1507,7 +1790,7 @@ func _move_fx() -> void:
 			var spec: Array = Fx.move(id, attack[0])
 			if spec.is_empty() or spec[0] not in Fx.STYLES:
 				missing.append("%s/%s" % [id, attack[0]])
-	check(Data.ENEMIES.size() == 35 and count == 67 and missing.is_empty(), "All 67 moves of the 35 enemies have a themed animation %s" % [missing])
+	check(Data.ENEMIES.size() == 44 and count == 84 and missing.is_empty(), "All 84 moves of the 44 enemies have a themed animation %s" % [missing])
 	var statuses := []
 	var source := FileAccess.get_file_as_string("res://battle.gd")
 	var pattern := RegEx.create_from_string("_(?:status|debuff)\\(\"([^\"]+)\"")
@@ -1640,6 +1923,7 @@ func _physics() -> void:
 	_weapon_meters()
 	_chomp_zone()
 	_armor_minimum()
+	_chart_enemies()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()

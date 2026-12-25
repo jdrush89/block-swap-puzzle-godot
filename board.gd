@@ -346,7 +346,8 @@ func _advance_conversion(id: int, dt: float) -> void:
 		var p: Vector2i = order[state.index]
 		if not state.has("colors"):
 			state.colors = {}
-		var color := reveal_color(state.colors, p, rng)
+		# Sun Sprite garbage clears into Sun blocks only.
+		var color := 3 if piece.kind == "sun" else reveal_color(state.colors, p, rng)
 		state.colors[p] = color
 		var block := _block(color)
 		block.pending = true
@@ -502,19 +503,7 @@ func _piece_gravity(id: int, dt: float) -> void:
 		piece.fall = 0.0
 	piece.fall += FALL_RATE * dt
 	while piece.fall >= 0.99999 and not _supported(id) and _clear_below(id):
-		for p: Vector2i in piece.cells:
-			grid[p.y][p.x] = null
-		for i in piece.cells.size():
-			piece.cells[i] += Vector2i.DOWN
-			grid[piece.cells[i].y][piece.cells[i].x] = {"id": id, "piece": id}
-		if piece.get("overflow", 0) > 0:
-			var top := []
-			for x in range(piece.x, piece.x + piece.width):
-				top.append(Vector2i(x, 0))
-				grid[0][x] = {"id": id, "piece": id}
-			piece.cells = top + piece.cells
-			piece.overflow -= 1
-		piece.dropped = piece.get("dropped", 0) + 1
+		_shift_piece(id)
 		piece.fall -= 1.0
 	piece.fall = minf(piece.fall, 0.99)
 	if _supported(id):
@@ -523,6 +512,67 @@ func _piece_gravity(id: int, dt: float) -> void:
 		if piece.get("dropped", 0) > 0:
 			garbage_landed.emit(id, piece.cells.size() + piece.get("overflow", 0) * piece.get("width", 1))
 		piece.erase("dropped")
+
+
+# Move a garbage piece down one row; rows waiting above the ceiling follow it in.
+func _shift_piece(id: int) -> void:
+	var piece: Dictionary = garbage[id]
+	for p: Vector2i in piece.cells:
+		grid[p.y][p.x] = null
+	for i in piece.cells.size():
+		piece.cells[i] += Vector2i.DOWN
+		grid[piece.cells[i].y][piece.cells[i].x] = {"id": id, "piece": id}
+	if piece.get("overflow", 0) > 0:
+		var top := []
+		for x in range(piece.x, piece.x + piece.width):
+			top.append(Vector2i(x, 0))
+			grid[0][x] = {"id": id, "piece": id}
+		piece.cells = top + piece.cells
+		piece.overflow -= 1
+	piece.dropped = piece.get("dropped", 0) + 1
+
+
+# The Giant's stomp: every block and garbage piece that is hanging or falling drops straight down to
+# where it would land, skipping the hover and the fall. Clearing, revealing and sliding blocks stay
+# put (as in normal gravity), and blocks keep their chain marks, so a slammed landing can still chain.
+# Returns how many cells moved.
+func slam() -> int:
+	var moved := 0
+	var changed := true
+	while changed:
+		changed = false
+		for y in range(PLAYABLE - 2, -1, -1):
+			for x in COLS:
+				var block: Variant = grid[y][x]
+				if block == null or block.has("piece") or block.has("claimed") or block.has("pending") or block.get("motion", 0.0) > 0.0:
+					continue
+				if grid[y + 1][x] == null:
+					grid[y + 1][x] = block
+					grid[y][x] = null
+					moved += 1
+					changed = true
+		for id: int in garbage.keys():
+			if not garbage[id].has("converting") and not _supported(id) and _clear_below(id):
+				_shift_piece(id)
+				moved += garbage[id].cells.size()
+				changed = true
+	for y in PLAYABLE:
+		for block: Variant in grid[y]:
+			if block != null and not block.has("piece") and (block.has("hang") or block.has("fall")):
+				block.erase("hang")
+				block.erase("fall")
+				block.erase("fresh")
+				block.land = LAND_TIME
+	for id: int in garbage:
+		var piece: Dictionary = garbage[id]
+		if piece.has("hang") or piece.has("fall"):
+			piece.erase("hang")
+			piece.erase("fall")
+			piece.erase("fresh")
+			piece.erase("dropped")
+			piece.land = LAND_TIME
+	garbage_landed.emit(-1, 24)
+	return moved
 
 
 func _clear_below(id: int) -> bool:
