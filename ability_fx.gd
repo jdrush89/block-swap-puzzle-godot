@@ -32,6 +32,11 @@ static func base(id: String) -> String:
 	return id.trim_suffix("-2")
 
 
+# Every ability with its own ready icon (the others fall back to a plain dot).
+static func has_icon(id: String) -> bool:
+	return TINTS.has(base(id))
+
+
 static func tint(id: String) -> Color:
 	return TINTS.get(base(id), Color.WHITE)
 

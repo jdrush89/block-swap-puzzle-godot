@@ -2286,11 +2286,7 @@ func _draw_step() -> void:
 		"learn":
 			art.text("%s can learn a new %s:" % [_hero_name(step.hero), "spell" if step.hero == 0 else "skill"], Vector2(640, 555), 17, Art.INK, true, true)
 			for i in step.options.size():
-				var id: String = step.options[i]
-				var rect := Rect2(640 - step.options.size() * 125 + i * 250, 575, 240, 60)
-				_button(rect, _ability_title(id), _choose_learn.bind(id), true)
-				if rect.has_point(mouse_point):
-					art.text(_ability_text(step.hero, id), Vector2(640, 660), 13, Art.MUTED, true)
+				_learn_card(learn_card_rect(i, step.options.size()), step.hero, step.options[i], i)
 		"loot":
 			art.text("Choose equipment", Vector2(640, 540), 17, Art.INK, true, true)
 			for i in step.items.size():
@@ -2315,6 +2311,34 @@ func _draw_step() -> void:
 				for k in names.size():
 					art.text(names[k], Vector2(drop.position.x + 44, drop.get_center().y + 5 - (names.size() - 1) * 7.5 + k * 15), 12, Art.INK, false, true)
 			_button(Rect2(838, 585, 170, 43), "Leave it", _swap_potion.bind(-1))
+
+
+static func learn_card_rect(i: int, count: int) -> Rect2:
+	return Rect2(640 - count * 186 + i * 372 + 5, 576, 362, 156)
+
+
+# A level-up choice: the ability's animated ready icon (as in the battle ability boxes), name, cost and text.
+func _learn_card(rect: Rect2, hero_index: int, id: String, i: int) -> void:
+	_button(rect, "", _choose_learn.bind(id))
+	var tint := AbilityFx.tint(id)
+	var well := Rect2(rect.position + Vector2(14, 14), Vector2(64, 64))
+	art.box(well, Color("#0d0d1a"), 10, Color(tint, 0.45))
+	AbilityFx.ready_icon(self, id, well.get_center(), well.size.x * 0.5, duration + i * 0.37, true, reduce_motion)
+	var title := _ability_title(id)
+	art.text(title, rect.position + Vector2(92, 38), 16 if art.width_of(title, 16, true) < rect.size.x - 104 else 13, Art.INK, false, true)
+	var cx := rect.position.x + 92
+	if hero_index == 0:
+		var costs: Dictionary = Data.SPELLS[id][1]
+		for color: int in costs:
+			cx += _chip(Vector2(cx, rect.position.y + 52), color, str(costs[color]), Data.ELEMENT_GLYPHS)
+	else:
+		var label := "%ds cooldown" % roundi(Data.SKILLS[id][1])
+		art.box(Rect2(cx, rect.position.y + 52, art.width_of(label, 11, true) + 14, 22), UI_SECOND, 6)
+		art.text(label, Vector2(cx + 7, rect.position.y + 67), 11, Art.MUTED, false, true)
+	art.line(rect.position + Vector2(14, 92), Vector2(rect.end.x - 14, rect.position.y + 92), UI_LINE, 1)
+	var lines := art.wrap(_ability_text(hero_index, id), rect.size.x - 28, 12)
+	for k in lines.size():
+		art.text(lines[k], rect.position + Vector2(14, 114 + k * 18), 12, Art.INK.darkened(0.1))
 
 
 # Seconds the bars take to fill: longer when they wrap through level-ups.

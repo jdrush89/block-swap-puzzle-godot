@@ -492,6 +492,36 @@ func _reward_repeats() -> void:
 	Route.save_path = Route.SAVE
 
 
+# Level-up choices show each ability's animated ready icon, so every learnable ability needs one,
+# and the cards must fit the screen without overlapping.
+func _learn_icons() -> void:
+	var Game = load("res://game.gd")
+	var AbilityFx = load("res://ability_fx.gd")
+	var source := FileAccess.get_file_as_string("res://ability_fx.gd")
+	for id: String in Data.LEARNABLE_SPELLS + Data.LEARNABLE_SKILLS:
+		check(AbilityFx.has_icon(id) and source.contains('\t\t"%s":' % id), "%s has its own ready icon" % id)
+	for count in [1, 2, 3]:
+		for i in count:
+			var rect: Rect2 = Game.learn_card_rect(i, count)
+			check(Rect2(Vector2.ZERO, Game.VIEW).encloses(rect), "Learn card %d/%d fits the screen" % [i + 1, count])
+			if i > 0:
+				check(not rect.intersects(Game.learn_card_rect(i - 1, count)), "Learn cards %d/%d don't overlap" % [i + 1, count])
+	var game = Game.new()
+	game.route = Route.new(3, 3)
+	game.route.party.append(Battle.character(1, 3))
+	var measure = load("res://art.gd").new(null)
+	for hero in 2:
+		for id: String in Data.LEARNABLE_SPELLS if hero == 0 else Data.LEARNABLE_SKILLS:
+			var lines: PackedStringArray = measure.wrap(game._ability_text(hero, id), Game.learn_card_rect(0, 3).size.x - 28, 12)
+			check(114 + lines.size() * 18 - 6 <= Game.learn_card_rect(0, 3).size.y, "%s's text fits its learn card (%d lines)" % [id, lines.size()])
+			if hero == 0:
+				var chips := 92.0 + 14.0
+				for color: int in Data.SPELLS[id][1]:
+					chips += 32.0 + measure.width_of(str(Data.SPELLS[id][1][color]), 12, true)
+				check(chips <= Game.learn_card_rect(0, 3).size.x, "%s's cost chips fit its learn card (%d px)" % [id, chips])
+	game.free()
+
+
 func _armor_minimum() -> void:
 	var moves: Array = Data.ENEMIES.armadillo[6]
 	var battle := Battle.new(["armadillo"], [Battle.character(0, 3)], 3, 9)
@@ -1612,6 +1642,7 @@ func _physics() -> void:
 	_armor_minimum()
 	_esc_pause()
 	_reward_repeats()
+	_learn_icons()
 	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()
