@@ -323,8 +323,15 @@ func _spawn(id: String, hp := -1) -> void:
 	enemies.append(enemy)
 
 
+func armored(enemy: Dictionary) -> bool:
+	return enemy.armor > 0 and enemy.armor_until > time
+
+
 func _choose_attack(enemy: Dictionary, different := false) -> void:
 	var attacks: Array = Data.ENEMIES[enemy.id][6]
+	# The Armadillo doesn't curl up again while its armor is still up, so it can't stay armored forever.
+	if enemy.id == "armadillo" and armored(enemy):
+		attacks = attacks.filter(func(move: Array) -> bool: return move[2] != "curl")
 	if different and attacks.size() > 1:
 		attacks = attacks.filter(func(move: Array) -> bool: return move != enemy.attack)
 	enemy.attack = attacks[rng.randi_range(0, attacks.size() - 1)]
@@ -659,8 +666,9 @@ func strike(enemy: Dictionary, amount: int, element := -1) -> void:
 		amount = floori(amount * 0.5)
 	if element in enemy.barrier:
 		return
-	if enemy.armor_until > time:
-		amount = maxi(0, amount - enemy.armor)
+	# Armor softens every hit but never blocks it entirely: a damaging hit always deals at least 1.
+	if armored(enemy):
+		amount = maxi(1, amount - enemy.armor)
 	if amount <= 0:
 		return
 	var before: int = enemy.hp

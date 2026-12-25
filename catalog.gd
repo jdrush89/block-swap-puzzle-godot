@@ -204,7 +204,7 @@ const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_an
 const MOVE_INFO := {
 	"wolf": ["Bites for 2 damage.", "Drops a 4-wide garbage block."],
 	"bat": ["Bites for 1 damage and heals itself 1 HP.", "Drops a 3-wide poison garbage block. You take 1 damage every 3s while poison garbage is on the board."],
-	"armadillo": ["Drops a 4-wide garbage block and curls up, gaining 3 armor for 20s. Armor reduces each hit it takes by 3.", "Rolls into you for 2 damage."],
+	"armadillo": ["Drops a 4-wide garbage block and curls up, gaining 3 armor for 20s. Armor reduces each hit it takes by 3, to a minimum of 1. It won't curl again while its armor is up.", "Rolls into you for 2 damage."],
 	"golem": ["Drops 2 rows of tough garbage. Tough garbage needs two adjacent clears to break.", "Drops a full garbage row and deals 2 damage."],
 	"shadow": ["Curses 3 random blocks. Swapping a cursed block costs 1 HP.", "Drops a full garbage row and deals 2 magic damage, which ignores armor."],
 	"fire_lizard": ["Plants a bomb on a block. Match it within 8s or it explodes for 5 damage. Resists fire damage."],
