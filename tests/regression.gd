@@ -541,6 +541,36 @@ func _move(id: String, behavior: String) -> Array:
 	return []
 
 
+func _chart_groups() -> void:
+	# The chart's "×N" rows are group fights on the map, rated by the chart's difficulty for the whole group.
+	var groups := {}
+	var outside := 0
+	for seed in 400:
+		var route := Route.new(seed, 3)
+		for c in route.columns.size():
+			for node: Dictionary in route.columns[c]:
+				if node.kind != "Fight":
+					continue
+				for id: String in Data.CHART_GROUPS:
+					if node.pack == Data.encounter(id):
+						groups[id] = groups.get(id, 0) + 1
+						var band: Vector2i = Route.BANDS[floori(c / float(Route.WIDTH))]
+						var threat: int = Data.ENEMIES[id][2]
+						var summed: int = threat * node.pack.size()
+						var fits := (threat >= band.x and threat <= band.y) or (summed >= band.x and summed <= band.y)
+						if not id in Data.POOLS[node.region] or not fits:
+							outside += 1
+	check(groups.get("fishcrow", 0) > 0, "Fishcrow ×3 appears as a Forest map fight: %d" % groups.get("fishcrow", 0))
+	check(groups.get("cactadillo", 0) > 0 and groups.get("sun_sprite", 0) > 0, "Cactadillo ×2 and Sun Sprite ×2 appear as Desert map fights: %s" % [groups])
+	check(outside == 0, "Chart groups only appear in their own region and difficulty band")
+	var forest := Route.new(1, 3)
+	var trio := false
+	for i in 300:
+		forest.encounters_used.clear()
+		trio = trio or forest._encounter(7, 0, "Fight") == ["fishcrow", "fishcrow", "fishcrow"]
+	check(trio, "A Forest fight in the 5-10 band can roll the full Fishcrow trio")
+
+
 func _chart_enemies() -> void:
 	# Giant: a stomp with an empty top row slams hanging blocks down and deals 10; a full top row hurts the Giant.
 	var battle := _sure_battle("giant")
@@ -1924,6 +1954,7 @@ func _physics() -> void:
 	_chomp_zone()
 	_armor_minimum()
 	_chart_enemies()
+	_chart_groups()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()

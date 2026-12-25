@@ -8,6 +8,7 @@ const COLUMNS := 25
 const SERVICES := ["Shop", "Bonfire", "Blacksmith", "Shrine", "Event"]
 const LOCK_CHANCE := 0.35
 const BRANCH_CHANCE := 0.5
+const GROUP_WEIGHT := 4
 const BANDS := [Vector2i(2, 5), Vector2i(5, 10), Vector2i(11, 15), Vector2i(16, 20)]
 
 static var save_path := SAVE
@@ -165,6 +166,19 @@ func _encounter(c: int, region: int, kind: String) -> Array:
 					repeated.append(pack)
 				else:
 					fresh.append(pack)
+	for id: String in Data.POOLS[region]:
+		var group := Data.encounter(id)
+		if not id in Data.CHART_GROUPS or group in fresh or group in repeated:
+			continue
+		var group_threat: int = Data.ENEMIES[id][2]
+		if group_threat < band.x or group_threat > band.y:
+			continue
+		# Weighted so the group reliably turns up among the many mixed packs in its band.
+		for i in GROUP_WEIGHT:
+			if encounters_used.has(group):
+				repeated.append(group)
+			else:
+				fresh.append(group)
 	var choices := fresh if not fresh.is_empty() else repeated
 	if choices.is_empty():
 		return [Data.STARTERS[region]]
