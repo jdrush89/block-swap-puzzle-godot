@@ -29,6 +29,9 @@ const GARBAGE_REVEAL := 0.15
 const GARBAGE_HANG := 0.45
 # Incoming garbage waits this long as a warning icon above the board, then drops straight in.
 const GARBAGE_WARN := 1.2
+# The Giant's stomp lowers the whole stack this many rows; the slide-down plays at SINK_SPEED rows per second.
+const STOMP_ROWS := 2
+const SINK_SPEED := 10.0
 
 var grid: Array = []
 var rng: RandomNumberGenerator
@@ -47,6 +50,10 @@ var pending_hazards: Array[Callable] = []
 # Enemy whose attack is resolving; garbage queued meanwhile shows its symbol.
 var attacker := ""
 var wave_hit_garbage := false
+# Rows pushed below the incoming row by a stomp, nearest first; they rise back before any fresh row.
+var buried: Array = []
+# Visual offset (in rows) left over from a stomp: the stack is drawn this much higher and slides down.
+var sink := 0.0
 
 
 func _init(random: RandomNumberGenerator) -> void:
@@ -532,47 +539,51 @@ func _shift_piece(id: int) -> void:
 	piece.dropped = piece.get("dropped", 0) + 1
 
 
-# The Giant's stomp: every block and garbage piece that is hanging or falling drops straight down to
-# where it would land, skipping the hover and the fall. Clearing, revealing and sliding blocks stay
-# put (as in normal gravity), and blocks keep their chain marks, so a slammed landing can still chain.
-# Returns how many cells moved.
-func slam() -> int:
-	var moved := 0
-	var changed := true
-	while changed:
-		changed = false
-		for y in range(PLAYABLE - 2, -1, -1):
-			for x in COLS:
-				var block: Variant = grid[y][x]
-				if block == null or block.has("piece") or block.has("claimed") or block.has("pending") or block.get("motion", 0.0) > 0.0:
-					continue
-				if grid[y + 1][x] == null:
-					grid[y + 1][x] = block
-					grid[y][x] = null
-					moved += 1
-					changed = true
-		for id: int in garbage.keys():
-			if not garbage[id].has("converting") and not _supported(id) and _clear_below(id):
-				_shift_piece(id)
-				moved += garbage[id].cells.size()
-				changed = true
-	for y in PLAYABLE:
-		for block: Variant in grid[y]:
-			if block != null and not block.has("piece") and (block.has("hang") or block.has("fall")):
-				block.erase("hang")
-				block.erase("fall")
-				block.erase("fresh")
-				block.land = LAND_TIME
-	for id: int in garbage:
-		var piece: Dictionary = garbage[id]
-		if piece.has("hang") or piece.has("fall"):
-			piece.erase("hang")
-			piece.erase("fall")
-			piece.erase("fresh")
-			piece.erase("dropped")
-			piece.land = LAND_TIME
+# The Giant's stomp: the whole stack, garbage included, sinks up to STOMP_ROWS rows. The bottom
+# rows drop into the incoming row and below it (buried) and rise back up before any fresh row.
+# Rows holding garbage never leave the board, so garbage resting near the floor limits the push.
+# Runs when the board is calm (no clears or falls), so every block is at rest. Returns rows pushed.
+func push_down(rows := STOMP_ROWS) -> int:
+	var pushed := 0
+	while pushed < rows and not grid[PLAYABLE - 1].any(func(entry: Variant) -> bool: return entry != null and entry.has("piece")):
+		var incoming: Array = grid.pop_back()
+		buried.push_front(incoming)
+		grid.push_front(_empty_row())
+		for id: int in garbage:
+			var piece: Dictionary = garbage[id]
+			for i in piece.cells.size():
+				piece.cells[i] += Vector2i.DOWN
+			if piece.get("overflow", 0) > 0:
+				var top := []
+				for x in range(piece.x, piece.x + piece.width):
+					top.append(Vector2i(x, 0))
+					grid[0][x] = {"id": id, "piece": id}
+				piece.cells = top + piece.cells
+				piece.overflow -= 1
+		_fill_incoming()
+		pushed += 1
+	if pushed > 0:
+		cursor.y = mini(cursor.y + pushed, PLAYABLE - 1)
+		sink += pushed
 	garbage_landed.emit(-1, 24)
-	return moved
+	return pushed
+
+
+# The row that just sank into the incoming slot drops its transient state and has its gaps
+# (empty columns) filled with fresh blocks, so nothing above can fall into the incoming row.
+func _fill_incoming() -> void:
+	var row: Array = grid[ROWS - 1]
+	for x in COLS:
+		var block: Variant = row[x]
+		if block != null:
+			for key in ["land", "chain", "grace", "hang", "fall", "fresh", "motion", "slide"]:
+				block.erase(key)
+			continue
+		var colors := [0, 1, 2, 3, 4, 5]
+		for side in [x - 1, x + 1]:
+			if side >= 0 and side < COLS and row[side] != null:
+				colors.erase(row[side].get("color", -1))
+		row[x] = _block(colors[rng.randi_range(0, colors.size() - 1)])
 
 
 func _clear_below(id: int) -> bool:
@@ -656,6 +667,7 @@ func erase_row(combo := true) -> Array:
 
 func setup_bonus(pieces: Array) -> void:
 	grid.clear()
+	buried.clear()
 	for y in ROWS:
 		grid.append(_empty_row())
 	for y in range(ROWS - 7, ROWS):
@@ -734,6 +746,7 @@ func _moving() -> bool:
 
 
 func advance(dt: float, speed: float) -> void:
+	sink = maxf(0.0, sink - dt * SINK_SPEED)
 	for entry: Dictionary in queued:
 		entry.warn = maxf(0.0, entry.get("warn", 0.0) - dt)
 	for y in PLAYABLE:
@@ -813,7 +826,7 @@ func advance(dt: float, speed: float) -> void:
 	if rise >= 1.0:
 		rise -= 1.0
 		grid.pop_front()
-		grid.append(_fresh_row(ROWS - 1))
+		grid.append(buried.pop_front() if not buried.is_empty() else _fresh_row(ROWS - 1))
 		for piece: Dictionary in garbage.values():
 			for i in piece.cells.size():
 				piece.cells[i] += Vector2i.UP

@@ -438,11 +438,11 @@ func _finish_battle() -> void:
 		if level.level % 3 == 0:
 			steps.append({"kind": "learn", "hero": level.hero})
 	for i in 1 + battle.chests:
-		var picks := route.roll_equipment(battle.difficulty_total)
+		var picks := route.roll_equipment(roundi(battle.difficulty_total))
 		if not picks.is_empty():
 			steps.append({"kind": "loot", "items": picks})
 	for i in 2 if node.kind == "Boss" else 1:
-		var potion := route.roll_potion(battle.difficulty_total)
+		var potion := route.roll_potion(roundi(battle.difficulty_total))
 		if potion != "":
 			steps.append({"kind": "potion", "id": potion})
 	reward_text = "Experience and gold awarded."
@@ -1754,7 +1754,10 @@ static func incoming_rect(entry: Dictionary, x: float) -> Rect2:
 func _draw_board(glyphs: Array) -> void:
 	art.box(FIELD, Color("#151527"), 14, Color("#33334e"), 2)
 	var board := battle.board
-	var origin := BOARD_POS - Vector2(0, board.rise * TILE)
+	var sink := 0.0 if reduce_motion else board.sink
+	var origin := BOARD_POS - Vector2(0, (board.rise + sink) * TILE)
+	# While a stomp's slide plays, the rows it pushed below the board are still drawn sinking out of view.
+	var rows: Array = board.grid + board.buried.slice(0, ceili(sink))
 	# Top-row squash while pressed against the ceiling (React scales the top row to 0.85).
 	var squish := 0.0
 	if battle.squished():
@@ -1836,9 +1839,9 @@ func _draw_board(glyphs: Array) -> void:
 					art.box(core, Color(1.0, 0.32, 0.22, glow * 0.28), 6)
 			if mark_rect.size.y > 21 and (not piece.has("converting") or piece.converting.index == 0):
 				_garbage_mark(piece, mark_rect, color.darkened(0.29))
-	for y in Board.ROWS:
+	for y in rows.size():
 		for x in Board.COLS:
-			var block: Variant = board.grid[y][x]
+			var block: Variant = rows[y][x]
 			if block == null or block.has("piece") or block.has("popped"):
 				continue
 			var shift := Vector2.ZERO
@@ -1860,7 +1863,7 @@ func _draw_board(glyphs: Array) -> void:
 				color = color.lerp(Color.WHITE, 0.55 if reduce_motion else snappedf(0.5 + 0.28 * sin(duration * 27.0), 0.05))
 			elif block.has("pending"):
 				color = color.lerp(Color.WHITE, 0.25)
-			if y == Board.PLAYABLE:
+			if y >= Board.PLAYABLE:
 				color = color.darkened(0.68)
 			art.box(rect, color.darkened(0.24), 7, color.lightened(0.13))
 			if rect.size.y >= 11:

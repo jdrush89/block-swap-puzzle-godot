@@ -542,72 +542,104 @@ func _move(id: String, behavior: String) -> Array:
 
 
 func _chart_groups() -> void:
-	# The chart's "×N" rows are group fights on the map, rated by the chart's difficulty for the whole group.
-	var groups := {}
-	var outside := 0
+	# A chart "×N" number is the whole group's difficulty: Fishcrow ×3 = 9, so each Fishcrow is 3.
+	var expected := {"bat": 2.5, "sprite": 1.0, "vulture": 5.0 / 3.0, "velociraptor": 3.0, "fire_ant": 5.0 / 3.0, "cactadillo": 3.5, "sun_sprite": 1.0, "fishcrow": 3.0}
+	var per_enemy := true
+	for id: String in expected:
+		per_enemy = per_enemy and is_equal_approx(Data.difficulty(id), expected[id]) and is_equal_approx(Data.difficulty(id) * Data.encounter(id).size(), Data.ENEMIES[id][2])
+	check(per_enemy and Data.PACKS.size() == expected.size(), "Each group enemy's difficulty is its chart group's total split between its members")
+	var trio := Battle.new(Data.encounter("fishcrow"), [Battle.character(0, 3)], 3, 1)
+	check(is_equal_approx(trio.difficulty_total, 9.0), "A Fishcrow trio is a difficulty-9 fight: %.2f" % trio.difficulty_total)
+	# On the map the groups are ordinary fights in their own region's band, most often in their listed size.
+	var listed := {}
+	var with := {}
+	var misplaced := 0
 	for seed in 400:
 		var route := Route.new(seed, 3)
 		for c in route.columns.size():
 			for node: Dictionary in route.columns[c]:
 				if node.kind != "Fight":
 					continue
-				for id: String in Data.CHART_GROUPS:
+				var band: Vector2i = Route.BANDS[floori(c / float(Route.WIDTH))]
+				var threat := 0.0
+				for id: String in node.pack:
+					threat += Data.difficulty(id)
+				for id: String in Data.PACKS:
+					if not id in node.pack:
+						continue
+					with[id] = with.get(id, 0) + 1
 					if node.pack == Data.encounter(id):
-						groups[id] = groups.get(id, 0) + 1
-						var band: Vector2i = Route.BANDS[floori(c / float(Route.WIDTH))]
-						var threat: int = Data.ENEMIES[id][2]
-						var summed: int = threat * node.pack.size()
-						var fits := (threat >= band.x and threat <= band.y) or (summed >= band.x and summed <= band.y)
-						if not id in Data.POOLS[node.region] or not fits:
-							outside += 1
-	check(groups.get("fishcrow", 0) > 0, "Fishcrow ×3 appears as a Forest map fight: %d" % groups.get("fishcrow", 0))
-	check(groups.get("cactadillo", 0) > 0 and groups.get("sun_sprite", 0) > 0, "Cactadillo ×2 and Sun Sprite ×2 appear as Desert map fights: %s" % [groups])
-	check(outside == 0, "Chart groups only appear in their own region and difficulty band")
+						listed[id] = listed.get(id, 0) + 1
+					if not id in Data.POOLS[node.region] or threat < band.x - 0.01 or threat > band.y + 0.01:
+						misplaced += 1
+	var mostly := true
+	for id: String in Data.PACKS:
+		mostly = mostly and listed.get(id, 0) > 0 and listed.get(id, 0) * 2 > with.get(id, 0)
+	check(mostly, "Every chart group shows up in normal map fights, mostly in its listed size: %s of %s" % [listed, with])
+	check(misplaced == 0, "Group enemies only fight in their own region, within the column's difficulty band")
 	var forest := Route.new(1, 3)
-	var trio := false
-	for i in 300:
+	var packs := {}
+	for i in 400:
 		forest.encounters_used.clear()
-		trio = trio or forest._encounter(7, 0, "Fight") == ["fishcrow", "fishcrow", "fishcrow"]
-	check(trio, "A Forest fight in the 5-10 band can roll the full Fishcrow trio")
+		var pack: Array = forest._encounter(7, 0, "Fight")
+		packs[pack] = packs.get(pack, 0) + 1
+	check(packs.get(Data.encounter("fishcrow"), 0) > 0 and packs.has(Data.encounter("velociraptor")), "Forest fights at columns 6-11 roll the Fishcrow and Velociraptor trios")
+	var strays := 0
+	for pack: Array in packs:
+		if "fishcrow" in pack and pack != Data.encounter("fishcrow"):
+			strays += packs[pack]
+	check(strays > 0 and strays < packs[Data.encounter("fishcrow")], "Other Fishcrow counts occasionally show up, far less often than the trio: %d vs %d" % [strays, packs[Data.encounter("fishcrow")]])
 
 
 func _chart_enemies() -> void:
-	# Giant: a stomp with an empty top row slams hanging blocks down and deals 10; a full top row hurts the Giant.
+	# Giant: with an empty top row the stomp deals 10 and pushes the whole stack, garbage included, down 2 rows.
 	var battle := _sure_battle("giant")
 	var giant: Dictionary = battle.enemies[0]
-	for row: Array in battle.board.grid:
+	var board: RefCounted = battle.board
+	for row: Array in board.grid:
 		row.fill(null)
-	_floor(battle.board)
-	for x in Board.COLS:
-		battle.board.grid[Board.PLAYABLE - 1][x] = battle.board._block(x % 6)
-	var floating: Dictionary = battle.board._block(2)
-	floating.hang = Board.HANG_TIME
-	floating.chain = true
-	battle.board.grid[4][3] = floating
+	for y in range(5, Board.ROWS):
+		for x in Board.COLS:
+			if not (y <= 9 and x == 6):
+				board.grid[y][x] = board._block((x + y) % 6)
+	board.grid[4][0] = {"id": 900, "piece": 900}
+	board.grid[4][1] = {"id": 900, "piece": 900}
+	board.garbage[900] = {"kind": "normal", "source": "giant", "cells": [Vector2i(0, 4), Vector2i(1, 4)], "x": 0, "width": 2, "overflow": 0, "hits": 1}
+	board.cursor = Vector2i(3, 8)
+	var before: Array = []
+	for row: Array in board.grid:
+		before.append(row.duplicate())
 	giant.attack = _move("giant", "giant_stomp")
 	var hp: int = battle.party[0].hp
-	var rise: float = battle.board.rise
 	battle._attack(giant)
-	check(battle.board.grid[Board.PLAYABLE - 2][3] == floating and battle.board.grid[4][3] == null, "Titan Step slams a hanging block straight to the bottom")
-	check(not floating.has("hang") and floating.has("chain"), "The slammed block lands at once and keeps its chain mark")
-	check(battle.party[0].hp == hp - 10 and giant.hp == giant.max_hp, "With the top row empty the stomp deals 10")
-	check(not battle.has_effect("Crushed") and battle.board.rise == rise, "The stomp no longer stops or resets the rising stack")
-	battle.board.grid[0][5] = battle.board._block(1)
+	check(battle.party[0].hp == hp - 10 and giant.hp == giant.max_hp and board.pending_hazards.size() == 1, "With the top row empty the stomp deals 10 and queues the push")
+	board.advance(Battle.STEP, 0.0)
+	var shifted := true
+	for y in range(0, Board.ROWS - 1):
+		for x in Board.COLS:
+			var expect: Variant = before[y - 2][x] if y >= 2 else null
+			shifted = shifted and board.grid[y][x] == expect
+	check(shifted, "Every block moves down exactly 2 rows")
+	check(board.garbage[900].cells == [Vector2i(0, 6), Vector2i(1, 6)] and board.grid[6][0].get("piece") == 900 and board.grid[4][0] == null, "Garbage sinks with the stack")
+	check(board.buried.size() == 2 and board.buried[0] == before[Board.PLAYABLE - 1] and board.buried[1] == before[Board.ROWS - 1], "The two bottom rows sink below the board, nearest first")
+	var incoming: Array = board.grid[Board.ROWS - 1]
+	check(incoming[6] != null and incoming[6].has("color") and incoming.slice(0, 6) == before[9].slice(0, 6), "The row sinking into the incoming slot keeps its blocks and has its gap filled")
+	check(board.cursor == Vector2i(3, 10) and is_equal_approx(board.sink, 2.0), "The cursor follows the stack and the slide-down starts 2 rows up")
+	board.rise = 0.9999
+	board.advance(Battle.STEP, 1.0)
+	check(board.grid[Board.ROWS - 1] == before[Board.PLAYABLE - 1] and board.buried.size() == 1, "The next row to rise is the nearest buried row, not a fresh one")
+	board.grid[0][5] = board._block(1)
 	hp = battle.party[0].hp
 	giant.attack = _move("giant", "giant_stomp")
 	battle._attack(giant)
-	check(battle.party[0].hp == hp and giant.hp == giant.max_hp - 5, "A block in the top row braces the stack: the Giant takes 5 instead")
-	var rigid := empty_board()
-	_floor(rigid)
-	for y in range(5, Board.PLAYABLE):
-		rigid.grid[y][0] = rigid._block(y % 3)
-	rigid.add_garbage(Board.COLS, 1)
-	rigid.queued[0].warn = 0.0
-	for i in 200:
-		rigid.advance(Battle.STEP, 0.0)
-	var cells: Array = rigid.garbage.values()[0].cells.duplicate()
-	rigid.slam()
-	check(rigid.garbage.values()[0].cells == cells, "Settled garbage resting on a column stays put when slammed")
+	check(battle.party[0].hp == hp and giant.hp == giant.max_hp - 5 and board.pending_hazards.is_empty(), "A block in the top row braces the stack: the Giant takes 5 instead and nothing moves")
+	var floor_garbage := empty_board()
+	_floor(floor_garbage)
+	for x in Board.COLS:
+		floor_garbage.grid[Board.PLAYABLE - 2][x] = floor_garbage._block(x % 6)
+	floor_garbage.grid[Board.PLAYABLE - 1][0] = {"id": 901, "piece": 901}
+	floor_garbage.garbage[901] = {"kind": "normal", "cells": [Vector2i(0, Board.PLAYABLE - 1)], "x": 0, "width": 1, "overflow": 0, "hits": 1}
+	check(floor_garbage.push_down() == 0 and floor_garbage.garbage[901].cells == [Vector2i(0, Board.PLAYABLE - 1)], "Garbage in the bottom row never leaves the board, so the push stops short")
 	check(Data.ELITES[2].has("giant"), "The Giant is in the Cave elite pool")
 	var giant_seen := false
 	for seed_value in 60:
