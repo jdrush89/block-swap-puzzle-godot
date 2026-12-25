@@ -541,6 +541,220 @@ func _move(id: String, behavior: String) -> Array:
 	return []
 
 
+func _item_battle(items: Array, pack := ["golem"], heroes := 1) -> RefCounted:
+	var party := []
+	for i in heroes:
+		party.append(Battle.character(i, 3))
+	for id: String in items:
+		Battle.equip(party[1 if Data.EQUIPMENT[id].only == "warrior" else 0], id)
+	var battle := Battle.new(pack, party, 3, 7)
+	for hero: Dictionary in battle.party:
+		hero.stats[2] = 0
+		hero.max_hp = 400
+		hero.hp = 400
+	return battle
+
+
+func _chart_items() -> void:
+	# Prices sit inside each rarity's band.
+	var bands := {"common": Vector2i(40, 55), "uncommon": Vector2i(50, 85), "rare": Vector2i(90, 200), "heroic": Vector2i(250, 350)}
+	var new_items := ["ring-of-repeat", "ring-of-enhancement", "pin-of-succession", "wings-of-righteousness", "sawtooth-helm", "lucky-7-necklace",
+		"sacrificial-robes", "sacrificial-breastplate", "boots-of-endless-growth", "slippers-of-growth", "ring-of-wealth", "shrunken-head",
+		"battered-shield", "makeshift-shield", "ornate-buckler", "tower-shield", "power-suit", "staff-of-the-moon"]
+	var priced := new_items.all(func(id: String) -> bool:
+		var band: Vector2i = bands[Data.EQUIPMENT[id].rarity]
+		return Data.EQUIPMENT[id].price >= band.x and Data.EQUIPMENT[id].price <= band.y)
+	check(priced and Data.EQUIPMENT["boots-of-growth"].name != Data.EQUIPMENT["boots-of-endless-growth"].name, "All 18 chart items are priced within their rarity band, with distinct names")
+	var route := Route.new(3, 3)
+	route.recruit()
+	var offered := {}
+	for i in 400:
+		for rarity: String in Data.RARITIES:
+			for id: String in route._equipment_pool(rarity, []):
+				offered[id] = true
+	check(new_items.all(func(id: String) -> bool: return offered.has(id)), "Every new item is in the reward and shop pools")
+
+	# Ring of Repeat: the next spell happens twice, once per fight; mana is spent once.
+	var battle := _item_battle(["ring-of-repeat"])
+	battle.resources[0] = [20, 20, 20, 20, 20, 20]
+	check(battle.gear_actives().size() == 1 and battle.use_gear(0) and battle.has_effect("Repeat"), "Ring of Repeat arms a repeat")
+	var hp: int = battle.enemies[0].hp
+	check(battle.cast(0) and battle.enemies[0].hp == hp - 2 * battle.level(0) and battle.resources[0][0] == 17, "The next Fireball hits twice for the cost of one")
+	check(not battle.has_effect("Repeat") and battle.gear_wait(0) < 0.0 and not battle.use_gear(0), "Repeat is spent and works once per fight")
+	battle = _item_battle([], ["golem"], 2)
+	Battle.equip(battle.party[1], "ring-of-repeat")
+	battle.active = 1
+	battle.resources[1] = [0, 0, 3, 0, 0, 0]
+	battle.use_gear(0)
+	hp = battle.enemies[0].hp
+	battle.cast(0)
+	check(battle.enemies[0].hp == hp - 2 * (2 + 3 * 2) and battle.resources[1][2] == 0, "A repeated Slash uses the same Power twice, then spends it once")
+
+	# Ring of Enhancement copies the other ring; alone it does nothing.
+	battle = _item_battle(["ring-of-enhancement"])
+	check(battle.gold == Data.ENEMIES["golem"][4] and Battle.equipped(battle.party[0]).size() == 2, "Ring of Enhancement does nothing without another ring")
+	battle = _item_battle(["ring-of-wealth", "ring-of-enhancement"])
+	check(battle.gold == Data.ENEMIES["golem"][4] + 40, "Ring of Enhancement doubles Ring of Wealth: +40 gold")
+	battle = _item_battle(["ring-of-repeat", "ring-of-enhancement"])
+	battle.resources[0] = [20, 20, 20, 20, 20, 20]
+	check(battle.use_gear(0) and battle.cast(0) and battle.use_gear(0) and not battle.use_gear(0), "Copying Ring of Repeat gives a second repeat per fight")
+	battle = _item_battle(["mana-ring-of-3s", "ring-of-enhancement"])
+	_wave(battle, [3, 0, 0, 0, 0, 0])
+	battle._on_chain_end(1)
+	check(battle.resources[0][0] == 1 + 2, "Copying the Mana Ring of 3s adds its bonus twice")
+
+	# Ring of Wealth.
+	battle = _item_battle(["ring-of-wealth"])
+	check(battle.gold == Data.ENEMIES["golem"][4] + 20, "Ring of Wealth: +20 gold from the fight")
+
+	# Pin of Succession: a chain or a 4+ match makes you invincible for 3 seconds.
+	battle = _item_battle(["pin-of-succession"])
+	_wave(battle, [3, 0, 0, 0, 0, 0])
+	check(not battle.has_effect("Invincible"), "A plain 3-match isn't a combo")
+	_wave(battle, [4, 0, 0, 0, 0, 0])
+	hp = battle.party[0].hp
+	battle._player_damage(10, false, battle.enemies[0])
+	battle._player_damage(10, true)
+	check(battle.has_effect("Invincible") and battle.party[0].hp == hp, "A 4-match makes you invincible to attacks and magic")
+	for i in roundi(3.1 / Battle.STEP):
+		battle.time += Battle.STEP
+	battle._player_damage(10, false, battle.enemies[0])
+	check(battle.party[0].hp < hp, "Invincibility ends after 3 seconds")
+	battle = _item_battle(["pin-of-succession"])
+	_wave(battle, [3, 0, 0, 0, 0, 0], 2)
+	check(battle.has_effect("Invincible"), "A chain is a combo too")
+
+	# Wings of Righteousness: revealed garbage hangs a second longer.
+	battle = _item_battle(["wings-of-righteousness"])
+	battle.advance(false, false)
+	check(is_equal_approx(battle.board.reveal_hang, Board.GARBAGE_HANG + 1.0), "Wings of Righteousness: revealed garbage hangs an extra second")
+	var board := empty_board()
+	_floor(board)
+	board.reveal_hang = Board.GARBAGE_HANG + 1.0
+	board.garbage[50] = {"kind": "normal", "cells": [Vector2i(0, 5)], "x": 0, "width": 1, "overflow": 0, "hits": 1}
+	board.grid[5][0] = {"id": 50, "piece": 50}
+	board._convert(50, true)
+	var reveal_steps := roundi((Board.GARBAGE_FLASH + Board.GARBAGE_REVEAL) / Battle.STEP) + 2
+	_steps(board, reveal_steps)
+	var block: Variant = board.grid[5][0]
+	check(block != null and block.has("hang") and block.hang > Board.GARBAGE_HANG, "The revealed block is still hanging past the usual hang time")
+	_steps(board, roundi((Board.GARBAGE_HANG + 1.0) / Battle.STEP) + 40)
+	check(board.grid[5][0] == null and board.grid[Board.PLAYABLE - 1][0] != null, "Then it falls")
+
+	# Sawtooth Helm: clears the lowest garbage piece, once per fight, and isn't spent with no garbage.
+	battle = _item_battle(["sawtooth-helm"])
+	for row: Array in battle.board.grid:
+		row.fill(null)
+	check(not battle.use_gear(0) and battle.gear_wait(0) == 0.0, "No garbage: the saw isn't spent")
+	for k in 2:
+		var y := 4 + k * 5
+		battle.board.garbage[60 + k] = {"kind": "normal", "cells": [Vector2i(0, y), Vector2i(1, y)], "x": 0, "width": 2, "overflow": 0, "hits": 1}
+		battle.board.grid[y][0] = {"id": 60 + k, "piece": 60 + k}
+		battle.board.grid[y][1] = {"id": 60 + k, "piece": 60 + k}
+	check(battle.use_gear(0) and battle.board.garbage[61].has("converting") and not battle.board.garbage[60].has("converting"), "The Sawtooth Helm clears the lowest garbage")
+	check(battle.gear_wait(0) < 0.0, "Once per fight")
+
+	# Lucky 7 Necklace: every 7th match is +1 Luck for the fight.
+	battle = _item_battle(["lucky-7-necklace"])
+	var luck: int = battle.stat(5)
+	for i in 6:
+		_wave(battle, [3, 0, 0, 0, 0, 0])
+	check(battle.stat(5) == luck, "Six matches: no luck yet")
+	_wave(battle, [3, 0, 0, 0, 0, 0])
+	check(battle.stat(5) == luck + 1, "The 7th match raises Luck by 1")
+	for i in 7:
+		_wave(battle, [3, 0, 0, 0, 0, 0])
+	check(battle.stat(5) == luck + 2 and Battle.total_stat(battle.party[0], 5) == luck - 0, "The 14th raises it again, only for this fight")
+
+	# Sacrificial gear.
+	battle = _item_battle(["sacrificial-robes"])
+	var fire: int = battle.level(0)
+	battle._player_damage(9, true)
+	check(battle.level(0) == fire + 1 and battle.level(5) == Battle.element_level(battle.party[0], 5) + 1, "Sacrificial Robes: 9 damage taken is +1 to every element")
+	battle._player_damage(1, true)
+	check(battle.level(0) == fire + 2 and Battle.element_level(battle.party[0], 0) == fire, "10 damage is +2, for this fight only")
+	battle = _item_battle(["sacrificial-breastplate"])
+	var strength: int = battle.stat(1)
+	battle._player_damage(15, true)
+	check(battle.stat(1) == strength + 3, "Sacrificial Breastplate: 15 damage taken is +3 Strength")
+
+	# Growth boots.
+	route = Route.new(4, 3)
+	Battle.equip(route.party[0], "boots-of-endless-growth")
+	var before: Array = route.party[0].stats.duplicate()
+	var notes: Array = route.finish_fight(["golem"])
+	var gained := 0
+	for i in 6:
+		gained += route.party[0].stats[i] - before[i]
+	check(gained == 1 and notes.size() == 1, "Boots of Endless Growth: +1 to a random stat after a fight (%s)" % [notes])
+	Battle.equip(route.party[0], "slippers-of-growth")
+	var elements: Array = route.party[0].elements.duplicate()
+	notes = route.finish_fight(["golem"])
+	gained = 0
+	for i in 6:
+		gained += route.party[0].elements[i] - elements[i]
+	check(gained == 1 and notes.size() == 1, "Slippers of Growth: +1 to a random element after a fight")
+	check(Battle.can_equip(0, "slippers-of-growth") and not Battle.can_equip(1, "slippers-of-growth") and not Battle.can_equip(1, "sacrificial-robes"), "Slippers and Robes are Wizard-only")
+
+	# Shrunken Head: enemy attacks charge 20% slower for the first minute.
+	battle = _item_battle(["shrunken-head"])
+	var plain := _item_battle([])
+	for i in 60:
+		battle.advance(false, false)
+		plain.advance(false, false)
+	check(is_equal_approx(battle.enemies[0].charge, plain.enemies[0].charge * 0.8), "Shrunken Head: 20% slower charge early on")
+	battle.time = Battle.EARLY_SLOW_TIME
+	plain.time = Battle.EARLY_SLOW_TIME
+	var a: float = battle.enemies[0].charge
+	var b: float = plain.enemies[0].charge
+	battle.advance(false, false)
+	plain.advance(false, false)
+	check(is_equal_approx(battle.enemies[0].charge - a, plain.enemies[0].charge - b), "After a minute the charge is normal")
+
+	# Shields.
+	for pair: Array in [["battered-shield", 1], ["ornate-buckler", 2], ["tower-shield", 3]]:
+		battle = _item_battle([pair[0]])
+		hp = battle.party[0].hp
+		battle._player_damage(10, false, battle.enemies[0])
+		check(battle.party[0].hp == hp - (10 - pair[1]) and not Data.EQUIPMENT[pair[0]].has("strike") and Data.EQUIPMENT[pair[0]].slot == "1h_weapon", "%s gives %d defense, no weapon meter" % [Data.EQUIPMENT[pair[0]].name, pair[1]])
+	battle = _item_battle(["makeshift-shield"], ["fishcrow"])
+	battle.enemies[0].attack = _move("fishcrow", "flurry")
+	hp = battle.party[0].hp
+	battle._attack(battle.enemies[0])
+	check(battle.party[0].hp == hp, "Makeshift Shield blocks a whole attack, all 5 pecks")
+	battle.enemies[0].attack = _move("fishcrow", "flurry")
+	battle._attack(battle.enemies[0])
+	check(battle.party[0].hp == hp - 5, "Only once per fight")
+
+	# Power Suit: one known ability is its level 2 version for the fight.
+	battle = _item_battle(["power-suit"])
+	var upgraded := []
+	for slot in battle.party[0].abilities.size():
+		if battle.ability(slot) != battle.party[0].abilities[slot]:
+			upgraded.append(battle.ability(slot))
+	check(upgraded.size() == 1 and upgraded[0].ends_with("-2") and not battle.party[0].abilities.has(upgraded[0]), "Power Suit upgrades one known ability for the fight only")
+	var seen := {}
+	for seed_value in 30:
+		var party := [Battle.character(0, 3)]
+		Battle.equip(party[0], "power-suit")
+		var suited := Battle.new(["golem"], party, 3, seed_value)
+		for slot in 2:
+			if suited.ability(slot).ends_with("-2"):
+				seen[slot] = true
+	check(seen.size() == 2, "The upgraded ability is picked at random")
+
+	# Staff of the Moon.
+	battle = _item_battle(["staff-of-the-moon"])
+	check(Battle.weapons(battle.party[0]).size() == 1 and Data.EQUIPMENT["staff-of-the-moon"].strike == [8, 4], "Staff of the Moon has a heroic weapon meter: 4 damage every 8 blocks")
+	battle.party[0].stats[1] = 0
+	hp = battle.enemies[0].hp
+	_wave(battle, [0, 0, 0, 0, 0, 5])
+	check(battle.enemies[0].hp == hp - 2 - 10, "A 5-block Moon match: 2 combo damage + 10 Moon damage")
+	hp = battle.enemies[0].hp
+	_wave(battle, [5, 0, 0, 0, 0, 0])
+	check(battle.enemies[0].hp == hp - 2 - 4, "A 5-block Fire match: 2 combo damage (and the 8-block meter fills for 4)")
+
+
 func _chart_groups() -> void:
 	# A chart "×N" number is the whole group's difficulty: Fishcrow ×3 = 9, so each Fishcrow is 3.
 	var expected := {"bat": 2.5, "sprite": 1.0, "vulture": 5.0 / 3.0, "velociraptor": 3.0, "fire_ant": 5.0 / 3.0, "cactadillo": 3.5, "sun_sprite": 1.0, "fishcrow": 3.0}
@@ -1008,11 +1222,15 @@ func _weapon_meters() -> void:
 		var definition: Dictionary = Data.EQUIPMENT[id]
 		if not definition.slot.ends_with("_weapon"):
 			continue
+		# Shields use a hand slot but aren't weapons: no meter.
+		if id.ends_with("shield") or id.ends_with("buckler"):
+			check(not definition.has("strike"), "%s has no weapon meter" % definition.name)
+			continue
 		weapons.append(id)
 		var info: Array = definition.get("strike", [])
 		if info.size() != 2 or info[0] <= 0 or info[1] <= 0 or not definition.text.ends_with(Data.strike_text(info)):
 			bad.append(id)
-	check(weapons.size() == 10 and bad.is_empty(), "Every weapon has a block threshold and damage shown in its description: %s" % [bad])
+	check(weapons.size() == 11 and bad.is_empty(), "Every weapon has a block threshold and damage shown in its description: %s" % [bad])
 	check(Data.EQUIPMENT["gnarled-staff"].strike == [12, 1], "The starting staff deals 1 damage every 12 blocks")
 	var unfair := []
 	for a: String in weapons:
@@ -1853,7 +2071,7 @@ func _gear_icons() -> void:
 			invalid.append(id)
 		else:
 			looks[str(spec)] = id
-	check(Data.EQUIPMENT.size() == 31 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 31 items has a drawn icon %s" % [invalid])
+	check(Data.EQUIPMENT.size() == 49 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 49 items has a drawn icon %s" % [invalid])
 	check(looks.size() == Data.EQUIPMENT.size(), "No two items share the same icon")
 
 
@@ -1902,7 +2120,8 @@ func _move_fx() -> void:
 	for found in pattern.search_all(source):
 		statuses.append(found.get_string(1))
 	for gear: String in Data.EQUIPMENT:
-		if Data.EQUIPMENT[gear].has("active"):
+		# Instant gear abilities (the Sawtooth Helm's Saw) aren't statuses.
+		if Data.EQUIPMENT[gear].has("active") and Data.EQUIPMENT[gear].active.duration > 0.0:
 			statuses.append(Data.EQUIPMENT[gear].active.name)
 	var unanimated := statuses.filter(func(name: String) -> bool: return Fx.LASTING.get(name, "") not in Fx.LOOKS)
 	check(statuses.size() >= 15 and unanimated.is_empty(), "Every timed status has a lasting animation %s" % [unanimated])
@@ -2030,6 +2249,7 @@ func _physics() -> void:
 	_armor_minimum()
 	_chart_enemies()
 	_chart_groups()
+	_chart_items()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()
