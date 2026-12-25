@@ -8,7 +8,11 @@ const COLUMNS := 25
 const SERVICES := ["Shop", "Bonfire", "Blacksmith", "Shrine", "Event"]
 const LOCK_CHANCE := 0.35
 const BRANCH_CHANCE := 0.5
-const GROUP_WEIGHT := 4
+# Map fights: a chart group in its listed size ("Fishcrow ×3") counts as GROUP_WEIGHT ordinary packs.
+# Any other pack holding a group enemy (a lone Fishcrow, a pair, or mixed with others) is only allowed
+# in STRAY_CHANCE of fights, so the listed size is by far the most common way to meet the group.
+const GROUP_WEIGHT := 3.0
+const STRAY_CHANCE := 0.05
 const BANDS := [Vector2i(2, 5), Vector2i(5, 10), Vector2i(11, 15), Vector2i(16, 20)]
 
 static var save_path := SAVE
@@ -136,7 +140,7 @@ static func _crosses(here: Array, source: int, target: int) -> bool:
 
 func _encounter(c: int, region: int, kind: String) -> Array:
 	if c == 0:
-		return [Data.STARTERS[region] if region != 0 or rng.randf() < 0.75 else "sprite"]
+		return Data.encounter(Data.STARTERS[region] if region != 0 or rng.randf() < 0.75 else "sprite")
 	if kind == "Elite":
 		return [Data.ELITES[region][rng.randi_range(0, 1)]]
 	if kind != "Fight":
@@ -145,8 +149,7 @@ func _encounter(c: int, region: int, kind: String) -> Array:
 	var pool := []
 	for group: Array in Data.POOLS:
 		pool.append_array(group)
-	var fresh := []
-	var repeated := []
+	var candidates := []
 	for i in pool.size():
 		for j in range(i - 1, pool.size()):
 			for k in range(j - 1, pool.size()) if j >= i else [j - 1]:
@@ -155,36 +158,55 @@ func _encounter(c: int, region: int, kind: String) -> Array:
 					pack.append(pool[j])
 					if k >= j:
 						pack.append(pool[k])
-				var threat := 0
+				var threat := 0.0
 				var regional := false
 				for id: String in pack:
-					threat += Data.ENEMIES[id][2]
+					threat += Data.difficulty(id)
 					regional = regional or id in Data.POOLS[region]
-				if not regional or threat < band.x or threat > band.y:
+				if not regional or threat < band.x - 0.01 or threat > band.y + 0.01:
 					continue
-				if encounters_used.has(pack):
-					repeated.append(pack)
-				else:
-					fresh.append(pack)
-	for id: String in Data.POOLS[region]:
-		var group := Data.encounter(id)
-		if not id in Data.CHART_GROUPS or group in fresh or group in repeated:
-			continue
-		var group_threat: int = Data.ENEMIES[id][2]
-		if group_threat < band.x or group_threat > band.y:
-			continue
-		# Weighted so the group reliably turns up among the many mixed packs in its band.
-		for i in GROUP_WEIGHT:
-			if encounters_used.has(group):
-				repeated.append(group)
-			else:
-				fresh.append(group)
-	var choices := fresh if not fresh.is_empty() else repeated
-	if choices.is_empty():
+				# Group enemies stay in their own region rather than joining other regions' mixed packs.
+				if pack.any(func(id: String) -> bool: return Data.PACKS.has(id) and not id in Data.POOLS[region]):
+					continue
+				candidates.append(pack)
+	if candidates.is_empty():
 		return [Data.STARTERS[region]]
-	var pack: Array = choices[rng.randi_range(0, choices.size() - 1)]
-	encounters_used[pack] = true
-	return pack
+	if rng.randf() >= STRAY_CHANCE:
+		var kept := candidates.filter(func(pack: Array) -> bool: return stray_groups(pack).is_empty())
+		if not kept.is_empty():
+			candidates = kept
+	var choices := candidates.filter(func(pack: Array) -> bool: return not encounters_used.has(pack))
+	if choices.is_empty():
+		choices = candidates
+	var weights := []
+	var total := 0.0
+	for pack: Array in choices:
+		var weight := pack_weight(pack)
+		weights.append(weight)
+		total += weight
+	var roll := rng.randf() * total
+	for i in choices.size():
+		roll -= weights[i]
+		if roll < 0.0 or i == choices.size() - 1:
+			encounters_used[choices[i]] = true
+			return choices[i]
+	return choices[0]
+
+
+# Group enemies in a pack that is not their listed group ("Fishcrow" in a lone Fishcrow or a mixed pack).
+static func stray_groups(pack: Array) -> Array:
+	var ids := []
+	for id: String in pack:
+		if Data.PACKS.has(id) and pack != Data.encounter(id) and not id in ids:
+			ids.append(id)
+	return ids
+
+
+static func pack_weight(pack: Array) -> float:
+	for id: String in Data.PACKS:
+		if pack == Data.encounter(id):
+			return GROUP_WEIGHT
+	return 1.0
 
 
 func available() -> Array:

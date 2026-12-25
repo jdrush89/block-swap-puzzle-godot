@@ -78,7 +78,7 @@ var last_chain := 0
 var chain_time := 0.0
 var gold := 0
 var xp := 0
-var difficulty_total := 0
+var difficulty_total := 0.0
 var chests := 0
 var raised := 0
 # Pressing Shift locks the fast raise until the next row is fully up; it stays on for the next row
@@ -278,7 +278,7 @@ func _init(pack: Array, combat_party: Array, mode: int, seed_value: int, elite_s
 		_spawn(id, maxi(1, floori(Data.ENEMIES[id][1] * elite_scale)))
 		xp += Data.ENEMIES[id][3]
 		gold += Data.ENEMIES[id][4]
-		difficulty_total += Data.ENEMIES[id][2]
+		difficulty_total += Data.difficulty(id)
 
 
 func stat(index: int, hero_index := -1) -> int:
@@ -980,7 +980,7 @@ func _attack(enemy: Dictionary) -> void:
 		"giant_stomp":
 			hits = not board.top_occupied()
 			if hits:
-				board.slam()
+				board.pending_hazards.append(board.push_down)
 			else:
 				strike(enemy, 5)
 		"curse":

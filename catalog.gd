@@ -165,7 +165,8 @@ const BONUS_GARBAGE := {
 	"troll": Vector2i(8, 2), "owl_man": Vector2i(8, 2), "carnivorous_plant": Vector2i(8, 2), "goblin_wizard": Vector2i(8, 1), "bomb": Vector2i(8, 1),
 }
 
-# Enemy record: name, HP, difficulty, XP, gold, art, attack records.
+# Enemy record: name, HP, difficulty, XP, gold, art, attack records. For enemies that come in a
+# group (PACKS, the chart's "×N" rows) the difficulty is the whole group's; see difficulty().
 # Attack record: name, charge seconds, behavior, optional damage and parameter.
 const ENEMIES := {
 	"wolf": ["Wolf", 10, 2, 10, 20, "wolf", [["Bite", 10, "damage", 2], ["Lunge", 10, "garbage"]]],
@@ -229,9 +230,7 @@ const SEAL_TIME := 15.0 # Goblin Wizard's Silence: no matches clear
 const PIXIE_TIME := 10.0
 const PIXIE_RISE := 1.5
 
-# Enemy-chart rows listed as a group ("Fishcrow ×3"): the chart's difficulty rates the whole group, so the
-# full pack is also a map fight at that threat in its own region.
-const CHART_GROUPS := ["cactadillo", "sun_sprite", "fishcrow"]
+# Listed group size for the chart's "×N" rows. Map fights favour these exact groups.
 const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_ant": 3, "cactadillo": 2, "sun_sprite": 2, "fishcrow": 3}
 # What each enemy move does, in the same order as the moves in ENEMIES. Damage is the base value;
 # Strength (Blob's Grow, Phoenix's Sun Power, Vulture's rally) adds to it.
@@ -256,7 +255,7 @@ const MOVE_INFO := {
 	"shaman": ["Raises a barrier against two elements (shown on the shaman). Damage of those elements is blocked.", "Deals magic damage equal to the number of blocks of the marked color on your board."],
 	"trex": ["Sweeps its tail, dropping 3 or 4 full garbage rows.", "Chomps for 8 damage if any block is in the top 3 rows."],
 	"blob": ["Flops onto the board, dropping a full garbage row and dealing 1 damage.", "Grows, permanently gaining 1 Strength (+1 damage to every hit)."],
-	"giant": ["Stomps for 10 damage and slams every hanging or falling block and garbage piece straight down to where it lands. If any block is in the top row, the stack braces and the Giant takes 5 damage instead.", "Drops 2 full garbage rows and deals 4 damage."],
+	"giant": ["Stomps for 10 damage and pushes the whole stack, garbage included, down 2 rows; the bottom rows sink out of sight and rise back up first. If any block is in the top row, the stack braces and the Giant takes 5 damage instead.", "Drops 2 full garbage rows and deals 4 damage."],
 	"utahraptor": ["Drops a full garbage row and speeds up the rising stack for 12s.", "Swipes for 8 damage if the top 3 rows are empty."],
 	"giant_worm": ["Drops 2 full rows of sand garbage. Revealed blocks are sand, which only matches sand and gives no mana.", "Binds you for 3 damage every 3s until you make 3 matches."],
 	"phoenix": ["Deals 5 damage if your cursor is within one column of the marked column.", "Stores sun power: its next hit deals 5 extra damage. Revives once at half HP with +4 Strength."],
@@ -396,6 +395,11 @@ static func spell_text(id: String, levels: Array) -> String:
 			var base := 2 if id == "rainbow-blast" else 3
 			return "Six elemental hits on random enemies for %d + half each element level." % base
 	return ""
+
+# One enemy's difficulty: a ×N group's listed difficulty is shared by its members (Fishcrow ×3 = 9, so 3 each).
+static func difficulty(id: String) -> float:
+	return float(ENEMIES[id][2]) / PACKS.get(id, 1)
+
 
 static func encounter(id: String) -> Array:
 	if id == "spider_wolf":
