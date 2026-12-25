@@ -5,7 +5,7 @@ const INK := Color("#e9e9fa")
 # Enemies without painted art whose portrait shows their garbage symbol ("symbol:<id>"), in this colour.
 const SYMBOL_TINTS := {
 	"cactadillo": "#8fd46a", "sun_sprite": "#ffd23f", "fishcrow": "#7fb4ff", "troll": "#9bb36a",
-	"owl_man": "#d8b48a", "bomb": "#8a8aa8", "goblin_wizard": "#b77cff", "carnivorous_plant": "#5fd07a", "fly": "#c9d0a0",
+	"owl_man": "#d8b48a", "bomb": "#8a8aa8", "goblin_wizard": "#b77cff", "carnivorous_plant": "#5fd07a", "fly": "#c9d0a0", "crystal_bat": "#7fe0ff",
 }
 const MUTED := Color("#9999b4")
 const ACCENT := Color("#a48cff")
