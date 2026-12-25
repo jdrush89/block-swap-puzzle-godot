@@ -1787,8 +1787,12 @@ func _draw_board(glyphs: Array) -> void:
 	for id: int in board.garbage:
 		var piece: Dictionary = board.garbage[id]
 		var ignited := battle.piece_ignited(piece)
-		var p: Vector2i = piece.cells[0]
-		var end: Vector2i = piece.cells.back()
+		# The span includes rows a stomp pushed into the incoming row or below the board.
+		var span: Rect2i = board.piece_span(id)
+		if not span.has_area():
+			continue
+		var p: Vector2i = span.position
+		var end: Vector2i = span.end - Vector2i.ONE
 		var drop: float = piece.get("fall", 0.0) if not reduce_motion else 0.0
 		var hidden: int = piece.get("overflow", 0)
 		var rect := _landing(Rect2(origin + Vector2(p) * TILE + Vector2(0, (drop - hidden) * TILE), Vector2(end - p + Vector2i(1, 1 + hidden)) * TILE - Vector2(4, 4)), piece.get("land", 0.0))
@@ -1839,6 +1843,14 @@ func _draw_board(glyphs: Array) -> void:
 					art.box(core, Color(1.0, 0.32, 0.22, glow * 0.28), 6)
 			if mark_rect.size.y > 21 and (not piece.has("converting") or piece.converting.index == 0):
 				_garbage_mark(piece, mark_rect, color.darkened(0.29))
+	# Garbage pushed into the incoming row (or sinking below it) is dimmed like the incoming blocks.
+	for id: int in board.garbage:
+		var span: Rect2i = board.piece_span(id)
+		var top := maxi(span.position.y, Board.PLAYABLE)
+		if span.has_area() and span.end.y > top:
+			var dim := Rect2(origin + Vector2(span.position.x, top) * TILE, Vector2(span.size.x, span.end.y - top) * TILE - Vector2(4, 4)).intersection(FIELD.grow(-3))
+			if dim.has_area():
+				art.box(dim, Color(0.03, 0.03, 0.08, 0.68), 7)
 	for y in rows.size():
 		for x in Board.COLS:
 			var block: Variant = rows[y][x]

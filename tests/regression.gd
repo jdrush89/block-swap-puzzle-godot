@@ -591,6 +591,54 @@ func _chart_groups() -> void:
 	check(strays > 0 and strays < packs[Data.encounter("fishcrow")], "Other Fishcrow counts occasionally show up, far less often than the trio: %d vs %d" % [strays, packs[Data.encounter("fishcrow")]])
 
 
+# A 3x2 garbage piece resting on the floor: a stomp sinks its top row into the incoming row and its
+# bottom row below the board; it stays garbage and rises back as garbage (or clears into plain blocks).
+func _stomp_garbage(reveal: bool) -> void:
+	var board := empty_board()
+	_floor(board)
+	var bottom := Board.PLAYABLE - 1
+	for y in [bottom - 2, bottom - 1, bottom]:
+		for x in range(3, Board.COLS):
+			board.grid[y][x] = board._block((x + y) % 6)
+	board.garbage[901] = {"kind": "normal", "cells": [], "x": 0, "width": 3, "overflow": 0, "hits": 1}
+	for y in [bottom - 1, bottom]:
+		for x in 3:
+			board.grid[y][x] = {"id": 901, "piece": 901}
+			board.garbage[901].cells.append(Vector2i(x, y))
+	for x in 3:
+		board.grid[bottom - 2][x] = board._block((x + 1) % 6)
+	var floor_row: Array = board.grid[Board.PLAYABLE]
+	var pushed: int = board.push_down()
+	var piece: Dictionary = board.garbage[901]
+	if not reveal:
+		check(pushed == 2, "Garbage on the floor doesn't stop the push: the whole stack drops 2 rows")
+		check(piece.cells == [Vector2i(0, Board.PLAYABLE), Vector2i(1, Board.PLAYABLE), Vector2i(2, Board.PLAYABLE)] and piece.get("sunk", 0) == 1, "The piece's top row sinks into the incoming row and its bottom row below the board")
+		check(board.buried.size() == 2 and board.buried[0].slice(0, 3).all(func(e: Variant) -> bool: return e != null and e.get("piece", -1) == 901) and board.buried[1] == floor_row, "The buried row keeps its garbage cells, above the old incoming row")
+		check(board.piece_span(901) == Rect2i(0, Board.PLAYABLE, 3, 2), "The piece still spans both rows for drawing")
+		for i in 20:
+			board.advance(Battle.STEP, 0.0)
+		check(board.garbage.has(901) and board.garbage[901].cells.size() == 3 and not board.busy() and board.grid[bottom][0] != null and board.grid[bottom][0].has("color"), "Sunk garbage stays put and the blocks above it rest on it")
+		board.rise = 0.9999
+		board.advance(Battle.STEP, 1.0)
+		check(piece.cells == [Vector2i(0, bottom), Vector2i(1, bottom), Vector2i(2, bottom), Vector2i(0, Board.PLAYABLE), Vector2i(1, Board.PLAYABLE), Vector2i(2, Board.PLAYABLE)] and not piece.has("sunk"), "Rising brings the buried garbage row back as part of the piece")
+		check(board.grid[Board.PLAYABLE].slice(0, 3).all(func(e: Variant) -> bool: return e != null and e.get("piece", -1) == 901) and board.buried == [floor_row], "The returned garbage row is back on the board")
+		return
+	board._convert(901, true)
+	for i in 200:
+		board.advance(Battle.STEP, 0.0)
+	var leftovers := false
+	for row: Array in board.grid + board.buried:
+		leftovers = leftovers or row.any(func(e: Variant) -> bool: return e != null and e.has("piece"))
+	check(not board.garbage.has(901) and not leftovers, "Clearing a sunk piece leaves no garbage behind, even below the board")
+	var plain := true
+	for x in 3:
+		var hidden: Variant = board.grid[Board.PLAYABLE][x]
+		var deep: Variant = board.buried[0][x]
+		plain = plain and hidden != null and hidden.has("color") and not hidden.has("chain") and not hidden.has("hang") and not hidden.has("pending")
+		plain = plain and deep != null and deep.has("color")
+	check(plain, "Its incoming-row and buried cells become ordinary blocks")
+
+
 func _chart_enemies() -> void:
 	# Giant: with an empty top row the stomp deals 10 and pushes the whole stack, garbage included, down 2 rows.
 	var battle := _sure_battle("giant")
@@ -633,13 +681,8 @@ func _chart_enemies() -> void:
 	giant.attack = _move("giant", "giant_stomp")
 	battle._attack(giant)
 	check(battle.party[0].hp == hp and giant.hp == giant.max_hp - 5 and board.pending_hazards.is_empty(), "A block in the top row braces the stack: the Giant takes 5 instead and nothing moves")
-	var floor_garbage := empty_board()
-	_floor(floor_garbage)
-	for x in Board.COLS:
-		floor_garbage.grid[Board.PLAYABLE - 2][x] = floor_garbage._block(x % 6)
-	floor_garbage.grid[Board.PLAYABLE - 1][0] = {"id": 901, "piece": 901}
-	floor_garbage.garbage[901] = {"kind": "normal", "cells": [Vector2i(0, Board.PLAYABLE - 1)], "x": 0, "width": 1, "overflow": 0, "hits": 1}
-	check(floor_garbage.push_down() == 0 and floor_garbage.garbage[901].cells == [Vector2i(0, Board.PLAYABLE - 1)], "Garbage in the bottom row never leaves the board, so the push stops short")
+	_stomp_garbage(false)
+	_stomp_garbage(true)
 	check(Data.ELITES[2].has("giant"), "The Giant is in the Cave elite pool")
 	var giant_seen := false
 	for seed_value in 60:

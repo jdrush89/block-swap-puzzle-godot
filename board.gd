@@ -168,7 +168,7 @@ func claim_matches(depth: int = 0) -> bool:
 		block.claimed = true
 		for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
 			var other: Variant = cell(p + offset)
-			if other != null and other.has("piece"):
+			if other != null and other.has("piece") and p.y + offset.y < PLAYABLE:
 				adjacent[other.piece] = true
 	for id: int in adjacent:
 		if garbage.has(id) and garbage[id].kind not in ["chest", "trick"] and not garbage[id].has("converting"):
@@ -313,6 +313,11 @@ func _convert(id: int, reveal: bool) -> void:
 	var piece: Dictionary = garbage[id]
 	for p: Vector2i in piece.cells:
 		grid[p.y][p.x] = null
+	# Nothing may leave a hole in the incoming row, or blocks above would fall into it.
+	for p: Vector2i in piece.cells:
+		if p.y >= PLAYABLE:
+			grid[p.y][p.x] = _filler(grid[p.y], p.x, grid[p.y - 1][p.x], buried[0][p.x] if not buried.is_empty() else null)
+	_unbury(id)
 	garbage.erase(id)
 	garbage_removed.emit(piece.kind)
 
@@ -366,9 +371,12 @@ func _advance_conversion(id: int, dt: float) -> void:
 		state.time += GARBAGE_REVEAL
 	if state.index < piece.cells.size() or state.time > 0.00001:
 		return
+	_unbury(id)
 	for p: Vector2i in piece.cells:
 		var block: Dictionary = grid[p.y][p.x]
 		block.erase("pending")
+		if p.y >= PLAYABLE:
+			continue
 		block.chain = true
 		block.hang = GARBAGE_HANG
 		block.fresh = true
@@ -389,6 +397,8 @@ func _flag_above(p: Vector2i) -> void:
 
 
 func _supported(id: int) -> bool:
+	if garbage[id].get("sunk", 0) > 0:
+		return true
 	for p: Vector2i in garbage[id].cells:
 		var below: Variant = cell(p + Vector2i.DOWN)
 		if p.y >= PLAYABLE - 1 or (below != null and below.get("piece", -1) != id and not _falling(below)):
@@ -539,20 +549,25 @@ func _shift_piece(id: int) -> void:
 	piece.dropped = piece.get("dropped", 0) + 1
 
 
-# The Giant's stomp: the whole stack, garbage included, sinks up to STOMP_ROWS rows. The bottom
-# rows drop into the incoming row and below it (buried) and rise back up before any fresh row.
-# Rows holding garbage never leave the board, so garbage resting near the floor limits the push.
+# The Giant's stomp: the whole stack, garbage included, sinks STOMP_ROWS rows. The bottom rows drop
+# into the incoming row and below it (buried) and rise back up, garbage and all, before any fresh row.
+# A garbage piece's rows below the board stay in `buried`; piece.sunk counts them.
 # Runs when the board is calm (no clears or falls), so every block is at rest. Returns rows pushed.
 func push_down(rows := STOMP_ROWS) -> int:
 	var pushed := 0
-	while pushed < rows and not grid[PLAYABLE - 1].any(func(entry: Variant) -> bool: return entry != null and entry.has("piece")):
+	while pushed < rows:
 		var incoming: Array = grid.pop_back()
 		buried.push_front(incoming)
 		grid.push_front(_empty_row())
 		for id: int in garbage:
 			var piece: Dictionary = garbage[id]
-			for i in piece.cells.size():
-				piece.cells[i] += Vector2i.DOWN
+			var kept := []
+			for p: Vector2i in piece.cells:
+				if p.y + 1 < ROWS:
+					kept.append(p + Vector2i.DOWN)
+			if kept.size() < piece.cells.size():
+				piece.sunk = piece.get("sunk", 0) + 1
+			piece.cells = kept
 			if piece.get("overflow", 0) > 0:
 				var top := []
 				for x in range(piece.x, piece.x + piece.width):
@@ -575,6 +590,8 @@ func _fill_incoming() -> void:
 	var row: Array = grid[ROWS - 1]
 	for x in COLS:
 		var block: Variant = row[x]
+		if block != null and block.has("piece"):
+			continue
 		if block != null:
 			for key in ["land", "chain", "grace", "hang", "fall", "fresh", "motion", "slide"]:
 				block.erase(key)
@@ -584,6 +601,40 @@ func _fill_incoming() -> void:
 			if side >= 0 and side < COLS and row[side] != null:
 				colors.erase(row[side].get("color", -1))
 		row[x] = _block(colors[rng.randi_range(0, colors.size() - 1)])
+
+
+# A plain block for a hidden cell (incoming row or below) that can't line up with its neighbours.
+func _filler(row: Array, x: int, above: Variant, below: Variant) -> Dictionary:
+	var colors := [0, 1, 2, 3, 4, 5]
+	for other: Variant in [row[x - 1] if x > 0 else null, row[x + 1] if x < COLS - 1 else null, above, below]:
+		if other != null:
+			colors.erase(other.get("color", -1))
+	return _block(colors[rng.randi_range(0, colors.size() - 1)])
+
+
+# A cleared garbage piece's rows still below the board turn into ordinary blocks.
+func _unbury(id: int) -> void:
+	for i in buried.size():
+		var row: Array = buried[i]
+		for x in COLS:
+			if row[x] != null and row[x].get("piece", -1) == id:
+				var above: Variant = buried[i - 1][x] if i > 0 else grid[ROWS - 1][x]
+				var below: Variant = buried[i + 1][x] if i + 1 < buried.size() else null
+				row[x] = _filler(row, x, above, below)
+	garbage[id].erase("sunk")
+
+
+# Grid cells and buried cells (y = ROWS + index) a garbage piece covers.
+func piece_span(id: int) -> Rect2i:
+	var span := Rect2i()
+	var points: Array = garbage[id].cells.duplicate()
+	for i in buried.size():
+		for x in COLS:
+			if buried[i][x] != null and buried[i][x].get("piece", -1) == id:
+				points.append(Vector2i(x, ROWS + i))
+	for k in points.size():
+		span = Rect2i(points[k], Vector2i.ONE) if k == 0 else span.merge(Rect2i(points[k], Vector2i.ONE))
+	return span
 
 
 func _clear_below(id: int) -> bool:
@@ -826,7 +877,18 @@ func advance(dt: float, speed: float) -> void:
 	if rise >= 1.0:
 		rise -= 1.0
 		grid.pop_front()
-		grid.append(buried.pop_front() if not buried.is_empty() else _fresh_row(ROWS - 1))
+		var row: Array = buried.pop_front() if not buried.is_empty() else _fresh_row(ROWS - 1)
+		grid.append(row)
+		# Garbage rows coming back up from below the board rejoin their piece.
+		var returned := {}
+		for x in COLS:
+			if row[x] != null and row[x].has("piece") and garbage.has(row[x].piece):
+				garbage[row[x].piece].cells.append(Vector2i(x, ROWS))
+				returned[row[x].piece] = true
+		for id: int in returned:
+			garbage[id].sunk -= 1
+			if garbage[id].sunk <= 0:
+				garbage[id].erase("sunk")
 		for piece: Dictionary in garbage.values():
 			for i in piece.cells.size():
 				piece.cells[i] += Vector2i.UP
