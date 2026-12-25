@@ -361,6 +361,61 @@ func _difficulty_tiers() -> void:
 	Route.erase_save()
 
 
+func _armor_minimum() -> void:
+	var moves: Array = Data.ENEMIES.armadillo[6]
+	var battle := Battle.new(["armadillo"], [Battle.character(0, 3)], 3, 9)
+	var dillo: Dictionary = battle.enemies[0]
+	dillo.attack = moves[0]
+	battle._attack(dillo)
+	check(battle.armored(dillo) and dillo.armor == 3, "Curl gives the Armadillo 3 armor")
+	var hp: int = dillo.hp
+	battle.strike(dillo, 1)
+	battle.strike(dillo, 3)
+	check(dillo.hp == hp - 2, "1- and 3-damage hits on 3 armor still deal 1 each")
+	hp = dillo.hp
+	battle.strike(dillo, 5)
+	check(dillo.hp == hp - 2, "Bigger hits are reduced by the armor as before (5 - 3 = 2)")
+	hp = dillo.hp
+	battle.strike(dillo, 0)
+	check(dillo.hp == hp, "A hit that deals no damage stays at 0")
+	# Every damage source goes through strike: weapon meters, spells and garbage-match passives.
+	var hero := Battle.character(1, 3)
+	var weapon_battle := Battle.new(["armadillo"], [Battle.character(0, 3), hero], 3, 9)
+	weapon_battle.active = 1
+	var target: Dictionary = weapon_battle.enemies[0]
+	target.armor = 3
+	target.armor_until = weapon_battle.time + 20.0
+	hp = target.hp
+	_wave(weapon_battle, [12, 0, 0, 0, 0, 0])
+	check(target.hp == hp - 2, "12 blocks fire the Rusty Sword's passive and its meter; each 1-damage hit chips the armor for 1")
+	# While armored the Armadillo never picks Curl, so its intent never shows Curl either.
+	var curls := 0
+	for i in 200:
+		dillo.attack = moves[1]
+		battle.party[0].hp = battle.party[0].max_hp
+		battle._attack(dillo)
+		if dillo.attack[2] == "curl":
+			curls += 1
+	check(curls == 0 and battle.armored(dillo), "While armored the Armadillo only picks Rollout")
+	check(battle.enemy_intent(dillo).get("name", dillo.attack[0]) != "Curl", "Its intent preview shows Rollout, not Curl")
+	dillo.armor_until = battle.time - 1.0
+	var picked := {}
+	for i in 200:
+		dillo.attack = moves[1]
+		battle.party[0].hp = battle.party[0].max_hp
+		battle._attack(dillo)
+		picked[dillo.attack[2]] = true
+		dillo.armor_until = battle.time - 1.0
+	check(picked.has("curl"), "Once its armor runs out the Armadillo can Curl again")
+	# The player's own armor rules are unchanged: armor can still block a hit completely.
+	var guard := Battle.new(["golem"], [Battle.character(0, 3)], 3, 9)
+	guard.armor = 5
+	guard.effects["Leaf Shield"] = guard.time + 30.0
+	hp = guard.party[0].hp
+	guard._player_damage(3)
+	check(guard.party[0].hp == hp, "Player armor still fully blocks small hits")
+
+
 func _chomp_zone() -> void:
 	var Game = load("res://game.gd")
 	var moves: Array = Data.ENEMIES.trex[6]
@@ -1423,6 +1478,7 @@ func _physics() -> void:
 	_xp_curve()
 	_weapon_meters()
 	_chomp_zone()
+	_armor_minimum()
 	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()
