@@ -13,6 +13,7 @@ const RISE_SPEED := 0.3 / 0.05 / 52.0
 # Shift raise: the same speed on every difficulty (React's normal speed x9.6 at Hard), ignoring
 # difficulty, Slow and Haste.
 const FAST_RISE := RISE_SPEED * 9.6
+const EARLY_SLOW_TIME := 60.0 # Shrunken Head slows enemy attacks for the first minute
 const SLOTS := ["helmet", "boots", "chest", "ring1", "ring2", "weapon1", "weapon2"]
 const POWER_KEYS := ["fire_power", "water_power", "", "sun_power", "", ""]
 const RAINBOW_SECONDS := 30.0
@@ -86,6 +87,12 @@ var raised := 0
 var fast_locked := false
 var fast_held := false
 var next_chest := 12
+# Per-hero fight-long gear bonuses: Lucky 7 Necklace luck and match count, damage taken (Sacrificial gear).
+var fight_luck := [0, 0]
+var lucky_matches := [0, 0]
+var taken := [0, 0]
+# Power Suit: per hero, base ability id -> its level 2 version for this fight.
+var suited := [{}, {}]
 
 
 static func character(index: int, mode: int) -> Dictionary:
@@ -115,7 +122,19 @@ static func equipped(hero: Dictionary) -> Array:
 		if hero.gear.get(slot) != null:
 			list.append(hero.gear[slot])
 	list.append_array(hero.trinkets)
+	# Ring of Enhancement acts as a second copy of the other ring (its own progress and once-per-fight state).
+	for pair: Array in [["ring1", "ring2"], ["ring2", "ring1"]]:
+		var entry: Variant = hero.gear.get(pair[0])
+		var other: Variant = hero.gear.get(pair[1])
+		if entry != null and entry.id == "ring-of-enhancement" and other != null and other.id != "ring-of-enhancement":
+			if not entry.has("mirror") or entry.mirror.get("id") != other.id:
+				entry.mirror = item(other.id)
+			list.append(entry.mirror)
 	return list
+
+
+static func gear_count(hero: Dictionary, id: String) -> int:
+	return equipped(hero).filter(func(entry: Dictionary) -> bool: return entry.id == id).size()
 
 
 # Equipped weapons that fill a weapon meter, main hand first.
@@ -265,6 +284,13 @@ func _init(pack: Array, combat_party: Array, mode: int, seed_value: int, elite_s
 		hero.hp = mini(hero.hp, hero.max_hp)
 		for entry: Dictionary in equipped(hero):
 			entry.used = false
+	for i in party.size():
+		if gear_value(party[i], "power_suit") > 0.0:
+			var upgradable: Array = party[i].abilities.filter(func(id: String) -> bool: return _upgrade_of(id) != "")
+			if not upgradable.is_empty():
+				var chosen: String = upgradable[rng.randi_range(0, upgradable.size() - 1)]
+				suited[i][chosen] = _upgrade_of(chosen)
+		gold += int(gear_value(party[i], "fight_gold"))
 	if options.has("bonus"):
 		bonus = true
 		var sizes := []
@@ -288,11 +314,44 @@ func stat(index: int, hero_index := -1) -> int:
 		extra[4] -= speed_penalty
 	if index == 2 and who == active and has_effect("Quickening"):
 		extra[2] += 60
+	if who < 2:
+		if index == 5:
+			extra[5] += fight_luck[who]
+		if index == 1:
+			extra[1] += sacrifice(who) * int(gear_value(party[who], "sacrifice_strength"))
 	return total_stat(party[who], index, extra)
 
 
 func level(color: int) -> int:
-	return element_level(party[0], color)
+	return element_level(party[0], color) + sacrifice(0) * int(gear_value(party[0], "sacrifice_elements"))
+
+
+# Sacrificial gear: one step for every 5 damage this hero has taken this fight.
+func sacrifice(who: int) -> int:
+	return floori(taken[who] / 5.0)
+
+
+# Lines for the effects list about fight-long gear bonuses on the active hero.
+func gear_notes() -> Array:
+	var notes := []
+	if active >= 2:
+		return notes
+	if fight_luck[active] > 0:
+		notes.append("Lucky 7: Luck +%d" % fight_luck[active])
+	var steps := sacrifice(active)
+	if steps > 0 and gear_value(party[active], "sacrifice_strength") > 0.0:
+		notes.append("Sacrifice: Strength +%d" % (steps * int(gear_value(party[active], "sacrifice_strength"))))
+	if steps > 0 and active == 0 and gear_value(party[0], "sacrifice_elements") > 0.0:
+		notes.append("Sacrifice: elements +%d" % (steps * int(gear_value(party[0], "sacrifice_elements"))))
+	for base: String in suited[active]:
+		notes.append("Power Suit: %s" % Data.SPELLS.get(suited[active][base], Data.SKILLS.get(suited[active][base], [base]))[0])
+	return notes
+
+
+static func _upgrade_of(id: String) -> String:
+	if Data.SPELLS.has(id):
+		return Data.SPELLS[id][2]
+	return Data.SKILLS[id][2] if Data.SKILLS.has(id) else ""
 
 
 func max_mana() -> int:
@@ -510,6 +569,15 @@ func _wave_passives(groups: Array, counts: Array, depth: int, total: int) -> voi
 	var combo_score: int = chain_blocks * depth if depth > 1 else total
 	var staff_bonus := floori(stat(1) / 5.0) if active == 0 else 0
 	var three := groups.any(func(group: Dictionary) -> bool: return group.cells.size() == 3)
+	var shield := gear_value(hero, "combo_shield")
+	if shield > 0.0 and (depth > 1 or groups.any(func(group: Dictionary) -> bool: return group.cells.size() >= 4)):
+		_status("Invincible", shield)
+	if gear_value(hero, "lucky_seven") > 0.0:
+		lucky_matches[active] += groups.size()
+		while lucky_matches[active] >= 7:
+			lucky_matches[active] -= 7
+			fight_luck[active] += int(gear_value(hero, "lucky_seven"))
+			_tell("Lucky 7! Luck +1")
 	for entry: Dictionary in equipped(hero):
 		for passive: Dictionary in Data.EQUIPMENT[entry.id].passives:
 			match passive.trigger:
@@ -657,6 +725,8 @@ func _heal(amount: int) -> void:
 func _player_damage(amount: int, magic := false, attacker := {}) -> void:
 	if amount <= 0 or not result.is_empty() or bonus:
 		return
+	if has_effect("Invincible"):
+		return
 	var hero: Dictionary = party[active]
 	if not magic:
 		if not attacker.is_empty():
@@ -673,6 +743,7 @@ func _player_damage(amount: int, magic := false, attacker := {}) -> void:
 		amount = maxi(0, amount - protection)
 	if switch_progress > 0:
 		amount *= 2
+	taken[active] += mini(amount, hero.hp)
 	hero.hp = maxi(0, hero.hp - amount)
 	if hero.hp <= 0:
 		for entry: Dictionary in equipped(hero):
@@ -1120,6 +1191,8 @@ func _attack(enemy: Dictionary) -> void:
 			push_error("Missing enemy attack: %s" % attack[2])
 	if hits:
 		var total: int = (damage + enemy.strength + enemy.bonus) * (2 if enraged(enemy) else 1)
+		if total > 0 and not has_effect("Invincible") and _makeshift_block():
+			times = 0
 		for i in times:
 			if not result.is_empty():
 				break
@@ -1127,6 +1200,16 @@ func _attack(enemy: Dictionary) -> void:
 		enemy.bonus = 0
 	if enemy.hp > 0:
 		_choose_attack(enemy, attack[2] in ["garbage_burn", "bull_charge", "block_sun", "pinch", "sun_charge"])
+
+
+# Makeshift Shield: the first enemy attack that would hurt you each fight is blocked whole.
+func _makeshift_block() -> bool:
+	for entry: Dictionary in equipped(party[active]):
+		if entry.id == "makeshift-shield" and not entry.used:
+			entry.used = true
+			_tell("Makeshift Shield blocked it!")
+			return true
+	return false
 
 
 # Passive timers: the Bomb's self-destruct fuse and the Carnivorous Plant's flies. They run in real time
@@ -1174,8 +1257,15 @@ func _switch() -> void:
 
 
 func ability(slot: int) -> String:
-	var list: Array = party[active].abilities
-	return list[slot] if slot >= 0 and slot < list.size() else ""
+	return ability_for(active, slot)
+
+
+# The ability in a hero's slot for this fight (Power Suit may upgrade one).
+func ability_for(hero_index: int, slot: int) -> String:
+	var list: Array = party[hero_index].abilities
+	if slot < 0 or slot >= list.size():
+		return ""
+	return suited[hero_index].get(list[slot], list[slot]) if hero_index < 2 else list[slot]
 
 
 func ability_name(id: String) -> String:
@@ -1238,6 +1328,8 @@ func cast(slot: int) -> bool:
 		else:
 			cooldowns[0][id] = time + wait
 		_cast_spell(id)
+		if _repeat() and not living().is_empty():
+			_cast_spell(id)
 	else:
 		var skill: Array = Data.SKILLS[id]
 		var wait := _speed_cooldown(skill[1])
@@ -1245,11 +1337,28 @@ func cast(slot: int) -> bool:
 			pending_cooldowns[1][id] = [skill[0].trim_suffix(" lv 2"), wait]
 		else:
 			cooldowns[1][id] = time + wait
+		var meters: Array = resources[1].duplicate()
 		_use_skill(id, skill[4])
-	_tell(ability_name(id))
+		if _repeat() and not living().is_empty():
+			# The repeat uses the same meters as the first use; they're spent only once.
+			var after: Array = resources[1].duplicate()
+			for i in 6:
+				resources[1][i] = meters[i]
+			_use_skill(id, skill[4])
+			for i in 6:
+				resources[1][i] = after[i]
+	_tell(ability_name(id) + (" x2" if repeated else ""))
 	ability_used.emit(id, focus, count)
 	_check_victory()
 	return true
+
+
+# Ring of Repeat: the next spell or skill after activating it happens twice.
+var repeated := false
+func _repeat() -> bool:
+	repeated = has_effect("Repeat")
+	effects.erase("Repeat")
+	return repeated
 
 
 func _cast_spell(id: String) -> void:
@@ -1371,31 +1480,66 @@ func use_potion(slot: int) -> bool:
 	return true
 
 
-func gear_active() -> Dictionary:
+const GEAR_KEYS := ["E", "R", "F"]
+
+
+# The active hero's gear abilities (one per item kind, boots, helmet, then rings), at most one per hotkey.
+func gear_actives() -> Array:
+	var list := []
+	var seen := {}
 	for entry: Dictionary in equipped(party[active]):
-		if Data.EQUIPMENT[entry.id].has("active"):
-			return entry
-	return {}
+		if Data.EQUIPMENT[entry.id].has("active") and not seen.has(entry.id):
+			seen[entry.id] = true
+			list.append(entry)
+	return list.slice(0, GEAR_KEYS.size())
 
 
-func gear_wait() -> float:
-	var entry := gear_active()
-	if entry.is_empty():
+func gear_active() -> Dictionary:
+	var list := gear_actives()
+	return list[0] if not list.is_empty() else {}
+
+
+# Seconds until a gear ability is ready: 0 when ready, -1 when used up (or no such ability).
+func gear_wait(index := 0) -> float:
+	var list := gear_actives()
+	if index < 0 or index >= list.size():
 		return -1.0
+	var entry: Dictionary = list[index]
 	var active_def: Dictionary = Data.EQUIPMENT[entry.id].active
-	if gear_uses.get(entry.id, 0) >= active_def.get("uses", 1 << 30):
+	# Copies (two rings, or Ring of Enhancement) each add their uses.
+	if gear_uses.get(entry.id, 0) >= active_def.get("uses", 1 << 30) * gear_count(party[active], entry.id):
 		return -1.0
 	return maxf(0.0, gear_ready.get(entry.id, 0.0) - time)
 
 
-func use_gear() -> bool:
-	if bonus or not result.is_empty() or gear_wait() != 0.0:
+func use_gear(index := 0) -> bool:
+	if bonus or not result.is_empty() or gear_wait(index) != 0.0:
 		return false
-	var entry := gear_active()
+	var entry: Dictionary = gear_actives()[index]
 	var active_def: Dictionary = Data.EQUIPMENT[entry.id].active
+	match active_def.kind:
+		"saw":
+			var lowest := -1
+			var bottom := -1
+			for id: int in board.garbage:
+				var piece: Dictionary = board.garbage[id]
+				if piece.has("converting") or piece.cells.is_empty():
+					continue
+				var y: int = board.piece_span(id).end.y
+				if y > bottom:
+					bottom = y
+					lowest = id
+			if lowest < 0:
+				_tell("No garbage to saw")
+				return false
+			board._convert(lowest, true)
+		"repeat":
+			if has_effect("Repeat"):
+				return false
 	gear_uses[entry.id] = gear_uses.get(entry.id, 0) + 1
 	gear_ready[entry.id] = time + active_def.get("cooldown", 0.0)
-	_status(active_def.name, active_def.duration)
+	if active_def.duration > 0.0:
+		_status(active_def.name, active_def.duration)
 	_tell(active_def.name)
 	return true
 
@@ -1476,6 +1620,7 @@ func advance(fast: bool, switching: bool) -> void:
 	if has_effect("Crushed"):
 		rise_speed = 0.0
 	board.minimum = min_match()
+	board.reveal_hang = Board.GARBAGE_HANG + gear_value(party[active], "garbage_hang")
 	board.advance(STEP, rise_speed)
 	_check_victory()
 	if not result.is_empty():
@@ -1506,11 +1651,14 @@ func advance(fast: bool, switching: bool) -> void:
 			if enemy.burn > time:
 				strike(enemy, 1, -1, false)
 	_enemy_timers(slow_factor())
+	var early := 1.0
+	if time < EARLY_SLOW_TIME:
+		early = maxf(0.0, 1.0 - gear_value(party[active], "early_slow") / 100.0)
 	for enemy: Dictionary in living():
 		if not result.is_empty():
 			break
 		if enemy.hp > 0 and enemy.stun <= time:
-			enemy.charge += STEP * speed
+			enemy.charge += STEP * speed * early
 			if enemy.charge + 0.00001 >= enemy.attack[1]:
 				_attack(enemy)
 				board.attacker = ""

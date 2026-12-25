@@ -54,6 +54,8 @@ var wave_hit_garbage := false
 var buried: Array = []
 # Visual offset (in rows) left over from a stomp: the stack is drawn this much higher and slides down.
 var sink := 0.0
+# How long revealed garbage blocks hang before falling (Wings of Righteousness adds a second).
+var reveal_hang := GARBAGE_HANG
 
 
 func _init(random: RandomNumberGenerator) -> void:
@@ -378,7 +380,7 @@ func _advance_conversion(id: int, dt: float) -> void:
 		if p.y >= PLAYABLE:
 			continue
 		block.chain = true
-		block.hang = GARBAGE_HANG
+		block.hang = reveal_hang
 		block.fresh = true
 		_flag_above(p)
 	if piece.get("overflow", 0) > 0:

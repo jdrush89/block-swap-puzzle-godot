@@ -37,10 +37,29 @@ const ICONS := {
 	"necklace-of-second-chances": ["necklace", "heart", "#e8e4ff"],
 	"breastplate-of-mana-burning": ["chest", "mana_flame", "#5a4a7a"],
 	"staff-of-dreams-and-nightmares": ["staff", "sun_moon", "#9a7ad8"],
+	"ring-of-repeat": ["ring", "loop", "#5ad4c8"],
+	"ring-of-enhancement": ["ring", "twin", "#f0c84a"],
+	"pin-of-succession": ["pin", "halo", "#e8d48a"],
+	"wings-of-righteousness": ["wings", "halo", "#f4f1e8"],
+	"sawtooth-helm": ["helmet", "saw", "#8d96b0"],
+	"lucky-7-necklace": ["necklace", "seven", "#d4b45a"],
+	"sacrificial-robes": ["tabard", "blood", "#3a2a5a"],
+	"sacrificial-breastplate": ["chest", "blood", "#a0a8bc"],
+	"boots-of-endless-growth": ["boot", "tree", "#6a8a44"],
+	"slippers-of-growth": ["slipper", "sprout", "#7a5ac8"],
+	"ring-of-wealth": ["ring", "coin", "#e8b83a"],
+	"shrunken-head": ["head", "stitches", "#8a7a4a"],
+	"battered-shield": ["shield", "dent", "#8a6a44"],
+	"makeshift-shield": ["shield", "planks", "#a07a4a"],
+	"ornate-buckler": ["buckler", "gems", "#c9cfdc"],
+	"tower-shield": ["tower", "rivets", "#8d96b0"],
+	"power-suit": ["chest", "core", "#4a5a7a"],
+	"staff-of-the-moon": ["staff", "moon", "#5a6ac8"],
 }
-const BASES := ["staff", "sword", "helmet", "boot", "chest", "tabard", "foot", "wand", "ring", "relic", "necklace", "crown", "axe", "hammer"]
+const BASES := ["staff", "sword", "helmet", "boot", "chest", "tabard", "foot", "wand", "ring", "relic", "necklace", "crown", "axe", "hammer", "pin", "wings", "slipper", "head", "shield", "buckler", "tower"]
 const DETAILS := ["knot", "rust", "plain", "wing", "lines", "heart", "star", "clover", "flame", "sun", "drop", "thorns", "frog",
-	"sparkle", "sprout", "flask", "leaf", "brace", "cross", "spikes", "gems", "three", "bolt", "rainbow", "stars", "mana_flame", "sun_moon"]
+	"sparkle", "sprout", "flask", "leaf", "brace", "cross", "spikes", "gems", "three", "bolt", "rainbow", "stars", "mana_flame", "sun_moon",
+	"loop", "twin", "halo", "saw", "seven", "blood", "tree", "coin", "stitches", "dent", "planks", "rivets", "core", "moon"]
 static var tiles := {}
 const RAINBOW := ["#ff304c", "#ffce00", "#13c94c", "#128af9", "#be63ee"]
 
@@ -185,6 +204,41 @@ static func _base(cv: CanvasItem, base: String, o: Vector2, u: float, main: Colo
 			_line(cv, o, u, Vector2(34, 86), Vector2(56, 40), Color("#6a4424"), 7.0)
 			_poly(cv, o, u, [[34, 26], [76, 40], [70, 58], [28, 44]], main)
 			_poly(cv, o, u, [[28, 44], [34, 26], [26, 22], [20, 40]], main.darkened(0.25))
+		"pin":
+			_line(cv, o, u, Vector2(22, 70), Vector2(78, 34), Color("#c9cfdc"), 3.0)
+			_dot(cv, o, u, Vector2(50, 54), 20.0, main.darkened(0.3))
+			_dot(cv, o, u, Vector2(50, 54), 16.0, main)
+			_star(cv, o, u, Vector2(50, 54), 10.0, main.lightened(0.4))
+		"wings":
+			for side: float in [-1.0, 1.0]:
+				var points := []
+				for q: Array in [[4, 40], [30, 26], [40, 30], [36, 44], [30, 56], [20, 66], [8, 60]]:
+					points.append([50.0 + side * q[0], q[1] + 8.0])
+				_poly(cv, o, u, points, main)
+				for k in 3:
+					_line(cv, o, u, Vector2(50 + side * 10, 46 + k * 7), Vector2(50 + side * (28 - k * 4), 44 + k * 9), main.darkened(0.25), 1.5)
+		"slipper":
+			_poly(cv, o, u, [[20, 62], [30, 48], [52, 46], [72, 54], [86, 66], [84, 78], [22, 78]], main)
+			_poly(cv, o, u, [[20, 74], [86, 74], [84, 82], [22, 82]], main.darkened(0.45))
+			_poly(cv, o, u, [[84, 64], [92, 56], [90, 68]], main.lightened(0.2))
+		"head":
+			_poly(cv, o, u, [[32, 40], [38, 24], [50, 18], [62, 24], [68, 40], [66, 62], [58, 76], [42, 76], [34, 62]], main)
+			for x in [42.0, 58.0]:
+				_line(cv, o, u, Vector2(x - 4, 42), Vector2(x + 4, 46), Color("#2a1f14"), 2.5)
+				_line(cv, o, u, Vector2(x - 4, 46), Vector2(x + 4, 42), Color("#2a1f14"), 2.5)
+			_poly(cv, o, u, [[32, 30], [50, 12], [68, 30], [60, 22], [50, 20], [40, 22]], Color("#2a1f14"))
+		"shield":
+			_poly(cv, o, u, [[24, 20], [76, 20], [76, 50], [66, 70], [50, 84], [34, 70], [24, 50]], main)
+			_line(cv, o, u, Vector2(24, 20), Vector2(76, 20), main.lightened(0.2), 3.0)
+		"buckler":
+			_dot(cv, o, u, Vector2(50, 52), 32.0, main.darkened(0.35))
+			_dot(cv, o, u, Vector2(50, 52), 28.0, main)
+			cv.draw_arc(o + Vector2(50, 52) * u, 22.0 * u, 0.0, TAU, 32, Color("#d4b45a"), 3.0 * u, true)
+			_dot(cv, o, u, Vector2(50, 52), 7.0, Color("#d4b45a"))
+		"tower":
+			_poly(cv, o, u, [[26, 10], [74, 10], [74, 80], [50, 92], [26, 80]], main)
+			_line(cv, o, u, Vector2(50, 14), Vector2(50, 86), main.darkened(0.3), 3.0)
+			_line(cv, o, u, Vector2(30, 44), Vector2(70, 44), main.darkened(0.3), 3.0)
 		_:
 			push_error("Missing gear icon base %s" % base)
 
@@ -291,5 +345,68 @@ static func _detail(cv: CanvasItem, detail: String, base: String, o: Vector2, u:
 			_dot(cv, o, u, Vector2(58, 18), 11.0, Color("#ffce00"))
 			_dot(cv, o, u, Vector2(66, 30), 9.0, Color("#be63ee"))
 			_dot(cv, o, u, Vector2(70, 26), 8.0, Color("#2a1f44"))
+		"loop":
+			for side: float in [-1.0, 1.0]:
+				var c := Vector2(50 + side * 9, 24)
+				cv.draw_arc(o + c * u, 9.0 * u, 0.0, TAU * 0.8, 20, Color("#9af0e6"), 3.0 * u, true)
+			_poly(cv, o, u, [[66, 18], [72, 26], [62, 26]], Color("#9af0e6"))
+		"twin":
+			cv.draw_arc(o + Vector2(72, 30) * u, 12.0 * u, 0.0, TAU, 24, Color("#f0c84a", 0.9), 4.0 * u, true)
+			_star(cv, o, u, Vector2(50, 34), 7.0, Color("#fff4c8"), 4)
+		"halo":
+			var center := Vector2(50, 26) if base == "wings" else Vector2(50, 22)
+			cv.draw_arc(o + center * u, 12.0 * u, 0.0, TAU, 24, Color("#ffe98a"), 3.0 * u, true)
+		"saw":
+			for k in 6:
+				var x := 22.0 + k * 10.0
+				_poly(cv, o, u, [[x, 72], [x + 5, 82], [x + 10, 72]], Color("#e8ecff"))
+		"seven":
+			_dot(cv, o, u, Vector2(50, 70), 13.0, Color("#3ddc71"))
+			_line(cv, o, u, Vector2(43, 63), Vector2(57, 63), Color("#fff8d8"), 3.5)
+			_line(cv, o, u, Vector2(57, 63), Vector2(47, 79), Color("#fff8d8"), 3.5)
+		"blood":
+			var c := Vector2(50, 50)
+			var points := PackedVector2Array()
+			for i in 13:
+				var a := PI * i / 12.0
+				points.append(o + (c + Vector2(cos(a), sin(a)) * 10.0) * u)
+			points.append(o + (c + Vector2(0, -20)) * u)
+			cv.draw_colored_polygon(points, Color("#d0203a"))
+			_dot(cv, o, u, c + Vector2(-3, 2), 2.5, Color(1, 1, 1, 0.6))
+		"tree":
+			_line(cv, o, u, Vector2(44, 22), Vector2(44, 6), Color("#6a4424"), 3.0)
+			_dot(cv, o, u, Vector2(38, 8), 6.0, Color("#3ddc71"))
+			_dot(cv, o, u, Vector2(50, 6), 6.0, Color("#3ddc71"))
+			_dot(cv, o, u, Vector2(44, 2), 5.0, Color("#6fe890"))
+			_star(cv, o, u, Vector2(70, 40), 6.0, Color("#ffe14d"), 4)
+		"coin":
+			_dot(cv, o, u, Vector2(50, 32), 12.0, Color("#b8923a"))
+			_dot(cv, o, u, Vector2(50, 32), 9.0, Color("#ffd84a"))
+			_line(cv, o, u, Vector2(50, 26), Vector2(50, 38), Color("#b8923a"), 2.5)
+		"stitches":
+			_line(cv, o, u, Vector2(40, 64), Vector2(60, 64), Color("#2a1f14"), 2.5)
+			for x in [43.0, 50.0, 57.0]:
+				_line(cv, o, u, Vector2(x, 60), Vector2(x, 68), Color("#2a1f14"), 2.0)
+		"dent":
+			_line(cv, o, u, Vector2(36, 34), Vector2(48, 48), main.darkened(0.5), 3.0)
+			_line(cv, o, u, Vector2(48, 48), Vector2(42, 60), main.darkened(0.5), 3.0)
+			_dot(cv, o, u, Vector2(62, 40), 5.0, main.darkened(0.3))
+		"planks":
+			for x in [37.0, 50.0, 63.0]:
+				_line(cv, o, u, Vector2(x, 22), Vector2(x, 76 if x == 50.0 else 66), main.darkened(0.4), 2.0)
+			_line(cv, o, u, Vector2(28, 38), Vector2(72, 38), Color("#6a4424"), 4.0)
+			_line(cv, o, u, Vector2(30, 56), Vector2(70, 56), Color("#6a4424"), 4.0)
+		"rivets":
+			for p: Vector2 in [Vector2(32, 18), Vector2(68, 18), Vector2(32, 74), Vector2(68, 74), Vector2(50, 44)]:
+				_dot(cv, o, u, p, 3.5, Color("#e8ecff"))
+		"core":
+			_dot(cv, o, u, Vector2(50, 46), 11.0, Color("#3ae0ff", 0.35))
+			_dot(cv, o, u, Vector2(50, 46), 7.0, Color("#9af4ff"))
+			for y in [62.0, 70.0]:
+				_line(cv, o, u, Vector2(36, y), Vector2(64, y), Color("#3ae0ff"), 2.0)
+		"moon":
+			_dot(cv, o, u, Vector2(58, 18), 11.0, Color("#be63ee"))
+			_dot(cv, o, u, Vector2(64, 14), 9.5, Color("#1e1838"))
+			_star(cv, o, u, Vector2(74, 30), 4.0, Color("#f4f0ff"), 4)
 		_:
 			push_error("Missing gear icon detail %s" % detail)

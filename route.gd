@@ -498,13 +498,25 @@ func recruit() -> void:
 		party.append(Battle.character(1, difficulty))
 
 
-func finish_fight(pack_ids: Array) -> void:
+# Returns notes about permanent growth from gear (Boots of Endless Growth, Slippers of Growth).
+func finish_fight(pack_ids: Array) -> Array:
 	defeated.append_array(pack_ids)
 	tick_effects()
-	for hero: Dictionary in party:
+	var notes := []
+	for i in party.size():
+		var hero: Dictionary = party[i]
+		for k in int(Battle.gear_value(hero, "growth")):
+			var stat := rng.randi_range(0, Data.STAT_NAMES.size() - 1)
+			hero.stats[stat] += 1
+			notes.append("%s +1 %s." % ["Wizard" if i == 0 else "Warrior", Data.STAT_NAMES[stat]])
+		for k in int(Battle.gear_value(hero, "element_growth")):
+			var element := rng.randi_range(0, 5)
+			hero.elements[element] += 1
+			notes.append("%s +1 %s." % ["Wizard" if i == 0 else "Warrior", Data.WIZARD_COLORS[element]])
 		Battle.refresh(hero)
 		if hero.hp > 0:
 			hero.hp = mini(hero.max_hp, hero.hp + int(Battle.gear_value(hero, "heal_after_fight")))
+	return notes
 
 
 func store() -> Error:

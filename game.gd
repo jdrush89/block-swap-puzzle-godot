@@ -423,7 +423,7 @@ func _finish_battle() -> void:
 	var pack_ids := []
 	for enemy: Dictionary in battle.enemies:
 		pack_ids.append(enemy.id)
-	route.finish_fight(pack_ids)
+	var growth: Array = route.finish_fight(pack_ids)
 	var before := []
 	for hero: Dictionary in route.party:
 		before.append([hero.level, hero.xp])
@@ -445,7 +445,7 @@ func _finish_battle() -> void:
 		var potion := route.roll_potion(roundi(battle.difficulty_total))
 		if potion != "":
 			steps.append({"kind": "potion", "id": potion})
-	reward_text = "Experience and gold awarded."
+	reward_text = "Experience and gold awarded." + ("" if growth.is_empty() else "  " + "  ".join(growth))
 	_next_step()
 	# The fight is won: advance now and save the pending rewards, so quitting can't lose or replay them.
 	route.finish(lane)
@@ -512,6 +512,11 @@ func _assign(hero_index: int) -> void:
 
 
 const POTION_KEYS := ["Z", "X", "C"]
+
+
+# Gear ability buttons fill leftwards from beside the potions: E nearest, then R and F.
+static func gear_button_rect(k: int) -> Rect2:
+	return Rect2(612 - k * 168, 785, 160, 38)
 
 
 static func potion_button_rect(i: int) -> Rect2:
@@ -746,8 +751,8 @@ func _key(event: InputEventKey) -> void:
 							use_ability(key - KEY_1)
 					KEY_Z, KEY_X, KEY_C:
 						_potion({KEY_Z: 0, KEY_X: 1, KEY_C: 2}[key])
-					KEY_E:
-						battle.use_gear()
+					KEY_E, KEY_R, KEY_F:
+						battle.use_gear({KEY_E: 0, KEY_R: 1, KEY_F: 2}[key])
 					KEY_TAB:
 						battle.pick_target(battle.target + 1)
 					KEY_H:
@@ -1084,7 +1089,11 @@ func _draw_battle() -> void:
 	for name: String in battle.effects:
 		if not battle.has_effect(name):
 			continue
-		art.text("%s %ds" % [name, ceili(battle.effects[name] - battle.time)], Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
+		var timed: String = "%s %ds" % [name, ceili(battle.effects[name] - battle.time)]
+		art.text("Repeat: next ability x2" if name == "Repeat" else timed, Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
+		status_y += 21
+	for line: String in battle.gear_notes():
+		art.text(line, Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
 		status_y += 21
 	if battle.mana_bonus > 0:
 		art.text("Mana +%d x%d" % [battle.mana_bonus, battle.mana_bonus_matches], Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
@@ -1104,7 +1113,7 @@ func _draw_battle() -> void:
 	if battle.webs > 0:
 		art.text("Webbed: %d" % battle.webs, Vector2(EFFECTS_X, status_y), 13, Art.ACCENT)
 	for slot in hero.abilities.size():
-		var id: String = hero.abilities[slot]
+		var id: String = battle.ability(slot)
 		var rect := ability_rect(slot, hero.abilities.size())
 		var ready := battle.can_cast(slot)
 		var tint := AbilityFx.tint(id)
@@ -1217,7 +1226,7 @@ func _draw_battle() -> void:
 	elif battle.chain_time > 0 and battle.last_chain > 1:
 		art.text("CHAIN  x%d" % battle.last_chain, Vector2(765, 704), 20, Color("#ffd55f"), true, true)
 	if not paused:
-		art.text("MOVE  Arrows/WASD    SWAP  Space    RAISE  Shift    HINT  H    ABILITIES  1-8    POTIONS  Z X C    GEAR  E", Vector2(640, 752), 13, Art.MUTED, true)
+		art.text("MOVE  Arrows/WASD    SWAP  Space    RAISE  Shift    HINT  H    ABILITIES  1-8    POTIONS  Z X C    GEAR  E R F", Vector2(640, 752), 13, Art.MUTED, true)
 	if battle.bonus:
 		art.box(Rect2(975, 157, 285, 330), Art.PANEL, 14, Color("#ffc44d"), 2)
 		art.text("BONUS ROUND", Vector2(1117, 197), 26, Color("#ffd55f"), true, true)
@@ -1242,11 +1251,11 @@ func _draw_battle() -> void:
 			if rect.has_point(mouse_point):
 				var potion: Array = Data.POTIONS[battle.potions[i]]
 				art.text("%s: %s" % [potion[0], potion[2]], Vector2(1013, 770), 12, Art.MUTED, true)
-	var gear := battle.gear_active()
-	if not gear.is_empty():
-		var wait := battle.gear_wait()
-		var gear_label: String = "E  " + Data.EQUIPMENT[gear.id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
-		_button(Rect2(612, 785, 160, 38), gear_label, func() -> void: battle.use_gear(), false, wait == 0.0)
+	var actives := battle.gear_actives()
+	for k in actives.size():
+		var wait := battle.gear_wait(k)
+		var gear_label: String = Battle.GEAR_KEYS[k] + "  " + Data.EQUIPMENT[actives[k].id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
+		_button(gear_button_rect(k), gear_label, battle.use_gear.bind(k), false, wait == 0.0)
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
 
 
@@ -2540,7 +2549,7 @@ const UI_RED := Color("#ef3b3b")
 const UI_LINE := Color("#36304f")
 const UI_GOLD := Color("#eab308")
 const PAUSE_LABELS := {"spells": "Spells", "inventory": "Inventory", "stats": "Stats", "enemy": "Enemy", "controls": "Controls"}
-const BINDINGS := [["Move cursor", ["↑ ↓ ← →", "WASD"]], ["Swap blocks", ["Space", "Enter"]], ["Raise stack", ["Shift"]], ["Cast spell / skill", ["1 – 8"]], ["Use potion", ["Z", "X", "C"]], ["Equipment ability", ["E"]], ["Pick target", ["1 – 4", "Click"]], ["Cycle target", ["Tab"]], ["Switch character", ["Q (hold)"]], ["Show hint", ["H"]], ["Pause", ["Esc"]]]
+const BINDINGS := [["Move cursor", ["↑ ↓ ← →", "WASD"]], ["Swap blocks", ["Space", "Enter"]], ["Raise stack", ["Shift"]], ["Cast spell / skill", ["1 – 8"]], ["Use potion", ["Z", "X", "C"]], ["Equipment abilities", ["E", "R", "F"]], ["Pick target", ["1 – 4", "Click"]], ["Cycle target", ["Tab"]], ["Switch character", ["Q (hold)"]], ["Show hint", ["H"]], ["Pause", ["Esc"]]]
 
 
 func _open_pause() -> void:
