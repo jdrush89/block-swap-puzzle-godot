@@ -4,7 +4,7 @@ const REGIONS := ["Forest", "Desert", "Cave", "Volcano"]
 const POOLS := [
 	["wolf", "sprite", "hyena", "velociraptor", "mantis", "fishcrow", "owl_man", "goblin_wizard"],
 	["armadillo", "vulture", "sand_worm", "golem", "cactadillo", "sun_sprite"],
-	["bat", "shadow", "slime", "troll", "goblin_wizard"],
+	["bat", "shadow", "slime", "troll", "goblin_wizard", "crystal_bat"],
 	["flameo", "fire_ant", "magma_snake", "fire_lizard", "imp", "bomb"],
 ]
 const ELITES := [["trex", "loki"], ["utahraptor", "giant_worm"], ["blob", "giant"], ["phoenix", "bull"]]
@@ -253,6 +253,7 @@ const ENEMIES := {
 	"goblin_wizard": ["Goblin Wizard", 20, 9, 30, 55, "symbol:goblin_wizard", [["Hex Bolt", 12, "hex_bolt", 2, 2], ["Silence", 16, "seal"]]],
 	"carnivorous_plant": ["Carnivorous Plant", 50, 22, 65, 120, "symbol:carnivorous_plant", [["Consume", 10, "consume"], ["Vine Lash", 14, "vine_lash", 2, 2]]],
 	"fly": ["Fly", 1, 1, 1, 2, "symbol:fly", [["Buzz", 12, "damage", 1]]],
+	"crystal_bat": ["Crystal Bat", 9, 11, 22, 40, "symbol:crystal_bat", [["Cave In", 10, "crystal_cave"], ["Crystal Leech", 14, "leech", 2, 2]]],
 }
 
 # Enemy passives (shown with their first move in the pause menu and handled in battle.gd).
@@ -271,7 +272,7 @@ const PIXIE_TIME := 10.0
 const PIXIE_RISE := 1.5
 
 # Listed group size for the chart's "×N" rows. Map fights favour these exact groups.
-const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_ant": 3, "cactadillo": 2, "sun_sprite": 2, "fishcrow": 3}
+const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_ant": 3, "cactadillo": 2, "sun_sprite": 2, "fishcrow": 3, "crystal_bat": 3}
 # What each enemy move does, in the same order as the moves in ENEMIES. Damage is the base value;
 # Strength (Blob's Grow, Phoenix's Sun Power, Vulture's rally) adds to it.
 const MOVE_INFO := {
@@ -317,6 +318,7 @@ const MOVE_INFO := {
 	"owl_man": ["Rakes you 3 times for 2 damage each. Every third hit you land stuns the Owl Man for 2s and restarts its attack.", "Drops three 3-wide garbage blocks."],
 	"bomb": ["Slams into you for 2 damage. Self-destructs after 4 minutes for 20 damage that ignores armor.", "Sets you burning for 1 damage every 3s for 18s (water matches put it out)."],
 	"goblin_wizard": ["Deals 2 magic damage and drops 2 full garbage rows. While the Goblin Wizard lives, matches of 3 don't clear: you need 4 or more.", "Silences the board for 15s: no matches clear at all."],
+	"crystal_bat": ["Drops three 1x1 garbage blocks. Every hit you land on a Crystal Bat knocks a 1x1 crystal garbage block onto the board.", "Bites you for 2 damage and heals itself 2 HP."],
 	"carnivorous_plant": ["Eats every fly on the board, gaining 1 Strength per fly. Attracts 3 flies every 60s. Only used while a fly is alive.", "Drops 2 full garbage rows and lashes you twice for 2 damage each."],
 	"fly": ["Buzzes you for 1 damage."],
 }

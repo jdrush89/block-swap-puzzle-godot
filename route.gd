@@ -168,6 +168,9 @@ func _encounter(c: int, region: int, kind: String) -> Array:
 				# Group enemies stay in their own region rather than joining other regions' mixed packs.
 				if pack.any(func(id: String) -> bool: return Data.PACKS.has(id) and not id in Data.POOLS[region]):
 					continue
+				# Odd-sized groups ("a lone Crystal Bat") only appear in stages where their listed group would fit.
+				if stray_groups(pack).any(func(id: String) -> bool: return Data.ENEMIES[id][2] < band.x or Data.ENEMIES[id][2] > band.y):
+					continue
 				candidates.append(pack)
 	if candidates.is_empty():
 		return [Data.STARTERS[region]]

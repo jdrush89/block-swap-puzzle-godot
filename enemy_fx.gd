@@ -52,6 +52,7 @@ const MOVES := {
 	"goblin_wizard": {"Hex Bolt": ["bolt", "#a35cff"], "Silence": ["hex", "#c4a0ff"]},
 	"carnivorous_plant": {"Consume": ["aura", "#7fd36b"], "Vine Lash": ["coil", "#5fae4a"]},
 	"fly": {"Buzz": ["bite", "#c9e86a"]},
+	"crystal_bat": {"Cave In": ["drop", "#8fe8ff", "rock"], "Crystal Leech": ["drain", "#8fe8ff"]},
 }
 const STYLES := ["bite", "claw", "leap", "drop", "drip", "drain", "shell", "roll", "hex", "shade", "lob",
 	"smash", "summon", "rise", "flames", "breath", "web", "pinch", "aura", "bolt", "sweep", "jaws", "stomp",

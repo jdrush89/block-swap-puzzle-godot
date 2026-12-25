@@ -786,6 +786,10 @@ func strike(enemy: Dictionary, amount: int, element := -1, direct := true) -> vo
 	if direct and enemy.get("thorns", 0) > 0:
 		_player_damage(enemy.thorns)
 	match enemy.id:
+		"crystal_bat":
+			# Every direct hit (one per damage event, the defeating hit included) chips off a crystal.
+			if direct:
+				board.add_garbage(1, 1, "normal", enemy.id)
 		"troll":
 			if enemy.hp > 0:
 				enemy.rage = time + Data.TROLL_RAGE
@@ -873,6 +877,8 @@ static func intent(enemy_id: String, attack: Array, strength := 0, bonus := 0) -
 			garbage.append(garbage_shape("normal", parameter))
 		"leech":
 			effects.append("Heal")
+		"crystal_cave":
+			garbage.append({"width": 1, "height": 1, "kind": "normal", "count": 3})
 		"poison_drop":
 			garbage.append({"width": 3, "height": 1, "kind": "poison", "count": 1})
 			effects.append("Poison")
@@ -1037,7 +1043,10 @@ func _attack(enemy: Dictionary) -> void:
 		"garbage":
 			_garbage("normal", parameter)
 		"leech":
-			enemy.hp = mini(enemy.max_hp, enemy.hp + 1)
+			enemy.hp = mini(enemy.max_hp, enemy.hp + maxi(1, parameter))
+		"crystal_cave":
+			for i in 3:
+				board.add_garbage(1, 1, "normal", enemy.id)
 		"poison_drop":
 			board.add_garbage(3, 1, "poison")
 		"curl":

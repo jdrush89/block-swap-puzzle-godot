@@ -134,13 +134,13 @@ func _initialize() -> void:
 	bones.replace_bottom_with_bone("bone_dragon")
 	check(not bones.garbage.is_empty() and bones.garbage.values().all(func(piece: Dictionary) -> bool: return piece.source == "bone_dragon"), "Graveyard bones carry their sender")
 
-	check(Data.ENEMIES.size() == 44, "All 35 source enemies, the 8 new chart enemies and the Fly are defined")
+	check(Data.ENEMIES.size() == 45, "All 35 source enemies, the 9 new chart enemies and the Fly are defined")
 	var described := 0
 	for id: String in Data.ENEMIES:
 		var notes: Array = Data.MOVE_INFO.get(id, [])
 		if notes.size() == Data.ENEMIES[id][6].size() and notes.all(func(note: String) -> bool: return note.length() > 12):
 			described += 1
-	check(described == 44 and Data.MOVE_INFO.size() == 44, "Every move of all 44 enemies has a pause-menu description")
+	check(described == 45 and Data.MOVE_INFO.size() == 45, "Every move of all 45 enemies has a pause-menu description")
 	for id: String in Data.ENEMIES:
 		for attack: Array in Data.ENEMIES[id][6]:
 			battle = Battle.new([id], [Battle.character(0, 1), Battle.character(1, 1)], 3, 8)
@@ -755,9 +755,48 @@ func _chart_items() -> void:
 	check(battle.enemies[0].hp == hp - 2 - 4, "A 5-block Fire match: 2 combo damage (and the 8-block meter fills for 4)")
 
 
+func _crystal_bats() -> void:
+	var battle := Battle.new(Data.encounter("crystal_bat"), [Battle.character(0, 3)], 3, 4)
+	battle.party[0].stats[2] = 0
+	check(battle.enemies.size() == 3 and battle.enemies.all(func(e: Dictionary) -> bool: return e.max_hp == 9) and is_equal_approx(battle.difficulty_total, 11.0), "Crystal Bats come as three 9-HP bats, a difficulty-11 group")
+	var board: RefCounted = battle.board
+	var bat: Dictionary = battle.enemies[0]
+	battle.strike(bat, 2)
+	check(board.queued.size() == 1 and board.queued[0].width == 1 and board.queued[0].height == 1 and board.queued[0].source == "crystal_bat", "Hitting a Crystal Bat drops a 1x1 crystal garbage block")
+	for enemy: Dictionary in battle.enemies:
+		battle.strike(enemy, 1)
+	check(board.queued.size() == 4, "One block per hit: hitting all three drops three more")
+	bat.burn = battle.time + 10.0
+	battle.strike(bat, 1, -1, false)
+	check(board.queued.size() == 4, "Burn damage isn't a hit and drops nothing")
+	board.queued.clear()
+	bat.attack = _move("crystal_bat", "crystal_cave")
+	battle._attack(bat)
+	check(board.queued.size() == 3 and board.queued.all(func(e: Dictionary) -> bool: return e.width == 1 and e.height == 1), "Cave In drops three 1x1 garbage blocks")
+	var info := Battle.intent("crystal_bat", _move("crystal_bat", "crystal_cave"))
+	check(info.garbage.size() == 1 and info.garbage[0].count == 3 and info.garbage[0].width == 1, "Cave In's preview shows three 1x1 blocks")
+	bat.hp = 4
+	var hp: int = battle.party[0].hp
+	bat.attack = _move("crystal_bat", "leech")
+	battle._attack(bat)
+	check(battle.party[0].hp == hp - 2 and bat.hp == 6 and Battle.intent("crystal_bat", bat.attack).effects == ["Heal"], "Crystal Leech deals 2 and heals the bat 2 HP")
+	check(Data.POOLS[2].has("crystal_bat") and Data.PACKS.crystal_bat == 3, "Crystal Bats are a Cave group of three")
+	var cave_trios := 0
+	var outside := 0
+	for seed in 400:
+		var route := Route.new(seed, 3)
+		for c in route.columns.size():
+			for node: Dictionary in route.columns[c]:
+				if node.kind == "Fight" and node.pack == Data.encounter("crystal_bat"):
+					cave_trios += 1
+					if floori(c / float(Route.WIDTH)) != 2 or node.region != 2:
+						outside += 1
+	check(cave_trios > 0 and outside == 0, "The trio shows up in Cave fights in the third stage (difficulty 11-15) only: %d fights" % cave_trios)
+
+
 func _chart_groups() -> void:
 	# A chart "×N" number is the whole group's difficulty: Fishcrow ×3 = 9, so each Fishcrow is 3.
-	var expected := {"bat": 2.5, "sprite": 1.0, "vulture": 5.0 / 3.0, "velociraptor": 3.0, "fire_ant": 5.0 / 3.0, "cactadillo": 3.5, "sun_sprite": 1.0, "fishcrow": 3.0}
+	var expected := {"bat": 2.5, "sprite": 1.0, "vulture": 5.0 / 3.0, "velociraptor": 3.0, "fire_ant": 5.0 / 3.0, "cactadillo": 3.5, "sun_sprite": 1.0, "fishcrow": 3.0, "crystal_bat": 11.0 / 3.0}
 	var per_enemy := true
 	for id: String in expected:
 		per_enemy = per_enemy and is_equal_approx(Data.difficulty(id), expected[id]) and is_equal_approx(Data.difficulty(id) * Data.encounter(id).size(), Data.ENEMIES[id][2])
@@ -2113,7 +2152,7 @@ func _move_fx() -> void:
 			var spec: Array = Fx.move(id, attack[0])
 			if spec.is_empty() or spec[0] not in Fx.STYLES:
 				missing.append("%s/%s" % [id, attack[0]])
-	check(Data.ENEMIES.size() == 44 and count == 84 and missing.is_empty(), "All 84 moves of the 44 enemies have a themed animation %s" % [missing])
+	check(Data.ENEMIES.size() == 45 and count == 86 and missing.is_empty(), "All 86 moves of the 45 enemies have a themed animation %s" % [missing])
 	var statuses := []
 	var source := FileAccess.get_file_as_string("res://battle.gd")
 	var pattern := RegEx.create_from_string("_(?:status|debuff)\\(\"([^\"]+)\"")
@@ -2250,6 +2289,7 @@ func _physics() -> void:
 	_chart_enemies()
 	_chart_groups()
 	_chart_items()
+	_crystal_bats()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()
