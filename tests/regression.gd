@@ -361,6 +361,77 @@ func _difficulty_tiers() -> void:
 	Route.erase_save()
 
 
+# Esc on a run's between-battle screens opens the pause menu instead of quitting; Save & Quit saves,
+# including an unfinished victory screen, which Continue reopens with its rewards still pending.
+func _esc_pause() -> void:
+	Route.save_path = "user://regression-esc.save"
+	var game = load("res://game.gd").new()
+	made_games.append(game)
+	game.route = Route.new(7, 3)
+	game.difficulty = 3
+	game.lane = 0
+	game.node = game.route.columns[0][0]
+	game.battle = Battle.new(["golem"], game.route.party, 3, 4)
+	game.battle.result = "victory"
+	game.battle.xp = 400
+	game.battle.gold = 13
+	game.battle.chests = 1
+	game.scene = "battle"
+	game._finish_battle()
+	var pending: int = game.steps.size()
+	check(game.scene == "victory" and pending > 0, "Victory has reward steps to resolve: %d" % pending)
+	check(game.route.column == 1, "Winning advances the route at once: column %d" % game.route.column)
+	var saved: Route = Route.restore()
+	check(saved != null and saved.pending.get("steps", []).size() == pending, "The victory screen is saved as soon as the fight is won")
+	_press(game, KEY_ESCAPE)
+	check(game.paused and game.scene == "victory", "Esc on the victory screen opens the pause menu")
+	check("inventory" in game._pause_tabs() and "stats" in game._pause_tabs(), "Pause on the victory screen shows gear and stats")
+	_press(game, KEY_ENTER)
+	check(game.steps.size() == pending, "Keys while paused don't resolve rewards")
+	_press(game, KEY_ESCAPE)
+	check(not game.paused and game.scene == "victory" and game.steps.size() == pending, "Resume returns to the untouched victory screen")
+	_press(game, KEY_ESCAPE)
+	game._save_and_quit()
+	check(game.scene == "title", "Save & Quit leaves to the title")
+	var resumed = load("res://game.gd").new()
+	made_games.append(resumed)
+	resumed._continue_run()
+	check(resumed.scene == "victory" and resumed.steps.size() == pending and resumed.result_info.get("enemy") == "golem" and resumed.result_info.get("gold") == 13,
+		"Continue reopens the saved victory screen with its rewards pending")
+	check(resumed.route.column == 1 and resumed.xp_done(), "The resumed victory keeps the advanced route and finished XP bars")
+	while not resumed.steps.is_empty():
+		resumed._step_done()
+	resumed._advance_route()
+	check(resumed.scene == "map" and resumed.route.column == 1, "Continue after a resumed victory doesn't skip a column: %d" % resumed.route.column)
+	saved = Route.restore()
+	check(saved != null and saved.pending.is_empty(), "The pending victory is cleared once resolved")
+	_press(resumed, KEY_ESCAPE)
+	check(resumed.paused and resumed.scene == "map", "Esc on the map opens the pause menu")
+	_press(resumed, KEY_ESCAPE)
+	resumed.node = {"kind": "Event", "region": 0}
+	resumed.scene = "service"
+	resumed.service = {"done": false, "text": ""}
+	_press(resumed, KEY_ESCAPE)
+	check(resumed.paused and resumed.scene == "service", "Esc on a service screen opens the pause menu, not the map")
+	_press(resumed, KEY_ESCAPE)
+	check(not resumed.paused and resumed.scene == "service", "Resume returns to the service screen")
+	resumed.service.done = true
+	resumed.route.gold = 77
+	resumed._save_and_quit()
+	saved = Route.restore()
+	check(saved != null and saved.column == 2 and saved.gold == 77, "Save & Quit after a resolved event saves it as visited")
+	game.practice = true
+	game.scene = "victory"
+	_press(game, KEY_ESCAPE)
+	check(game.scene == "title" and not game.paused, "Practice results still leave with Esc")
+	Route.erase_save()
+	made_games.erase(game)
+	made_games.erase(resumed)
+	game.free()
+	resumed.free()
+	Route.save_path = Route.SAVE
+
+
 func _armor_minimum() -> void:
 	var moves: Array = Data.ENEMIES.armadillo[6]
 	var battle := Battle.new(["armadillo"], [Battle.character(0, 3)], 3, 9)
@@ -1479,6 +1550,7 @@ func _physics() -> void:
 	_weapon_meters()
 	_chomp_zone()
 	_armor_minimum()
+	_esc_pause()
 	_potion_icons()
 	_mana_stat_scaled()
 	_ignite_glow()

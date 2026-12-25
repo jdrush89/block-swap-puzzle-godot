@@ -26,6 +26,8 @@ var potion_chance := 0.4
 var shrines: Array = []
 var events: Array = []
 var defeated: Array = []
+# A won fight's unresolved victory screen (summary, reward steps, XP bars), saved so quitting keeps it.
+var pending: Dictionary = {}
 var attempts := 0
 var rng := RandomNumberGenerator.new()
 var encounters_used := {}
@@ -451,7 +453,7 @@ func store() -> Error:
 		return FileAccess.get_open_error()
 	file.store_var({
 		"version": SAVE_VERSION, "difficulty": difficulty, "seed": seed_value, "column": column, "lane": lane, "gold": gold, "party": party,
-		"potions": potions, "potion_chance": potion_chance, "shrines": shrines, "events": events, "defeated": defeated,
+		"potions": potions, "potion_chance": potion_chance, "shrines": shrines, "events": events, "defeated": defeated, "pending": pending,
 	})
 	var error := file.get_error()
 	file.close()
@@ -516,7 +518,56 @@ static func restore() -> RefCounted:
 	route.shrines = saved.shrines
 	route.events = saved.events
 	route.defeated = saved.defeated
+	route.pending = saved.get("pending", {}) if _valid_pending(saved.get("pending"), route.party.size()) else {}
 	return route
+
+
+static func _valid_pending(pending: Variant, heroes: int) -> bool:
+	if not pending is Dictionary or pending.is_empty():
+		return false
+	if not Data.ENEMIES.has(pending.get("enemy")) or not pending.get("steps") is Array or not pending.get("xp_gain") is Array:
+		return false
+	for field in ["xp", "gold", "score"]:
+		if not pending.get(field) is int:
+			return false
+	if not pending.get("text") is String or not pending.get("potion") is String:
+		return false
+	for step: Variant in pending.steps:
+		if not step is Dictionary or step.get("kind") not in ["level", "learn", "loot", "assign", "potion"]:
+			return false
+		if step.has("hero") and (not step.hero is int or step.hero not in range(heroes)):
+			return false
+		match step.kind:
+			"level":
+				if not step.get("level") is int or not step.has("hero"):
+					return false
+			"learn":
+				if not step.has("hero"):
+					return false
+				for id: Variant in step.get("options", []):
+					if not (Data.SPELLS.has(id) or Data.SKILLS.has(id)):
+						return false
+			"loot":
+				if not step.get("items") is Array:
+					return false
+				for id: Variant in step.items:
+					if not Data.EQUIPMENT.has(id):
+						return false
+			"assign":
+				if not Data.EQUIPMENT.has(step.get("id")):
+					return false
+			"potion":
+				if not Data.POTIONS.has(step.get("id")):
+					return false
+	for entry: Variant in pending.xp_gain:
+		if not entry is Dictionary:
+			return false
+		for field in ["hero", "level", "xp", "gained"]:
+			if not entry.get(field) is int:
+				return false
+		if entry.hero not in range(heroes):
+			return false
+	return true
 
 
 static func _valid_item(entry: Variant) -> bool:
