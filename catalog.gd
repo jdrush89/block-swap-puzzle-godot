@@ -229,6 +229,9 @@ const SEAL_TIME := 15.0 # Goblin Wizard's Silence: no matches clear
 const PIXIE_TIME := 10.0
 const PIXIE_RISE := 1.5
 
+# Enemy-chart rows listed as a group ("Fishcrow ×3"): the chart's difficulty rates the whole group, so the
+# full pack is also a map fight at that threat in its own region.
+const CHART_GROUPS := ["cactadillo", "sun_sprite", "fishcrow"]
 const PACKS := {"bat": 2, "sprite": 2, "vulture": 3, "velociraptor": 3, "fire_ant": 3, "cactadillo": 2, "sun_sprite": 2, "fishcrow": 3}
 # What each enemy move does, in the same order as the moves in ENEMIES. Damage is the base value;
 # Strength (Blob's Grow, Phoenix's Sun Power, Vulture's rally) adds to it.
