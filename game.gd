@@ -86,6 +86,7 @@ var steps := []
 # Post-fight experience bars: per hero {hero, level, xp, gained}, animated by xp_time.
 var xp_gain: Array = []
 var xp_time := 0.0
+var result_info := {} # enemy/xp/gold/score shown on the result screen; survives Save & Quit
 const XP_FILL_MIN := 0.7 # seconds for a small gain
 const XP_PER_BAR := 0.75 # extra seconds per full bar filled, so level-ups read clearly
 const XP_LEVEL_FLASH := 0.8 # how long LEVEL UP shows after the bar wraps
@@ -147,6 +148,9 @@ func _process(dt: float) -> void:
 
 
 func _save() -> void:
+	route.pending = {}
+	if scene == "victory" and not practice:
+		route.pending = result_info.merged({"steps": steps.duplicate(true), "xp_gain": xp_gain.duplicate(true), "text": reward_text, "potion": reward_potion})
 	var error := route.store()
 	if error != OK:
 		error_message = "Could not save this route (%s)." % error_string(error)
@@ -175,7 +179,25 @@ func _continue_run() -> void:
 		return
 	difficulty = route.difficulty
 	practice = false
-	_open_map()
+	if route.pending.is_empty():
+		_open_map()
+	else:
+		_resume_victory()
+
+
+# Reopen a victory screen saved by Save & Quit; its fight is already won and the route advanced.
+func _resume_victory() -> void:
+	var pending := route.pending
+	scene = "victory"
+	paused = false
+	result_info = {"enemy": pending.enemy, "xp": pending.xp, "gold": pending.gold, "score": pending.score}
+	steps = pending.steps.duplicate(true)
+	xp_gain = pending.xp_gain.duplicate(true)
+	xp_time = xp_duration()
+	reward_text = pending.text
+	reward_potion = pending.potion
+	card_focus = -1
+	_next_step()
 
 
 func _open_map() -> void:
@@ -389,6 +411,7 @@ func _finish_battle() -> void:
 			saved = Route.restore()
 		return
 	scene = "victory"
+	result_info = {"enemy": battle.enemies.back().id, "xp": battle.xp, "gold": battle.gold, "score": battle.score}
 	reward_text = ""
 	reward_potion = ""
 	steps.clear()
@@ -424,6 +447,9 @@ func _finish_battle() -> void:
 			steps.append({"kind": "potion", "id": potion})
 	reward_text = "Experience and gold awarded."
 	_next_step()
+	# The fight is won: advance now and save the pending rewards, so quitting can't lose or replay them.
+	route.finish(lane)
+	_save()
 
 
 # Resolve automatic steps so the victory screen always shows a real decision or Continue.
@@ -450,6 +476,8 @@ func _step_done(text := "") -> void:
 		reward_potion = ""
 	steps.pop_front()
 	_next_step()
+	if scene == "victory" and not practice:
+		_save()
 
 
 func _choose_color(color: int) -> void:
@@ -545,7 +573,8 @@ func _advance_route() -> void:
 	if practice:
 		scene = "library"
 	else:
-		route.finish(lane)
+		if scene != "victory":
+			route.finish(lane)
 		_open_map()
 
 
@@ -663,12 +692,10 @@ func _key(event: InputEventKey) -> void:
 			targeting = -1
 		elif paused:
 			paused = false
-		elif scene in ["battle", "map"]:
+		elif scene in ["battle", "map"] or (not practice and scene in ["victory", "service"]):
 			_open_pause()
 		elif scene == "library":
 			scene = library_return
-		elif scene == "service":
-			_open_map()
 		elif scene != "title":
 			_title()
 		return
@@ -2389,13 +2416,13 @@ func _draw_result() -> void:
 		_center_button(545, "Continue", _title, true)
 		return
 	var won := scene == "victory"
-	var definition: Array = Data.ENEMIES[battle.enemies.back().id]
+	var definition: Array = Data.ENEMIES[result_info.enemy if won and result_info.has("enemy") else battle.enemies.back().id]
 	var accent := Art.ACCENT if won else Color("#fc6681")
 	art.text("Victory!" if won else "Defeat", Vector2(640, 175), 64, accent, true, true)
 	art.portrait(Rect2(576, 205, 128, 128), definition[5], definition[0], accent, "defeat" if won else "victory")
 	art.text(definition[0], Vector2(640, 360), 22, Art.INK, true, true)
 	if won:
-		art.text("+%d XP      +%d Gold      %d Score" % [battle.xp, battle.gold, battle.score], Vector2(640, 410), 24, Art.INK, true, true)
+		art.text("+%d XP      +%d Gold      %d Score" % [result_info.xp, result_info.gold, result_info.score], Vector2(640, 410), 24, Art.INK, true, true)
 		var reward := "Practice complete." if practice else reward_text
 		var icon_w := 30.0 if reward_potion != "" and not practice else 0.0
 		var reward_x := 640.0 + icon_w * 0.5
@@ -2453,6 +2480,17 @@ func _cycle_tab(step: int) -> void:
 	var tabs := _pause_tabs()
 	pause_tab = tabs[posmod(tabs.find(pause_tab) + step, tabs.size())]
 	pause_scroll = 0.0
+
+
+# Battles keep the save made on the map (the fight restarts); other run screens save as they stand.
+# A finished event or forge counts as visited, so quitting can't replay it.
+func _save_and_quit() -> void:
+	if not practice and scene != "battle":
+		if scene == "service" and service.get("done", false):
+			route.finish(lane)
+			scene = "map"
+		_save()
+	_title()
 
 
 func _pause_key(key: int) -> void:
@@ -2913,4 +2951,4 @@ func _draw_pause() -> void:
 	art.box(bar, UI_PANEL, 12, UI_LINE)
 	var w := (bar.size.x - 36) / 2.0
 	_ui_button(Rect2(bar.position.x + 12, bar.position.y + 11, w, 30), "▶  Resume", func() -> void: paused = false, UI_PRIMARY)
-	_ui_button(Rect2(bar.position.x + 24 + w, bar.position.y + 11, w, 30), "End Practice" if practice else "Save & Quit", _title, UI_RED)
+	_ui_button(Rect2(bar.position.x + 24 + w, bar.position.y + 11, w, 30), "End Practice" if practice else "Save & Quit", _save_and_quit, UI_RED)
