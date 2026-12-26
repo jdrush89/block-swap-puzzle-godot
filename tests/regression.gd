@@ -448,33 +448,92 @@ func _title_screen() -> void:
 	var image := Vector2(load(Game.TITLE_BACKGROUND).get_size())
 	var view := Rect2(Vector2.ZERO, Game.VIEW)
 	check(Game.cover_rect(view, image).encloses(view) and Game.cover_rect(Rect2(-200, 0, 1680, 850), image).encloses(Rect2(-200, 0, 1680, 850)), "The start screen art covers the whole window at any aspect ratio")
-	# The title plate, menu panel and every control leave both heroes' faces uncovered.
+	# The title plate, every step's panel and every control leave both heroes' faces uncovered.
 	var covered := []
-	for has_save in [false, true]:
-		var menu: Rect2 = Game.title_menu_rect(has_save)
-		var parts := [Game.TITLE_PLATE, menu]
-		for i in Data.DIFFICULTIES.size():
-			var rect: Rect2 = Game.title_difficulty_rect(i)
+	for step_count: Array in [["menu", 2], ["menu", 3], ["difficulty", 6], ["confirm", 2]]:
+		var menu: Rect2 = Game.title_menu_rect(step_count[0], step_count[1])
+		var parts := [Game.TITLE_PLATE, Game.TITLE_PROMPT, menu]
+		for k in step_count[1]:
+			var rect: Rect2 = Game.title_item_rect(step_count[0], k)
 			parts.append(rect)
 			if not menu.encloses(rect):
-				covered.append(["outside", i])
+				covered.append(["outside", step_count, k])
 		for face: Rect2 in Game.HERO_FACES:
 			for part: Rect2 in parts:
 				if part.intersects(face):
 					covered.append([part, face])
 		if not view.encloses(menu) or menu.intersects(Game.TITLE_PLATE):
-			covered.append(["menu", has_save])
+			covered.append(["menu", step_count])
 	check(covered.is_empty(), "Start screen menus stay off the heroes' faces and inside the screen: %s" % [covered])
-	check(Game.title_buttons(true).map(func(b: Array) -> String: return b[0]) == ["New Game", "Continue", "Encyclopedia & Practice"] and Game.title_buttons(false).size() == 2, "Continue appears only with a saved run")
-	# Every difficulty description fits in two lines above the buttons.
 	var canvas := Control.new()
 	var art = Art.new(canvas)
 	var long := []
-	for text: String in ["Mightiest heroes, slow opponents, no squish damage", "Less health, faster opponents; a defeat ends the run", "The standard experience; a defeat ends the run"]:
-		if art.wrap(text, Game.TITLE_MENU.size.x - 40, 14).size() > 2:
+	for text: String in Game.DIFFICULTY_TEXT:
+		if art.width_of(text, 12) > Game.TITLE_MENU.size.x - 24:
 			long.append(text)
-	check(long.is_empty() and 168 + 20 + 6 < Game.TITLE_BUTTONS_Y, "Difficulty descriptions fit above the menu buttons: %s" % [long])
+	check(long.is_empty() and Game.DIFFICULTY_TEXT.size() == Data.DIFFICULTIES.size(), "Each difficulty description fits on one line under its button: %s" % [long])
 	canvas.free()
+	# Flow: attract -> menu -> difficulty picker -> run, with Esc stepping back one level.
+	Route.save_path = "user://regression-title.save"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Route.save_path))
+	var game = load("res://game.gd").new()
+	made_games.append(game)
+	game.saved = null
+	game.difficulty = 0
+	check(game.scene == "title" and game.title_step == "attract", "The game boots to the attract screen")
+	_press(game, KEY_Q)
+	check(game.title_step == "menu", "Any key opens the main menu")
+	var labels := func() -> Array: return game.title_items().map(func(item: Array) -> String: return item[0])
+	check(labels.call() == ["New Game", "Encyclopedia & Practice"], "Without a save the menu offers New Game and Encyclopedia & Practice: %s" % [labels.call()])
+	_press(game, KEY_ESCAPE)
+	check(game.title_step == "attract", "Esc on the menu returns to the attract screen")
+	_press(game, KEY_ENTER)
+	_press(game, KEY_ENTER)
+	check(game.title_step == "difficulty" and labels.call() == Data.DIFFICULTIES + ["Back"], "New Game opens the five tiers plus Back: %s" % [labels.call()])
+	_press(game, KEY_ESCAPE)
+	check(game.title_step == "menu" and game.scene == "title", "Esc on the picker returns to the menu")
+	_press(game, KEY_ENTER)
+	game.title_focus = 5
+	_press(game, KEY_ENTER)
+	check(game.title_step == "menu", "Back on the picker returns to the menu")
+	_press(game, KEY_DOWN)
+	_press(game, KEY_ENTER)
+	check(game.scene == "library" and game.library_return == "title", "Encyclopedia & Practice opens the library")
+	_press(game, KEY_ESCAPE)
+	check(game.scene == "title" and game.title_step == "menu", "Leaving the library returns to the title menu")
+	game.title_focus = 0
+	_press(game, KEY_ENTER)
+	check(game.title_focus == 0, "The picker focuses the current tier")
+	_press(game, KEY_DOWN)
+	_press(game, KEY_DOWN)
+	_press(game, KEY_ENTER)
+	check(game.scene == "map" and game.route.difficulty == 2 and game.difficulty == 2, "Picking a tier with no save starts the run on that tier")
+	# With a save: Continue names its difficulty, and a new run asks before replacing it.
+	game.saved = Route.restore()
+	game._title()
+	check(game.saved != null and labels.call() == ["Continue (Medium)", "New Game", "Encyclopedia & Practice"], "Continue names the saved run's difficulty: %s" % [labels.call()])
+	var old_seed: int = game.saved.seed_value
+	_press(game, KEY_DOWN)
+	_press(game, KEY_ENTER)
+	check(game.title_focus == 2, "The picker focuses the last chosen tier")
+	_press(game, KEY_DOWN)
+	_press(game, KEY_ENTER)
+	check(game.title_step == "confirm" and game.scene == "title", "A new run over a save asks for confirmation first")
+	_press(game, KEY_ESCAPE)
+	check(game.title_step == "difficulty" and game.title_focus == 3, "Esc on the confirm returns to the picker")
+	_press(game, KEY_ENTER)
+	game.title_focus = 1
+	_press(game, KEY_ENTER)
+	check(game.title_step == "difficulty" and Route.restore().seed_value == old_seed, "Back on the confirm keeps the save")
+	_press(game, KEY_ENTER)
+	_press(game, KEY_ENTER)
+	check(game.scene == "map" and game.route.difficulty == 3, "Confirming replaces the save with a new Hard run")
+	game.saved = Route.restore()
+	game._title()
+	game.route = null
+	_press(game, KEY_ENTER)
+	check(game.scene == "map" and game.route != null and game.route.difficulty == 3, "Continue resumes the saved run")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Route.save_path))
 
 
 func _esc_pause() -> void:
