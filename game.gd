@@ -948,8 +948,8 @@ func _button(rect: Rect2, label: String, action: Callable, strong := false, enab
 		toolbar.append([rect, action])
 
 
-func _center_button(y: float, label: String, action: Callable, strong := false, enabled := true) -> void:
-	_button(Rect2(528, y, 224, 43), label, action, strong, enabled)
+func _center_button(y: float, label: String, action: Callable, strong := false, enabled := true, cx := 640.0) -> void:
+	_button(Rect2(cx - 112, y, 224, 43), label, action, strong, enabled)
 
 
 # Region an enemy belongs to, for practice fights that have no map node. Event-only foes use their event's region.
@@ -1050,6 +1050,9 @@ func _background() -> void:
 		return
 	if scene == "battle" and battle != null:
 		_battle_background()
+		return
+	if scene == "service" and not paused and service_backdrop(node.get("kind", "")) != "":
+		_shrine_background()
 		return
 	var screen := _screen_rect()
 	draw_polygon(PackedVector2Array([screen.position, Vector2(screen.end.x, screen.position.y), screen.end, Vector2(screen.position.x, screen.end.y)]),
@@ -2784,19 +2787,48 @@ func _item_card(rect: Rect2, id: String, action: Callable, footer := "", enabled
 		toolbar.append([rect, action])
 
 
+# Shrine art: the frog wizard stands bottom-left and the crystal glows upper-right of centre, so the
+# shrine's text sits on a plate between them.
+const SHRINE_BACKGROUND := "res://assets/backgrounds/shrine.png"
+const SHRINE_CX := 540.0
+const SHRINE_PLATE := Rect2(SHRINE_CX - 215, 92, 430, 344)
+const SHRINE_FROG := Rect2(150, 440, 260, 330)
+const SHRINE_CRYSTAL := Rect2(790, 165, 110, 135)
+
+
+# Service screens with their own art (only the Shrine so far); "" keeps the plain backdrop.
+static func service_backdrop(kind: String) -> String:
+	return SHRINE_BACKGROUND if kind == "Shrine" else ""
+
+
+func _shrine_background() -> void:
+	var screen := _screen_rect()
+	var texture := _backdrop(SHRINE_BACKGROUND)
+	draw_texture_rect(texture, cover_rect(screen, Vector2(texture.get_size())), false)
+	var dark := Color(0.02, 0.01, 0.05)
+	draw_polygon(PackedVector2Array([screen.position, Vector2(screen.end.x, screen.position.y), Vector2(screen.end.x, 90), Vector2(screen.position.x, 90)]),
+		PackedColorArray([Color(dark, 0.55), Color(dark, 0.55), Color(dark, 0.0), Color(dark, 0.0)]))
+	draw_polygon(PackedVector2Array([Vector2(screen.position.x, 780), Vector2(screen.end.x, 780), screen.end, Vector2(screen.position.x, screen.end.y)]),
+		PackedColorArray([Color(dark, 0.0), Color(dark, 0.0), Color(dark, 0.5), Color(dark, 0.5)]))
+
+
 func _draw_service() -> void:
-	art.text(node.kind, Vector2(640, 150), 46, Art.ACCENT, true, true)
+	var cx := 640.0
+	if node.kind == "Shrine":
+		cx = SHRINE_CX
+		art.box(SHRINE_PLATE, Color(0.03, 0.025, 0.07, 0.8), 16, Color(0.62, 0.55, 0.9, 0.4), 1)
+	art.text(node.kind, Vector2(cx, 150), 46, Art.ACCENT, true, true)
 	var header := "%d Gold   /   Potions: %s" % [route.gold, "" if not route.potions.is_empty() else "none"]
 	var header_w := art.width_of(header, 16) + route.potions.size() * 30.0
-	art.text(header, Vector2(640 - header_w * 0.5, 190), 16, Art.MUTED)
+	art.text(header, Vector2(cx - header_w * 0.5, 190), 16, Art.MUTED)
 	for k in route.potions.size():
-		PotionIcons.draw(art.canvas, route.potions[k], Rect2(640 - header_w * 0.5 + art.width_of(header, 16) + 4 + k * 30, 170, 26, 26))
+		PotionIcons.draw(art.canvas, route.potions[k], Rect2(cx - header_w * 0.5 + art.width_of(header, 16) + 4 + k * 30, 170, 26, 26))
 	if not service.text.is_empty():
-		art.text(service.text, Vector2(640, 222), 16, Color("#ffc65b"), true)
+		art.text(service.text, Vector2(cx, 222), 16, Color("#ffc65b"), true)
 	match node.kind:
 		"Ally":
 			art.portrait(Rect2(574, 260, 132, 132), "warrior", "Warrior", Art.ACCENT)
-			art.text("A Warrior offers to join the party. He starts at level 1 with a Rusty Sword.", Vector2(640, 430), 18, Art.INK, true)
+			art.text("A Warrior offers to join the party. He starts at level 1.", Vector2(640, 430), 18, Art.INK, true)
 			_center_button(470, "Recruit Warrior", _recruit, true, route.party.size() < 2)
 		"Shop":
 			if service.has("assign"):
@@ -2874,9 +2906,9 @@ func _draw_service() -> void:
 					row += 1
 		"Shrine":
 			var shrine: Array = Data.SHRINES[service.type]
-			art.text(shrine[0], Vector2(640, 300), 28, Color("#ffd55f"), true, true)
-			art.text(shrine[1], Vector2(640, 340), 18, Art.INK, true)
-			_center_button(380, "Receive the blessing", _blessing, true)
+			art.text(shrine[0], Vector2(cx, 300), 28, Color("#ffd55f"), true, true)
+			art.text(shrine[1], Vector2(cx, 340), 18, Art.INK, true)
+			_center_button(380, "Receive the blessing", _blessing, true, true, cx)
 		"Event":
 			var event: Dictionary = service.event
 			art.text(event.name, Vector2(640, 280), 28, Color("#51d6dd"), true, true)
@@ -2887,7 +2919,7 @@ func _draw_service() -> void:
 					_center_button(350 + i * 90, choice.label, _event_choice.bind(i), i == 0)
 					art.text(choice.text, Vector2(640, 412 + i * 90), 13, Art.MUTED, true)
 	var blocked: bool = (node.kind == "Event" and not service.done) or service.has("result") or service.has("assign")
-	_center_button(650, "Leave" if node.kind in ["Bonfire", "Shrine", "Ally"] else "Continue route", _advance_route, false, not blocked)
+	_center_button(650, "Leave" if node.kind in ["Bonfire", "Shrine", "Ally"] else "Continue route", _advance_route, false, not blocked, cx)
 
 
 func _draw_step() -> void:
