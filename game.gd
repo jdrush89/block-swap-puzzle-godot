@@ -14,6 +14,13 @@ const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
 const FIELD := Rect2(574, 146, 380, 520)
+# Battle backdrop per region (Forest, Desert, Cave, Volcano). For now every biome uses the forest art.
+const FOREST_BACKGROUND := "res://assets/backgrounds/forest.png"
+const BATTLE_BACKGROUNDS := [FOREST_BACKGROUND, FOREST_BACKGROUND, FOREST_BACKGROUND, FOREST_BACKGROUND]
+# Thick wooden frame around the board so it stands out from the busy art.
+const BOARD_FRAME := 14.0
+# Dark panels behind each HUD group keep text legible over the backdrop.
+const BOTTOM_PANEL := Rect2(14, 730, 1252, 104)
 const SERVICES := {"Fight": "sword", "Elite": "bolt", "Boss": "skull", "Ally": "+", "Shop": "$", "Blacksmith": "T", "Bonfire": "fire", "Shrine": "spark", "Event": "?"}
 
 var art: Art
@@ -47,6 +54,8 @@ var route: Route
 var saved: Route
 var battle: Battle
 var node: Dictionary
+var battle_region := 0
+var backdrops := {}
 var lane := 0
 var practice := false
 var selected_enemy := 0
@@ -231,6 +240,7 @@ func _start_battle(id: String, preview_seed := -1) -> void:
 	retry_potions = route.potions.duplicate()
 	var options := {"potions": route.potions, "shrine": route.shrine_bonus(), "events": route.events}
 	battle = Battle.new(pack, route.party, difficulty, seed_number, scale, options)
+	battle_region = enemy_region(id) if practice or not node.has("region") else int(node.region)
 	if practice:
 		battle.active = 1 if practice_warrior else 0
 	_enter_battle()
@@ -842,7 +852,98 @@ func _center_button(y: float, label: String, action: Callable, strong := false, 
 	_button(Rect2(528, y, 224, 43), label, action, strong, enabled)
 
 
+# Region an enemy belongs to, for practice fights that have no map node. Event-only foes use their event's region.
+static func enemy_region(id: String) -> int:
+	for region in Data.REGIONS.size():
+		if id in Data.POOLS[region] or id in Data.ELITES[region] or id == Data.BOSSES[region] or id == Data.STARTERS[region]:
+			return region
+	for event: Dictionary in Data.EVENTS:
+		for choice: Dictionary in event.choices:
+			if choice.get("fight", "") == id:
+				return event.region
+	return 0
+
+
+static func battle_background(region: int) -> String:
+	return BATTLE_BACKGROUNDS[clampi(region, 0, BATTLE_BACKGROUNDS.size() - 1)]
+
+
+# The backdrop keeps hard pixels (nearest filtering) whatever the window size.
+func _backdrop(path: String) -> CanvasTexture:
+	if not backdrops.has(path):
+		var texture := CanvasTexture.new()
+		texture.diffuse_texture = load(path)
+		texture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		backdrops[path] = texture
+	return backdrops[path]
+
+
+# Battle backdrop scaled to cover the whole window, darkened slightly so the HUD reads over it.
+func _battle_background() -> void:
+	var screen := _screen_rect()
+	var texture := _backdrop(battle_background(battle_region))
+	var image := Vector2(texture.get_size())
+	var scale := maxf(screen.size.x / image.x, screen.size.y / image.y)
+	var shown := image * scale
+	draw_texture_rect(texture, Rect2(screen.get_center() - shown * 0.5, shown), false)
+	draw_rect(screen, Color(0.02, 0.01, 0.05, 0.28))
+
+
+# Dark translucent panels sit behind each HUD group, sized to its contents so the backdrop shows
+# around them: active effects, abilities and hero, enemies, bottom controls, and the attack-name
+# plaque under the board while it shows text.
+func _hud_panel(rect: Rect2) -> void:
+	art.box(rect, Color(0.04, 0.035, 0.08, 0.8), 14, Color(0.62, 0.55, 0.9, 0.3), 1)
+
+
+static func effects_panel_rect(lines: int) -> Rect2:
+	return Rect2(24, 140, 180, 40 + lines * 21)
+
+
+# Bottom of the abilities and hero column: past the last ability box and the ally portrait.
+static func hud_column_bottom(abilities: int, party: int) -> float:
+	var bottom := maxf(RESOURCE_Y + 6 * RESOURCE_STEP, ability_rect(maxi(0, abilities - 1), abilities).end.y)
+	if party == 2:
+		bottom = maxf(bottom, 652.0)
+	return bottom + 12.0
+
+
+static func enemy_panel_rect(count: int, bonus: bool) -> Rect2:
+	var bottom := 487.0 if bonus else 140.0
+	for i in count:
+		bottom = maxf(bottom, intent_rect(i, count).end.y)
+	return Rect2(970, 140, 296, maxf(bottom + 10.0, 300.0) - 140)
+
+
+# Wooden bevelled frame: dark outline, lit top-left, shaded bottom-right, brass corner rivets.
+func _board_frame() -> void:
+	var outer := FIELD.grow(BOARD_FRAME)
+	var t := BOARD_FRAME
+	draw_rect(outer.grow(2.0), Color("#120a06"))
+	draw_rect(outer, Color("#6e4524"))
+	var light := Color("#a06d3c")
+	var shade := Color("#43280f")
+	draw_colored_polygon(PackedVector2Array([outer.position, Vector2(outer.end.x, outer.position.y), Vector2(outer.end.x - t, outer.position.y + t), outer.position + Vector2(t, t), Vector2(outer.position.x + t, outer.end.y - t), Vector2(outer.position.x, outer.end.y)]), light)
+	draw_colored_polygon(PackedVector2Array([outer.end, Vector2(outer.position.x, outer.end.y), Vector2(outer.position.x + t, outer.end.y - t), outer.end - Vector2(t, t), Vector2(outer.end.x - t, outer.position.y + t), Vector2(outer.end.x, outer.position.y)]), shade)
+	draw_rect(outer.grow(-3.0), Color("#7d5029"), false, t - 6.0)
+	# Wood grain along each side.
+	for k in 3:
+		var y := outer.position.y + 3.0 + k * 3.0
+		draw_line(Vector2(outer.position.x + t, y), Vector2(outer.end.x - t, y), Color("#5a3519", 0.55), 1.0)
+		var x := outer.position.x + 3.0 + k * 3.0
+		draw_line(Vector2(x, outer.position.y + t), Vector2(x, outer.end.y - t), Color("#5a3519", 0.55), 1.0)
+	draw_rect(FIELD.grow(2.0), Color("#120a06"), false, 2.0)
+	for corner in [outer.position, Vector2(outer.end.x, outer.position.y), outer.end, Vector2(outer.position.x, outer.end.y)]:
+		var c: Vector2 = corner + (outer.get_center() - corner).sign() * t * 0.5
+		draw_circle(c, 3.5, Color("#2a1a0c"), true, -1, true)
+		draw_circle(c, 2.6, Color("#e0b35a"), true, -1, true)
+		draw_circle(c - Vector2(0.8, 0.8), 1.0, Color("#fff0c0"), true, -1, true)
+
+
 func _background() -> void:
+	if scene == "battle" and battle != null:
+		_battle_background()
+		return
 	var screen := _screen_rect()
 	draw_polygon(PackedVector2Array([screen.position, Vector2(screen.end.x, screen.position.y), screen.end, Vector2(screen.position.x, screen.end.y)]),
 		PackedColorArray([Color("#141426"), Color("#080810"), Color("#1a1323"), Color("#07070e")]))
@@ -1082,36 +1183,39 @@ func _draw_battle() -> void:
 	var glyphs := Data.ELEMENT_GLYPHS if battle.active == 0 else Data.WARRIOR_GLYPHS
 	var class_name_text := "WIZARD" if battle.active == 0 else "WARRIOR"
 	var changing := battle.switch_progress > 0.0
-	art.text("ACTIVE EFFECTS", Vector2(EFFECTS_X, 164), 12, Art.MUTED, false, true)
+	_hud_panel(Rect2(212, 140, 344, hud_column_bottom(hero.abilities.size(), battle.party.size()) - 140))
+	_hud_panel(enemy_panel_rect(battle.living().size() if ending.is_empty() else ending.enemies.size(), battle.bonus))
+	_hud_panel(BOTTOM_PANEL)
+	if battle.message_time > 0.0 or (battle.chain_time > 0 and battle.last_chain > 1):
+		_hud_panel(attack_name_rect().grow_individual(0, 4, 0, 6))
 	art.text("SPELLS" if battle.active == 0 else "SKILLS", Vector2(ability_rect(0, 1).get_center().x, 164), 13, Art.MUTED, true, true)
 	art.text(class_name_text, Vector2(496, 164), 13, Art.MUTED, true, true)
-	var status_y := 189
+	var effect_lines := []
 	for name: String in battle.effects:
 		if not battle.has_effect(name):
 			continue
 		var timed: String = "%s %ds" % [name, ceili(battle.effects[name] - battle.time)]
-		art.text("Repeat: next ability x2" if name == "Repeat" else timed, Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
-		status_y += 21
+		effect_lines.append(["Repeat: next ability x2" if name == "Repeat" else timed, 12, Art.ACCENT])
 	for line: String in battle.gear_notes():
-		art.text(line, Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
-		status_y += 21
+		effect_lines.append([line, 12, Art.ACCENT])
 	if battle.mana_bonus > 0:
-		art.text("Mana +%d x%d" % [battle.mana_bonus, battle.mana_bonus_matches], Vector2(EFFECTS_X, status_y), 12, Art.ACCENT)
-		status_y += 21
+		effect_lines.append(["Mana +%d x%d" % [battle.mana_bonus, battle.mana_bonus_matches], 12, Art.ACCENT])
 	if battle.damage_mult < 1.0:
-		art.text("Damage -%d%%" % roundi((1.0 - battle.damage_mult) * 100), Vector2(EFFECTS_X, status_y), 12, Color("#fc6681"))
-		status_y += 21
+		effect_lines.append(["Damage -%d%%" % roundi((1.0 - battle.damage_mult) * 100), 12, Color("#fc6681")])
 	if battle.speed_penalty > 0:
-		art.text("Speed -%d" % battle.speed_penalty, Vector2(EFFECTS_X, status_y), 12, Color("#fc6681"))
-		status_y += 21
+		effect_lines.append(["Speed -%d" % battle.speed_penalty, 12, Color("#fc6681")])
 	if battle.min_match() == 4:
-		art.text("Matches need 4+", Vector2(EFFECTS_X, status_y), 12, Color("#fc6681"))
-		status_y += 21
+		effect_lines.append(["Matches need 4+", 12, Color("#fc6681")])
 	if battle.bind > 0:
-		art.text("Bound: %d" % battle.bind, Vector2(EFFECTS_X, status_y), 13, Art.ACCENT)
-		status_y += 21
+		effect_lines.append(["Bound: %d" % battle.bind, 13, Art.ACCENT])
 	if battle.webs > 0:
-		art.text("Webbed: %d" % battle.webs, Vector2(EFFECTS_X, status_y), 13, Art.ACCENT)
+		effect_lines.append(["Webbed: %d" % battle.webs, 13, Art.ACCENT])
+	# Active effects get their own panel sized to the list; it hides when nothing is active.
+	if not effect_lines.is_empty():
+		_hud_panel(effects_panel_rect(effect_lines.size()))
+		art.text("ACTIVE EFFECTS", Vector2(EFFECTS_X, 164), 12, Art.MUTED, false, true)
+	for k in effect_lines.size():
+		art.text(effect_lines[k][0], Vector2(EFFECTS_X, 189 + k * 21), effect_lines[k][1], effect_lines[k][2])
 	for slot in hero.abilities.size():
 		var id: String = battle.ability(slot)
 		var rect := ability_rect(slot, hero.abilities.size())
@@ -1703,6 +1807,7 @@ static func shake_offset(time: float, power: float) -> float:
 func _draw_field(glyphs: Array) -> void:
 	var shake := 0.0 if reduce_motion else shake_offset(shake_time, shake_power)
 	# The shake offsets the board on top of the window's letterbox transform, then restores it.
+	_board_frame()
 	draw_set_transform_matrix(board_transform(shake))
 	_draw_board(glyphs)
 	if ending.is_empty() and battle.chomp_rows() > 0:
@@ -1757,11 +1862,11 @@ func _draw_incoming() -> void:
 
 
 static func incoming_rect(entry: Dictionary, x: float) -> Rect2:
-	return Rect2(x, FIELD.position.y - 26, 18.0 + entry.width * 5.0 + (10.0 if entry.height > 1 else 0.0), 20)
+	return Rect2(x, FIELD.position.y - BOARD_FRAME - 24, 18.0 + entry.width * 5.0 + (10.0 if entry.height > 1 else 0.0), 20)
 
 
 func _draw_board(glyphs: Array) -> void:
-	art.box(FIELD, Color("#151527"), 14, Color("#33334e"), 2)
+	art.box(FIELD, Color("#151527"), 6, Color("#33334e"), 2)
 	var board := battle.board
 	var sink := 0.0 if reduce_motion else board.sink
 	var origin := BOARD_POS - Vector2(0, (board.rise + sink) * TILE)
