@@ -2624,6 +2624,7 @@ var detail_view: Control
 var pause_gear: Array = [] # [rect, id] of gear cards drawn in the pause menu this frame
 const DETAIL_W := 320.0
 const DETAIL_CHARS := 48
+const DETAIL_TITLE_CHARS := 40 # bold titles wrap sooner than the detail text
 
 
 # [title, explanation] per stat the item grants; empty when it grants none of these.
@@ -2648,14 +2649,14 @@ static func stat_detail_lines(id: String) -> Array:
 			"luck":
 				lines.append(["Luck: +1% better-loot chance per point", "+%d Luck → +%d%% uncommon+, +%s%% rare+, +%s%% heroic loot (the party uses the Wizard's Luck)" % [n, n, String.num(n / 2.0, 1), String.num(n / 4.0, 2)]])
 			"defense":
-				lines.append(["Defense: -1 physical damage taken per point", "+%d Defense → physical hits deal %d less damage" % [n, n]])
+				lines.append(["Defense: -1 physical damage per point", "+%d Defense → physical hits deal %d less damage" % [n, n]])
 			"thorns":
 				if id == "spiked-helmet":
 					lines.append(["Thorns: 1 damage back per point when hit", "+%d Thorns, doubled by this helmet → %d damage back per hit taken. Also doubles Thorns from other gear" % [n, n * 2]])
 				else:
 					lines.append(["Thorns: 1 damage back per point when hit", "+%d Thorns → %d damage back per hit taken" % [n, n]])
 			"fire_power", "water_power", "sun_power":
-				lines.append(["%s Power: +1 %s spell level per point" % [element_names[key], element_names[key]], "+%d → %s spells hit harder or last longer" % [n, element_names[key]]])
+				lines.append(["%s Power: +1 spell level per point" % element_names[key], "+%d → %s spells hit harder or last longer" % [n, element_names[key]]])
 			"crit_damage":
 				lines.append(["Critical damage multiplier", "Critical hits deal %s× damage instead of 2×" % String.num(2.0 * v, 2)])
 			"stun_chance":
@@ -2681,7 +2682,7 @@ static func stat_detail_height(id: String) -> float:
 		var text: String = Data.EQUIPMENT[id].get("text", "")
 		return height + 18.0 + 14.0 * (_wrap(text, DETAIL_CHARS).size() if text != "" else 1)
 	for line: Array in lines:
-		height += 20.0 + 14.0 * _wrap(line[1], DETAIL_CHARS).size() + 6.0
+		height += 20.0 * _wrap(line[0], DETAIL_TITLE_CHARS).size() + 14.0 * _wrap(line[1], DETAIL_CHARS).size() + 6.0
 	return height
 
 
@@ -2725,8 +2726,9 @@ func _draw_details() -> void:
 			art.text(line, Vector2(popup.position.x + 14, y + 13), 11, Art.MUTED)
 			y += 14.0
 	for line: Array in lines:
-		art.text(line[0], Vector2(popup.position.x + 14, y + 15), 12, Art.INK, false, true)
-		y += 20.0
+		for title in _wrap(line[0], DETAIL_TITLE_CHARS):
+			art.text(title, Vector2(popup.position.x + 14, y + 15), 12, Art.INK, false, true)
+			y += 20.0
 		for part in _wrap(line[1], DETAIL_CHARS):
 			art.text(part, Vector2(popup.position.x + 14, y + 11), 11, Color("#c8d3ff"))
 			y += 14.0
