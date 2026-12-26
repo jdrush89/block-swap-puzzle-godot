@@ -616,6 +616,47 @@ func _stat_details() -> void:
 	check(not game.stat_details, "V again hides the details")
 
 
+func _victory_lineup() -> void:
+	var Game = load("res://game.gd")
+	check(Game.victory_lineup(["golem"], 1) == [["golem", 1]], "A lone enemy keeps the single portrait")
+	check(Game.victory_lineup(["fishcrow", "fishcrow", "fishcrow"], 3) == [["fishcrow", 1], ["fishcrow", 1], ["fishcrow", 1]], "Each enemy of a group gets its own portrait")
+	var summons: Array = Game.victory_lineup(["carnivorous_plant", "fly", "fly", "fly", "fly"], 1)
+	check(summons == [["carnivorous_plant", 1], ["fly", 4]], "Summons show once per kind with a count: %s" % [summons])
+	check(Game.victory_lineup(["a", "b", "c", "d", "e", "f", "g"], 7).size() == Game.VICTORY_MAX, "At most six portraits")
+	var bad := []
+	for count in range(2, Game.VICTORY_MAX + 1):
+		var rects: Array = Game.victory_portrait_rects(count)
+		for i in count:
+			var rect: Rect2 = rects[i]
+			if rect.position.x < 40 or rect.end.x > Game.VIEW.x - 40 or rect.position.y < 200 or rect.end.y > 335:
+				bad.append([count, i, rect])
+			if i > 0 and rects[i - 1].grow(4).intersects(rect):
+				bad.append([count, i, "overlap"])
+	check(bad.is_empty(), "Victory portraits sit in one row between the title and the XP text: %s" % [bad])
+	# A won three-enemy fight records all three, and Save & Quit keeps them.
+	Route.save_path = "user://regression-lineup.save"
+	var game = load("res://game.gd").new()
+	made_games.append(game)
+	game.route = Route.new(9, 3)
+	game.difficulty = 3
+	game.lane = 0
+	game.node = game.route.columns[0][0]
+	game.battle = Battle.new(["velociraptor", "velociraptor", "velociraptor"], game.route.party, 3, 4)
+	game.battle._spawn("goblin_jr")
+	game.battle.result = "victory"
+	game.scene = "battle"
+	game._finish_battle()
+	check(game.result_info.enemies == [["velociraptor", 1], ["velociraptor", 1], ["velociraptor", 1], ["goblin_jr", 1]], "Victory lists the whole fight: %s" % [game.result_info.enemies])
+	if not game.steps.is_empty():
+		var saved: Route = Route.restore()
+		var resumed = load("res://game.gd").new()
+		made_games.append(resumed)
+		resumed.route = saved
+		resumed._resume_victory()
+		check(resumed.result_info.enemies == game.result_info.enemies, "The lineup survives Save & Quit")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Route.save_path))
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2546,6 +2587,7 @@ func _physics() -> void:
 	_battle_backdrop()
 	_map_ground()
 	_title_screen()
+	_victory_lineup()
 	_stat_details()
 	_end_wall_pixels()
 	_esc_pause()
