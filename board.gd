@@ -38,6 +38,10 @@ var rng: RandomNumberGenerator
 var cursor := Vector2i(3, 9)
 var rise := 0.0
 var minimum := 3
+# While set, runs of exactly 3 that the 4+ rule stops from clearing flash red once as they form.
+var flash_short := false
+var short_runs := {} # runs of 3 seen on the last scan, so each one flashes only when it forms
+const REJECT_FLASH := 0.6
 var chain := 0
 var waves: Array = []
 var garbage: Dictionary = {}
@@ -117,6 +121,7 @@ static func _resting(block: Dictionary) -> bool:
 
 func find_matches() -> Array:
 	var groups := []
+	var short := {}
 	for y in PLAYABLE:
 		for x in COLS:
 			var start := Vector2i(x, y)
@@ -132,9 +137,11 @@ func find_matches() -> Array:
 					run.append(p)
 					p += direction
 				if run.size() < minimum:
+					if flash_short and run.size() == 3:
+						short[[start, direction]] = run
 					continue
 				# Keep intact runs; merge intersections transitively for clear awards.
-				var group := {"runs": [run], "cells": {}}
+				var group := {"runs": [run], "cells": {}, "color": color}
 				for point: Vector2i in run:
 					group.cells[point] = true
 				for index in range(groups.size() - 1, -1, -1):
@@ -144,6 +151,11 @@ func find_matches() -> Array:
 						group.runs.append_array(other.runs)
 						groups.remove_at(index)
 				groups.append(group)
+	for key: Array in short:
+		if not short_runs.has(key):
+			for p: Vector2i in short[key]:
+				grid[p.y][p.x].reject = REJECT_FLASH
+	short_runs = short
 	return groups
 
 
@@ -816,6 +828,10 @@ func advance(dt: float, speed: float) -> void:
 				block.land -= dt
 				if block.land <= 0.00001:
 					block.erase("land")
+			if block.has("reject"):
+				block.reject -= dt
+				if block.reject <= 0.00001:
+					block.erase("reject")
 			if block.has("fuse") and not block.has("claimed"):
 				block.fuse -= dt
 				if block.fuse <= 0:

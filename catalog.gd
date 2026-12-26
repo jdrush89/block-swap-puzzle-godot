@@ -267,7 +267,7 @@ const FLY_SPAWN := 60.0 # the Carnivorous Plant attracts flies every 60 seconds
 const FLY_COUNT := 3
 const MAX_ENEMIES := 6
 const PLAYER_STUN := 3.0 # Troll's Bonk: no swapping or moving the cursor
-const SEAL_TIME := 15.0 # Goblin Wizard's Silence: no matches clear
+const SEAL_TIME := 10.0 # Goblin Wizard's Silence: 3-block matches don't clear
 const PIXIE_TIME := 10.0
 const PIXIE_RISE := 1.5
 
@@ -317,7 +317,7 @@ const MOVE_INFO := {
 	"troll": ["Clubs you for 5 damage. Every hit you land enrages the Troll for 10s, doubling its damage.", "Drops 2 full garbage rows and stuns you for 3s: you can't swap or move the cursor."],
 	"owl_man": ["Rakes you 3 times for 2 damage each. Every third hit you land stuns the Owl Man for 2s and restarts its attack.", "Drops three 3-wide garbage blocks."],
 	"bomb": ["Slams into you for 2 damage. Self-destructs after 4 minutes for 20 damage that ignores armor.", "Sets you burning for 1 damage every 3s for 18s (water matches put it out)."],
-	"goblin_wizard": ["Deals 2 magic damage and drops 2 full garbage rows. While the Goblin Wizard lives, matches of 3 don't clear: you need 4 or more.", "Silences the board for 15s: no matches clear at all."],
+	"goblin_wizard": ["Deals 2 magic damage and drops 2 full garbage rows. While the Goblin Wizard lives, 3-block matches still clear but give no mana.", "Silences the board for 10s: 3-block matches don't clear, so you need 4 or more. Blocked 3s flash red."],
 	"crystal_bat": ["Drops three 1x1 garbage blocks. Every hit you land on a Crystal Bat knocks a 1x1 crystal garbage block onto the board.", "Bites you for 2 damage and heals itself 2 HP."],
 	"carnivorous_plant": ["Eats every fly on the board, gaining 1 Strength per fly. Attracts 3 flies every 60s. Only used while a fly is alive.", "Drops 2 full garbage rows and lashes you twice for 2 damage each."],
 	"fly": ["Buzzes you for 1 damage."],

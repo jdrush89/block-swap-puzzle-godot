@@ -64,6 +64,7 @@ var bonus_time := 0.0
 var bonus_total := 0.0
 var bonus_mana := [0, 0, 0, 0, 0, 0]
 var chain_counts := [0, 0, 0, 0, 0, 0]
+var chain_starved := [0, 0, 0, 0, 0, 0] # blocks from 3-matches that a Goblin Wizard denies mana
 var chain_blocks := 0
 var chain_waves := 0
 var chain_depth := 0
@@ -420,16 +421,18 @@ func enraged(enemy: Dictionary) -> bool:
 	return enemy.get("rage", 0.0) > time
 
 
-# Smallest run that clears: 4 while fiery confusion garbage is down or a Goblin Wizard lives, and none
-# at all while the Goblin Wizard's Silence holds. Cleanse lifts all of these.
+# Smallest run that clears: 4 while fiery confusion garbage is down or the Goblin Wizard's Silence
+# holds. Cleanse lifts both.
 func min_match() -> int:
 	if has_effect("Cleanse"):
 		return 3
-	if has_effect("Sealed"):
-		return 99
 	var confusion := board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "confusion")
-	var wizard := living().any(func(enemy: Dictionary) -> bool: return enemy.id == "goblin_wizard")
-	return 4 if confusion or wizard else 3
+	return 4 if confusion or has_effect("Sealed") else 3
+
+
+# Goblin Wizard passive: while one lives, 3-block matches still clear but pay no mana (or meter).
+func mana_starved() -> bool:
+	return living().any(func(enemy: Dictionary) -> bool: return enemy.id == "goblin_wizard")
 
 
 # The Troll's Bonk stuns the hero: no swapping or moving the cursor until it wears off.
@@ -535,6 +538,10 @@ func _on_clear(groups: Array, counts: Array, depth: int) -> void:
 	chain_depth = maxi(chain_depth, depth)
 	if bonus:
 		return
+	if mana_starved():
+		for group: Dictionary in groups:
+			if group.cells.size() == 3 and group.get("color", 6) < 6:
+				chain_starved[group.color] += 3
 	if counts[1] > 0:
 		effects.erase("Burning")
 		effects.erase("Searing burn")
@@ -669,7 +676,7 @@ func _on_chain_end(_chain: int) -> void:
 	var potion_bonus := mana_bonus if active == 0 and not bonus else 0
 	var gains := [0, 0, 0, 0, 0, 0]
 	for i in 6:
-		var count: int = chain_counts[i]
+		var count: int = chain_counts[i] - chain_starved[i]
 		if count < 3:
 			continue
 		var base: int = count * chain_depth if combo else match_mana(count, chain_blocks == 3)
@@ -713,6 +720,7 @@ func _on_chain_end(_chain: int) -> void:
 						_hit_random(passive.amount)
 						_tell(Data.EQUIPMENT[entry.id].name)
 	chain_counts = [0, 0, 0, 0, 0, 0]
+	chain_starved = [0, 0, 0, 0, 0, 0]
 	chain_blocks = 0
 	chain_waves = 0
 	chain_depth = 0
@@ -1631,6 +1639,7 @@ func advance(fast: bool, switching: bool) -> void:
 	if has_effect("Crushed"):
 		rise_speed = 0.0
 	board.minimum = min_match()
+	board.flash_short = has_effect("Sealed") and board.minimum == 4
 	board.reveal_hang = Board.GARBAGE_HANG + gear_value(party[active], "garbage_hang")
 	board.advance(STEP, rise_speed)
 	_check_victory()
