@@ -441,6 +441,42 @@ func _map_ground() -> void:
 	check(Game.MAP_WASH[1] >= 0.5 and Game.MAP_WASH[3] >= 0.5, "Bright sand and lava get a strong darkening wash")
 
 
+func _title_screen() -> void:
+	var Game = load("res://game.gd")
+	var Art = load("res://art.gd")
+	check(ResourceLoader.exists(Game.TITLE_BACKGROUND) and load(Game.TITLE_BACKGROUND) is Texture2D, "The start screen art is a bundled texture")
+	var image := Vector2(load(Game.TITLE_BACKGROUND).get_size())
+	var view := Rect2(Vector2.ZERO, Game.VIEW)
+	check(Game.cover_rect(view, image).encloses(view) and Game.cover_rect(Rect2(-200, 0, 1680, 850), image).encloses(Rect2(-200, 0, 1680, 850)), "The start screen art covers the whole window at any aspect ratio")
+	# The title plate, menu panel and every control leave both heroes' faces uncovered.
+	var covered := []
+	for has_save in [false, true]:
+		var menu: Rect2 = Game.title_menu_rect(has_save)
+		var parts := [Game.TITLE_PLATE, menu]
+		for i in Data.DIFFICULTIES.size():
+			var rect: Rect2 = Game.title_difficulty_rect(i)
+			parts.append(rect)
+			if not menu.encloses(rect):
+				covered.append(["outside", i])
+		for face: Rect2 in Game.HERO_FACES:
+			for part: Rect2 in parts:
+				if part.intersects(face):
+					covered.append([part, face])
+		if not view.encloses(menu) or menu.intersects(Game.TITLE_PLATE):
+			covered.append(["menu", has_save])
+	check(covered.is_empty(), "Start screen menus stay off the heroes' faces and inside the screen: %s" % [covered])
+	check(Game.title_buttons(true).map(func(b: Array) -> String: return b[0]) == ["New Game", "Continue", "Encyclopedia & Practice"] and Game.title_buttons(false).size() == 2, "Continue appears only with a saved run")
+	# Every difficulty description fits in two lines above the buttons.
+	var canvas := Control.new()
+	var art = Art.new(canvas)
+	var long := []
+	for text: String in ["Mightiest heroes, slow opponents, no squish damage", "Less health, faster opponents; a defeat ends the run", "The standard experience; a defeat ends the run"]:
+		if art.wrap(text, Game.TITLE_MENU.size.x - 40, 14).size() > 2:
+			long.append(text)
+	check(long.is_empty() and 168 + 20 + 6 < Game.TITLE_BUTTONS_Y, "Difficulty descriptions fit above the menu buttons: %s" % [long])
+	canvas.free()
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2370,6 +2406,7 @@ func _physics() -> void:
 	_crystal_bats()
 	_battle_backdrop()
 	_map_ground()
+	_title_screen()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()
