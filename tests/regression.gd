@@ -365,10 +365,12 @@ func _difficulty_tiers() -> void:
 # including an unfinished victory screen, which Continue reopens with its rewards still pending.
 func _battle_backdrop() -> void:
 	var Game = load("res://game.gd")
-	# Every biome's battles use the forest art for now, and the image ships with the game.
-	check(ResourceLoader.exists(Game.FOREST_BACKGROUND) and load(Game.FOREST_BACKGROUND) is Texture2D, "The forest battle background is a bundled texture")
+	# Each biome's battles use their own bundled backdrop; the bright desert gets the heaviest wash.
 	var regions := range(Data.REGIONS.size())
-	check(regions.all(func(r: int) -> bool: return Game.battle_background(r) == Game.FOREST_BACKGROUND), "Every biome's battles use the forest background")
+	var paths := regions.map(func(r: int) -> String: return Game.battle_background(r))
+	check(paths == ["res://assets/backgrounds/forest.png", "res://assets/backgrounds/desert.png", "res://assets/backgrounds/cave.png", "res://assets/backgrounds/volcano.png"], "Forest, Desert, Cave and Volcano battles each use their own background: %s" % [paths])
+	check(paths.all(func(path: String) -> bool: return ResourceLoader.exists(path) and load(path) is Texture2D), "Every battle background is a bundled texture")
+	check(regions.all(func(r: int) -> bool: return Game.background_wash(r) > 0.0 and Game.background_wash(r) <= Game.background_wash(1)), "The desert backdrop gets the strongest darkening wash")
 	# Route fights take their node's region; practice fights take the enemy's.
 	var game = Game.new()
 	made_games.append(game)
@@ -382,8 +384,8 @@ func _battle_backdrop() -> void:
 			game.node = n
 			game.lane = n.lane
 			game._start_battle(n.enemy)
-			seen[n.region] = game.battle_region == n.region and Game.battle_background(game.battle_region) == Game.FOREST_BACKGROUND
-	check(seen.size() == Data.REGIONS.size() and seen.values().all(func(ok: bool) -> bool: return ok), "Fights in all four biomes draw the forest background: %s" % [seen])
+			seen[n.region] = game.battle_region == n.region and Game.battle_background(game.battle_region) == paths[n.region]
+	check(seen.size() == Data.REGIONS.size() and seen.values().all(func(ok: bool) -> bool: return ok), "Fights in all four biomes draw their biome's background: %s" % [seen])
 	check(Game.enemy_region("wolf") == 0 and Game.enemy_region("crystal_bat") == 2 and Game.enemy_region("dragon") == 3 and Game.enemy_region("carnivorous_plant") == 0, "Practice fights find their enemy's biome, including event-only elites")
 	# The thick board frame clears the HUD panels and the garbage warnings, which stay above it.
 	var frame: Rect2 = Game.FIELD.grow(Game.BOARD_FRAME + 2.0)
