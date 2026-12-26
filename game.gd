@@ -19,6 +19,14 @@ const FOREST_BACKGROUND := "res://assets/backgrounds/forest.png"
 const BATTLE_BACKGROUNDS := [FOREST_BACKGROUND, "res://assets/backgrounds/desert.png", "res://assets/backgrounds/cave.png", "res://assets/backgrounds/volcano.png"]
 # Dark wash over each backdrop so the HUD reads: the bright desert needs much more than the night scenes.
 const BACKGROUND_WASH := [0.28, 0.5, 0.22, 0.34]
+# Map ground texture per region (Forest, Desert, Cave, Volcano), tiled under that region's columns.
+const MAP_BACKGROUNDS := ["res://assets/map/forest.png", "res://assets/map/desert.png", "res://assets/map/cave.png", "res://assets/map/volcano.png"]
+# Dark wash per map texture so nodes, paths and labels stand out; bright sand and lava need the most.
+const MAP_WASH := [0.25, 0.52, 0.3, 0.5]
+# Neighbouring regions cross-fade over one column, centred on their boundary.
+const MAP_BAND := 1002.0
+const MAP_BAND_X := 17.0
+const MAP_BLEND := 167.0
 # Thick wooden frame around the board so it stands out from the busy art.
 const BOARD_FRAME := 14.0
 # Dark panels behind each HUD group keep text legible over the backdrop.
@@ -1096,6 +1104,74 @@ func _screen_rect() -> Rect2:
 
 
 # Region bands span six node columns; the outer bands reach the window edges.
+# How much of each map band (0-3, in route order) shows at an unpanned x: 1 inside a band, a linear
+# cross-fade within MAP_BLEND / 2 of each boundary.
+static func map_band_weights(x: float) -> Dictionary:
+	var weights := {}
+	for i in 4:
+		var start := MAP_BAND_X + i * MAP_BAND
+		var w := 1.0
+		if i > 0:
+			w = minf(w, clampf((x - start) / MAP_BLEND + 0.5, 0.0, 1.0))
+		if i < 3:
+			w = minf(w, clampf((start + MAP_BAND - x) / MAP_BLEND + 0.5, 0.0, 1.0))
+		if w > 0.0:
+			weights[i] = w
+	return weights
+
+
+static func map_background(region: int) -> String:
+	return MAP_BACKGROUNDS[clampi(region, 0, MAP_BACKGROUNDS.size() - 1)]
+
+
+func _map_texture(path: String) -> CanvasTexture:
+	if not backdrops.has("map:" + path):
+		var texture := CanvasTexture.new()
+		texture.diffuse_texture = load(path)
+		texture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		texture.texture_repeat = CanvasItem.TEXTURE_REPEAT_MIRROR
+		backdrops["map:" + path] = texture
+	return backdrops["map:" + path]
+
+
+# Each region's ground texture, tiled so it scrolls with the map and scaled so one tile spans the
+# view's height. A band is drawn opaque, fading in over the previous band across their boundary,
+# with its own dark wash on top so it fades in step with the texture.
+func _draw_map_ground(screen: Rect2) -> void:
+	for i in 4:
+		var start := MAP_BAND_X + i * MAP_BAND - map_offset
+		var left := screen.position.x if i == 0 else start - MAP_BLEND * 0.5
+		var fade_end := left if i == 0 else start + MAP_BLEND * 0.5
+		var right := screen.end.x if i == 3 else start + MAP_BAND + MAP_BLEND * 0.5
+		left = maxf(left, screen.position.x - MAP_BLEND)
+		right = minf(right, screen.end.x + MAP_BLEND)
+		if right <= left:
+			continue
+		var region: int = route.order[i]
+		var texture := _map_texture(map_background(region))
+		var tile := Vector2(texture.get_size()) * (VIEW.y / texture.get_height())
+		var wash := Color(0.02, 0.01, 0.05, MAP_WASH[region])
+		var top := screen.position.y
+		var bottom := screen.end.y
+		var stops := [[left, 0.0 if i > 0 else 1.0]]
+		if fade_end > left:
+			stops.append([fade_end, 1.0])
+		stops.append([maxf(right, fade_end), 1.0])
+		for k in stops.size() - 1:
+			var x0: float = stops[k][0]
+			var x1: float = stops[k + 1][0]
+			if x1 <= x0:
+				continue
+			var a0: float = stops[k][1]
+			var a1: float = stops[k + 1][1]
+			var points := PackedVector2Array([Vector2(x0, top), Vector2(x1, top), Vector2(x1, bottom), Vector2(x0, bottom)])
+			var uv := PackedVector2Array()
+			for point in points:
+				uv.append(Vector2((point.x + map_offset) / tile.x, point.y / tile.y))
+			draw_polygon(points, PackedColorArray([Color(1, 1, 1, a0), Color(1, 1, 1, a1), Color(1, 1, 1, a1), Color(1, 1, 1, a0)]), uv, texture)
+			draw_polygon(points, PackedColorArray([Color(wash, wash.a * a0), Color(wash, wash.a * a1), Color(wash, wash.a * a1), Color(wash, wash.a * a0)]))
+
+
 func _map_bands(screen: Rect2) -> Array:
 	var bands := []
 	for i in 4:
@@ -1109,13 +1185,7 @@ func _map_bands(screen: Rect2) -> Array:
 
 func _draw_map() -> void:
 	var screen := _screen_rect()
-	for band: Array in _map_bands(screen):
-		var area: Rect2 = band[0]
-		var region: int = band[1]
-		draw_rect(area, Art.REGIONS[region].darkened(0.3))
-		for y in range(90, 800, 29):
-			for dot in range(int(area.position.x) + 10, int(area.end.x), 37):
-				draw_circle(Vector2(dot, y), 1.1, Color(Art.REGION_LIGHT[region], 0.13), true, -1, true)
+	_draw_map_ground(screen)
 	var available := route.available()
 	if label_route != route:
 		label_route = route
@@ -1131,7 +1201,8 @@ func _draw_map() -> void:
 				var points := PackedVector2Array()
 				for k in 21:
 					points.append(a.bezier_interpolate(a + Vector2(82, 0), b - Vector2(82, 0), b, k / 20.0))
-				draw_polyline(points, Color("#6a5366") if c >= route.column else Color("#cda8bb"), 2.2, true)
+				draw_polyline(points, Color(0.03, 0.02, 0.06, 0.85), 6.0, true)
+				draw_polyline(points, Color("#8a7186") if c >= route.column else Color("#e6c4d6"), 2.4, true)
 	for c in Route.COLUMNS:
 		for index in route.columns[c].size():
 			var p := _node_point(c, index)
@@ -1147,7 +1218,8 @@ func _draw_map() -> void:
 			if open:
 				for i in 5:
 					draw_circle(p, (32 + i * 2.0) * scale, Color(tint, 0.035), true, -1, true)
-			draw_circle(p, 29 * scale, tint if open or visited else Color("#63515e"), true, -1, true)
+			draw_circle(p, 32 * scale, Color(0.02, 0.015, 0.04, 0.9), true, -1, true)
+			draw_circle(p, 29 * scale, tint if open or visited else Color("#7a6676"), true, -1, true)
 			draw_circle(p, 26 * scale, tint.darkened(0.65 if open else 0.77), true, -1, true)
 			art.glyph(SERVICES[n.kind] if n.kind != "Boss" else "!", p, 16 * scale, Art.INK if open else Art.MUTED)
 			if open or Rect2(p - Vector2(35, 35), Vector2(70, 70)).has_point(mouse_point):
@@ -1158,7 +1230,7 @@ func _draw_map() -> void:
 	for label: Array in shown:
 		var rect: Rect2 = label[0]
 		rect.position.x -= map_offset
-		art.box(rect, Color(Art.PANEL, 0.82), 9)
+		art.box(rect, Color(Art.PANEL, 0.92), 9, Color(0.62, 0.55, 0.9, 0.4), 1)
 		art.text(label[1], Vector2(rect.get_center().x, rect.end.y - 5), 14, Art.INK, true, true)
 	art.box(Rect2(24, 21, 95, 31), Art.PANEL, 15, Art.BORDER)
 	art.text("%d G" % route.gold, Vector2(71, 42), 15, Color("#ffc65b"), true, true)
@@ -1166,7 +1238,9 @@ func _draw_map() -> void:
 		var region: int = route.order[i]
 		art.box(Rect2(843 + i * 104, 22, 96, 30), Art.REGIONS[region], 15, Art.REGION_LIGHT[region].darkened(0.4))
 		art.text(Data.REGIONS[region], Vector2(891 + i * 104, 42), 14, Art.INK, true, true)
-	art.text("ROUTE  %02d / %02d       Drag or use arrows to explore" % [route.column + 1, Route.COLUMNS], Vector2(26, 818), 15, Art.INK)
+	var route_text := "ROUTE  %02d / %02d       Drag or use arrows to explore" % [route.column + 1, Route.COLUMNS]
+	art.box(Rect2(14, 795, art.width_of(route_text, 15) + 24, 33), Color(Art.PANEL, 0.88), 9)
+	art.text(route_text, Vector2(26, 818), 15, Art.INK)
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
 
 
