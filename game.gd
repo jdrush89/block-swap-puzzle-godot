@@ -217,7 +217,7 @@ func _resume_victory() -> void:
 	var pending := route.pending
 	scene = "victory"
 	paused = false
-	result_info = {"enemy": pending.enemy, "xp": pending.xp, "gold": pending.gold, "score": pending.score}
+	result_info = {"enemy": pending.enemy, "enemies": pending.get("enemies", [[pending.enemy, 1]]), "xp": pending.xp, "gold": pending.gold, "score": pending.score}
 	steps = pending.steps.duplicate(true)
 	xp_gain = pending.xp_gain.duplicate(true)
 	xp_time = xp_duration()
@@ -516,7 +516,7 @@ func _finish_battle() -> void:
 			saved = Route.restore()
 		return
 	scene = "victory"
-	result_info = {"enemy": battle.enemies.back().id, "xp": battle.xp, "gold": battle.gold, "score": battle.score}
+	result_info = {"enemy": battle.enemies.back().id, "enemies": victory_lineup(battle.enemies.map(func(e: Dictionary) -> String: return e.id), battle.pack_size), "xp": battle.xp, "gold": battle.gold, "score": battle.score}
 	reward_text = ""
 	reward_potion = ""
 	steps.clear()
@@ -3033,6 +3033,37 @@ func _xp_wrap_time(entry: Dictionary, ups: int) -> float:
 	return total
 
 
+const VICTORY_MAX := 6
+const VICTORY_GAP := 18.0
+
+
+# Everyone beaten in a fight, for the victory screen: the encounter's enemies in order, then each
+# kind of summoned or split-off foe once with its count. [id, count] pairs, at most VICTORY_MAX.
+static func victory_lineup(ids: Array, pack_size: int) -> Array:
+	var lineup: Array = []
+	for i in mini(pack_size, ids.size()):
+		lineup.append([ids[i], 1])
+	var extra := {}
+	var order: Array = []
+	for i in range(pack_size, ids.size()):
+		if not extra.has(ids[i]):
+			order.append(ids[i])
+		extra[ids[i]] = extra.get(ids[i], 0) + 1
+	for id: String in order:
+		lineup.append([id, extra[id]])
+	return lineup.slice(0, VICTORY_MAX)
+
+
+# Portraits in one centred row in the 205-333 band; five or six shrink so names still fit.
+static func victory_portrait_rects(count: int) -> Array:
+	var side := 128.0 if count <= 4 else 104.0
+	var total := count * side + (count - 1) * VICTORY_GAP
+	var rects: Array = []
+	for i in count:
+		rects.append(Rect2(640.0 - total * 0.5 + i * (side + VICTORY_GAP), 205.0 + (128.0 - side) * 0.5, side, side))
+	return rects
+
+
 func _draw_result() -> void:
 	if scene == "complete":
 		art.text("Route Complete", Vector2(640, 339), 59, Art.ACCENT, true, true)
@@ -3058,8 +3089,24 @@ func _draw_result() -> void:
 	var definition: Array = Data.ENEMIES[result_info.enemy if won and result_info.has("enemy") else battle.enemies.back().id]
 	var accent := Art.ACCENT if won else Color("#fc6681")
 	art.text("Victory!" if won else "Defeat", Vector2(640, 175), 64, accent, true, true)
-	art.portrait(Rect2(576, 205, 128, 128), definition[5], definition[0], accent, "defeat" if won else "victory")
-	art.text(definition[0], Vector2(640, 360), 22, Art.INK, true, true)
+	var lineup: Array = result_info.get("enemies", []) if won else []
+	if lineup.size() <= 1:
+		art.portrait(Rect2(576, 205, 128, 128), definition[5], definition[0], accent, "defeat" if won else "victory")
+		art.text(definition[0], Vector2(640, 360), 22, Art.INK, true, true)
+	else:
+		var rects := victory_portrait_rects(lineup.size())
+		for i in lineup.size():
+			var entry: Array = lineup[i]
+			var shown: Array = Data.ENEMIES[entry[0]]
+			var rect: Rect2 = rects[i]
+			art.portrait(rect, shown[5], shown[0], accent, "defeat")
+			if entry[1] > 1:
+				var badge := Rect2(rect.end - Vector2(34, 22), Vector2(30, 18))
+				art.box(badge, Color(0.04, 0.03, 0.09, 0.9), 6, accent, 1)
+				art.text("×%d" % entry[1], badge.get_center() + Vector2(0, 5), 12, Art.INK, true, true)
+			var lines := art.wrap(shown[0], rect.size.x + VICTORY_GAP - 6, 14)
+			for k in mini(lines.size(), 2):
+				art.text(lines[k], Vector2(rect.get_center().x, 352 + k * 16), 14, Art.INK, true, true)
 	if won:
 		art.text("+%d XP      +%d Gold      %d Score" % [result_info.xp, result_info.gold, result_info.score], Vector2(640, 410), 24, Art.INK, true, true)
 		var reward := "Practice complete." if practice else reward_text

@@ -22,6 +22,7 @@ const DEBUFFS := ["Burning", "Searing burn", "Garbage burn", "Venom"]
 var rng := RandomNumberGenerator.new()
 var board: Board
 var enemies: Array = []
+var pack_size := 0 # enemies the encounter started with; later spawns are summons or splits
 var party: Array
 var active := 0
 var difficulty: int
@@ -300,6 +301,7 @@ func _init(pack: Array, combat_party: Array, mode: int, seed_value: int, elite_s
 		bonus_total = maxf(Data.BONUS_SECONDS_PER_ENEMY, options.bonus.size() * Data.BONUS_SECONDS_PER_ENEMY)
 		bonus_time = bonus_total
 		return
+	pack_size = pack.size()
 	for id: String in pack:
 		_spawn(id, maxi(1, floori(Data.ENEMIES[id][1] * elite_scale)))
 		xp += Data.ENEMIES[id][3]
