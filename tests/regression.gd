@@ -668,6 +668,49 @@ func _shrine_backdrop() -> void:
 	check(clear, "The shrine's text plate and buttons leave the frog and the crystal visible")
 
 
+func _boss_emblems() -> void:
+	var Game = load("res://game.gd")
+	var Emblems = load("res://boss_emblems.gd")
+	var bad := []
+	for region in 4:
+		var boss: String = Data.BOSSES[region]
+		var rows: Array = Emblems.pixels(boss)
+		var counts := {}
+		for row: PackedByteArray in rows:
+			for value in row:
+				counts[value] = counts.get(value, 0) + 1
+		# A solid inked emblem with an outline, pen lines and a glowing eye, distinct from the others.
+		if counts.get(1, 0) + counts.get(5, 0) < 450 or counts.get(2, 0) < 80 or counts.get(5, 0) < 20 or counts.get(4, 0) < 2:
+			bad.append([boss, counts])
+		for other in range(region):
+			if Emblems.pixels(Data.BOSSES[other]) == rows:
+				bad.append([boss, "same as", Data.BOSSES[other]])
+	check(bad.is_empty(), "Each boss has its own inked emblem: %s" % [bad])
+	check(Emblems.pixels("shaman").any(func(row: PackedByteArray) -> bool: return 3 in row), "The Blind Shaman's emblem wears a blindfold")
+	# The emblem is the boss node: centred on it, clickable over it, and clear of the previous column.
+	var placed := []
+	for seed_value in 40:
+		var route := Route.new(seed_value, 3)
+		var boss_node: Dictionary = route.columns[Route.COLUMNS - 1][0]
+		if boss_node.kind != "Boss" or boss_node.enemy != Data.BOSSES[route.order[3]]:
+			placed.append([seed_value, "wrong boss"])
+		var p: Vector2 = Game.node_point(route, Route.COLUMNS - 1, 0)
+		var rect: Rect2 = Game.boss_emblem_rect(p)
+		var view := Rect2(Vector2((Route.COLUMNS - 6) * 167.0, 0), Game.VIEW)
+		if not view.encloses(rect) or not rect.get_center().is_equal_approx(p):
+			placed.append([seed_value, rect])
+		for index in route.columns[Route.COLUMNS - 2].size():
+			if Game._rect_hits_circle(rect.grow(-14), Game.node_point(route, Route.COLUMNS - 2, index), 32.0):
+				placed.append([seed_value, "touches column 24 node", index])
+	check(placed.is_empty(), "The boss emblem sits on the boss node, on screen at the end of the map and clear of the previous column: %s" % [placed])
+	var route := Route.new(3, 3)
+	var boss: Dictionary = route.columns[Route.COLUMNS - 1][0]
+	var p: Vector2 = Game.node_point(route, Route.COLUMNS - 1, 0)
+	var hit: Rect2 = Game.node_hit_rect(boss, p)
+	check(hit.has_point(p) and hit.has_point(p + Vector2(50, 30)) and hit.has_point(p - Vector2(50, 50)) and Game.boss_emblem_rect(p).encloses(hit), "The boss emblem is clickable across its face")
+	check(Game.node_hit_rect(route.columns[0][0], Game.node_point(route, 0, 0)).size == Vector2(70, 70), "Other nodes keep their click area")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2658,6 +2701,7 @@ func _physics() -> void:
 	_battle_backdrop()
 	_map_ground()
 	_title_screen()
+	_boss_emblems()
 	_shrine_backdrop()
 	_victory_lineup()
 	_stat_details()
