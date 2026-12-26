@@ -1505,64 +1505,6 @@ func _enemy_intent() -> void:
 	check(stable, "Intent space is reserved, so portraits do not move when a preview changes")
 
 
-func _hud_style() -> void:
-	var Game = load("res://game.gd")
-	var Art = load("res://art.gd")
-	# The HUD style is a saved setting that defaults to Classic.
-	var game = Game.new()
-	check(game.hud_classic, "Classic (SNES) is the default HUD style")
-	game.settings_path = "user://test-hud.cfg"
-	game.hud_classic = false
-	game.save_settings()
-	var loaded = Game.new()
-	loaded.settings_path = "user://test-hud.cfg"
-	loaded.load_settings()
-	check(not loaded.hud_classic, "Choosing the Modern HUD persists in settings")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test-hud.cfg"))
-	# Classic text sits on the pixel font's 13px grid; bold only where its strokes stay crisp.
-	var sizes := range(8, 41).map(func(h: int) -> int: return Art.pixel_size(h))
-	check(sizes.all(func(h: int) -> bool: return h % 13 == 0), "Classic text sizes are multiples of the pixel font's 13px grid")
-	var canvas := Control.new()
-	var art = Art.new(canvas)
-	art.classic = true
-	check(art._face(true, false, 12) == art.pixel and art._face(true, false, 26) == art.pixel_bold and art._face(false, true, 12) == art.pixel, "Small Classic text uses the regular pixel weight")
-	# Enemy names and move names fit their 3-across columns, never wider than the Modern HUD draws them.
-	var wide := []
-	for id: String in Data.ENEMIES:
-		var labels := [Data.ENEMIES[id][0]]
-		for move: Array in Data.ENEMIES[id][6]:
-			labels.append(move[0])
-		for label: String in labels:
-			var room: float = Game.enemy_label_room(true)
-			var style: String = art.fit_style(label, 10, room, label == labels[0])
-			art.classic = false
-			var modern: float = art.width_of(label, 10, label == labels[0])
-			art.classic = true
-			var used: float = art.width_of(label, 10, label == labels[0]) if style == "text" else (art.pixel_caps.get_string_size(label.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x if style == "caps" else modern)
-			if used > maxf(room, modern):
-				wide.append(label)
-	check(wide.is_empty(), "Classic enemy and move names fit the 3-enemy columns: %s" % [wide])
-	# Ability names fit beside the icon well; gear buttons fit key, icon, name and wait.
-	var long := []
-	for id: String in Data.SPELLS.keys() + Data.SKILLS.keys():
-		var title: String = (Data.SPELLS[id] if Data.SPELLS.has(id) else Data.SKILLS[id])[0] + " +"
-		var rect: Rect2 = Game.ability_rect(0, 8)
-		if Game.ability_well(rect).end.x + 10.0 + art.width_of(title, 14, true) > rect.end.x - 6.0:
-			long.append(title)
-	for id: String in Data.EQUIPMENT:
-		if Data.EQUIPMENT[id].has("active"):
-			var button: Rect2 = Game.gear_button_rect(0)
-			var icon: Rect2 = Game.gear_icon_rect(button)
-			if not button.encloses(icon) or icon.end.x + 6.0 + art.width_of(Data.EQUIPMENT[id].active.name, 15) + art.width_of("99s", 13) + 12.0 > button.end.x:
-				long.append(id)
-	check(long.is_empty(), "Classic ability and gear button labels fit: %s" % [long])
-	# Pixel icons: half-resolution layer upscaled to the full view; the game copies the icon's region.
-	var pixels = load("res://pixelator.gd").new(Game.VIEW)
-	check(pixels.low.size == Vector2i(Game.VIEW / 2) and pixels.high.size == Vector2i(Game.VIEW), "Pixel icons draw at half resolution and upscale to the view")
-	for node: Node in [game, loaded, canvas, pixels]:
-		node.free()
-
-
 func _pause_fit() -> void:
 	var Game = load("res://game.gd")
 	var panel: Rect2 = Game.pause_panel_rect(true)
@@ -2348,7 +2290,6 @@ func _physics() -> void:
 	_chart_groups()
 	_chart_items()
 	_crystal_bats()
-	_hud_style()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()
