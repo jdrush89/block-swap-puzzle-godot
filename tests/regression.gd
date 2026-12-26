@@ -657,6 +657,17 @@ func _victory_lineup() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Route.save_path))
 
 
+func _shrine_backdrop() -> void:
+	var Game = load("res://game.gd")
+	check(Game.service_backdrop("Shrine") == Game.SHRINE_BACKGROUND and load(Game.SHRINE_BACKGROUND) is Texture2D and Game.service_backdrop("Shop") == "", "Shrines use the bundled shrine art; other services keep the plain backdrop")
+	var view := Rect2(Vector2.ZERO, Game.VIEW)
+	check(Game.cover_rect(view, Vector2(load(Game.SHRINE_BACKGROUND).get_size())).encloses(view), "The shrine art covers the window")
+	var blessing := Rect2(Game.SHRINE_CX - 112, 380, 224, 43)
+	var leave := Rect2(Game.SHRINE_CX - 112, 650, 224, 43)
+	var clear: bool = Game.SHRINE_PLATE.encloses(blessing) and not Game.SHRINE_PLATE.intersects(Game.SHRINE_FROG) and not Game.SHRINE_PLATE.intersects(Game.SHRINE_CRYSTAL) and not leave.intersects(Game.SHRINE_FROG)
+	check(clear, "The shrine's text plate and buttons leave the frog and the crystal visible")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2615,6 +2626,7 @@ func _physics() -> void:
 	_battle_backdrop()
 	_map_ground()
 	_title_screen()
+	_shrine_backdrop()
 	_victory_lineup()
 	_stat_details()
 	_end_wall_pixels()
