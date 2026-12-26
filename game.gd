@@ -2137,6 +2137,8 @@ func _draw_field(glyphs: Array) -> void:
 	_draw_board(glyphs)
 	if ending.is_empty() and battle.chomp_rows() > 0:
 		_draw_chomp_zone(chomp_zone_rect(battle.board.rise, battle.chomp_rows()), battle.board.top_occupied(battle.chomp_rows()))
+	if ending.is_empty() and battle.swipe_rows() > 0:
+		_draw_swipe_line(swipe_line_y(battle.board.rise, battle.swipe_rows()), battle.board.top_occupied(battle.swipe_rows()))
 	draw_set_transform(render_origin, 0, Vector2.ONE * render_scale)
 	_draw_incoming()
 
@@ -2146,6 +2148,27 @@ static func chomp_zone_rect(rise: float, rows: int) -> Rect2:
 	var top := BOARD_POS.y - rise * TILE
 	var y0 := maxf(top, FIELD.position.y + 4.0)
 	return Rect2(BOARD_POS.x - 4.0, y0, Board.COLS * TILE + 8.0, top + rows * TILE - y0)
+
+
+# Swipe's threshold: the bottom edge of the rows that must hold a block, following the rising stack.
+static func swipe_line_y(rise: float, rows: int) -> float:
+	return BOARD_POS.y - rise * TILE + rows * TILE - 2.0
+
+
+# A line across the board: pulsing red while nothing is above it (Swipe would hit), steady green
+# once any block is. Reduce motion keeps the red steady.
+func _draw_swipe_line(y: float, safe: bool) -> void:
+	if y < FIELD.position.y + 4.0 or y > FIELD.end.y - 4.0:
+		return
+	var color := Color("#3ee07a") if safe else Color("#ff3348")
+	var pulse := 1.0 if safe or reduce_motion else 0.6 + 0.4 * sin(duration * TAU * 1.4)
+	var left := FIELD.position.x + 4.0
+	var right := FIELD.end.x - 4.0
+	draw_rect(Rect2(left, y - 6.0, right - left, 12.0), Color(color, 0.14 * pulse))
+	draw_line(Vector2(left, y), Vector2(right, y), Color(0.02, 0.01, 0.05, 0.8), 6.0)
+	draw_line(Vector2(left, y), Vector2(right, y), Color(color, 0.95 * pulse), 3.0)
+	for x in [left + 2.0, right - 2.0]:
+		draw_circle(Vector2(x, y), 4.0, Color(color, pulse), true, -1, true)
 
 
 # Pulsing red outline; it glows harder while something is already in the zone (Chomp would hit).
