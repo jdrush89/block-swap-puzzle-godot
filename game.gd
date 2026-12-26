@@ -35,6 +35,8 @@ const SERVICES := {"Fight": "sword", "Elite": "bolt", "Boss": "skull", "Ally": "
 
 var art: Art
 var scene := "title"
+var title_step := "attract"
+var title_focus := 0
 var paused := false
 var pause_tab := "spells"
 var pause_scroll := 0.0
@@ -183,6 +185,8 @@ func _title() -> void:
 	fast_touch = false
 	switch_touch = false
 	scene = "title"
+	title_step = "menu"
+	title_focus = 0
 
 
 func _new_run() -> void:
@@ -728,7 +732,9 @@ func _key(event: InputEventKey) -> void:
 			_open_pause()
 		elif scene == "library":
 			scene = library_return
-		elif scene != "title":
+		elif scene == "title":
+			_title_back()
+		else:
 			_title()
 		return
 	if paused:
@@ -738,8 +744,8 @@ func _key(event: InputEventKey) -> void:
 		return
 	match scene:
 		"title":
-			if key in [KEY_SPACE, KEY_ENTER] and not event.echo:
-				_new_run()
+			if not event.echo or title_step != "attract":
+				_title_key(key)
 		"map":
 			if key in [KEY_LEFT, KEY_A, KEY_RIGHT, KEY_D]:
 				_map_pan(125.0 if key in [KEY_RIGHT, KEY_D] else -125.0)
@@ -1010,7 +1016,8 @@ func _draw() -> void:
 const TITLE_BACKGROUND := "res://assets/backgrounds/title.png"
 const TITLE_PLATE := Rect2(360, 34, 560, 108)
 const TITLE_MENU := Rect2(26, 172, 344, 470)
-const TITLE_BUTTONS_Y := 226.0
+const TITLE_PROMPT := Rect2(470, 172, 340, 52)
+const TITLE_ITEM_H := 43.0
 # Where the heroes' faces sit in the 1280x850 view (frog wizard with his crystal eye, giraffe knight).
 const HERO_FACES := [Rect2(458, 520, 150, 130), Rect2(738, 376, 150, 124)]
 
@@ -1043,6 +1050,15 @@ func _outlined(value: String, p: Vector2, height: int, color: Color, heavy := fa
 	art.text(value, p, height, color, true, heavy)
 
 
+const DIFFICULTY_TEXT := [
+	"Mightiest heroes, slow foes, no squish damage",
+	"Much stronger heroes, slow opponents",
+	"Stronger heroes, slower opponents",
+	"The standard run; a defeat ends it",
+	"Less health, faster foes; a defeat ends it",
+]
+
+
 func _draw_title() -> void:
 	art.box(TITLE_PLATE, Color(0.03, 0.02, 0.07, 0.72), 18, Color(0.62, 0.55, 0.9, 0.35), 1)
 	var center := Vector2(640, 116)
@@ -1051,49 +1067,120 @@ func _draw_title() -> void:
 			var offset := Vector2.from_angle(i * TAU / 12.0) * ring * 2.8
 			art.text("Block Attack", center + offset, 74, Color(0.48, 0.31, 1.0, 0.02), true, true)
 	_outlined("Block Attack", center, 74, Art.ACCENT, true, 3.0)
-	var menu := title_menu_rect(saved != null)
+	if title_step == "attract":
+		art.box(TITLE_PROMPT, Color(0.03, 0.02, 0.07, 0.72), 14, Color(0.62, 0.55, 0.9, 0.35), 1)
+		# Blinks; Reduce motion keeps it steady.
+		if reduce_motion or fmod(duration, 1.2) < 0.85:
+			_outlined("Press a key to start", TITLE_PROMPT.get_center() + Vector2(0, 8), 22, Art.INK, true)
+		toolbar.append([_screen_rect(), _title_advance])
+		return
+	var items := title_items()
+	var menu := title_menu_rect(title_step, items.size())
 	art.box(menu, Color(0.03, 0.025, 0.07, 0.86), 16, Color(0.62, 0.55, 0.9, 0.4), 1)
-	art.text("DIFFICULTY", Vector2(menu.get_center().x, menu.position.y + 32), 13, Art.MUTED, true, true)
-	for i in Data.DIFFICULTIES.size():
-		_button(title_difficulty_rect(i), Data.DIFFICULTIES[i], func() -> void: difficulty = i, false, true, i == difficulty)
-	var descriptions := [
-		"Mightiest heroes, slow opponents, no squish damage",
-		"Much stronger heroes, slow opponents",
-		"Stronger heroes, slower opponents",
-		"The standard experience; a defeat ends the run",
-		"Less health, faster opponents; a defeat ends the run",
-	]
-	var lines := art.wrap(descriptions[difficulty], menu.size.x - 40, 14)
-	for k in lines.size():
-		art.text(lines[k], Vector2(menu.get_center().x, menu.position.y + 168 + k * 20), 14, Art.INK.darkened(0.08), true)
-	var y := menu.position.y + TITLE_BUTTONS_Y
-	for entry: Array in title_buttons(saved != null):
-		_button(Rect2(menu.position.x + 36, y, menu.size.x - 72, 43), entry[0], {"New Game": _new_run, "Continue": _continue_run, "Encyclopedia & Practice": func() -> void: library_return = "title"; scene = "library"}[entry[0]], entry[0] == "New Game")
-		y += 53
-	art.text("Press Space or Enter to start", Vector2(menu.get_center().x, menu.end.y - 22), 14, Art.MUTED, true)
+	var heading: String = {"menu": "MAIN MENU", "difficulty": "CHOOSE DIFFICULTY", "confirm": "REPLACE SAVED RUN?"}[title_step]
+	art.text(heading, Vector2(menu.get_center().x, menu.position.y + 32), 13, Art.MUTED, true, true)
+	if title_step == "confirm":
+		var lines := art.wrap("A new %s run replaces your saved %s run." % [Data.DIFFICULTIES[difficulty], Data.DIFFICULTIES[saved.difficulty]], menu.size.x - 48, 15)
+		for k in lines.size():
+			art.text(lines[k], Vector2(menu.get_center().x, menu.position.y + 64 + k * 21), 15, Art.INK, true)
+	for k in items.size():
+		var rect := title_item_rect(title_step, k)
+		_button(rect, items[k][0], _title_choose.bind(k), items[k][1], true, k == title_focus)
+		if title_step == "difficulty" and k < DIFFICULTY_TEXT.size():
+			art.text(DIFFICULTY_TEXT[k], Vector2(rect.get_center().x, rect.end.y + 15), 12, Art.INK.darkened(0.08) if k == title_focus else Art.MUTED, true)
+	var hint := "Arrows choose, Enter selects" + ("" if title_step == "menu" else ", Esc goes back")
+	art.text(hint, Vector2(menu.get_center().x, menu.end.y - 16), 12, Art.MUTED, true)
 
 
-# The menu panel ends just below its last button and the start hint.
-static func title_menu_rect(has_save: bool) -> Rect2:
-	return Rect2(TITLE_MENU.position, Vector2(TITLE_MENU.size.x, TITLE_BUTTONS_Y + title_buttons(has_save).size() * 53 + 46))
-
-
-static func title_buttons(has_save: bool) -> Array:
-	var list := [["New Game"]]
-	if has_save:
-		list.append(["Continue"])
-	list.append(["Encyclopedia & Practice"])
+# Title flow: attract ("Press a key to start") -> main menu -> difficulty picker, plus a confirm
+# step when a new run would replace a save. Items are [label, strong].
+func title_items() -> Array:
+	var list := []
+	match title_step:
+		"menu":
+			if saved != null:
+				list.append(["Continue (%s)" % Data.DIFFICULTIES[saved.difficulty], true])
+			list.append(["New Game", saved == null])
+			list.append(["Encyclopedia & Practice", false])
+		"difficulty":
+			for name: String in Data.DIFFICULTIES:
+				list.append([name, false])
+			list.append(["Back", false])
+		"confirm":
+			list = [["Replace and start", true], ["Back", false]]
 	return list
 
 
-# Difficulty choices in the menu panel: three on the first row, two on the second.
-static func title_difficulty_rect(i: int) -> Rect2:
-	var row := 0 if i < 3 else 1
-	var per_row := 3 if row == 0 else 2
-	var w := 96.0
-	var start := TITLE_MENU.get_center().x - (per_row * w + (per_row - 1) * 8.0) * 0.5
-	var k := i if row == 0 else i - 3
-	return Rect2(start + k * (w + 8.0), TITLE_MENU.position.y + 50 + row * 48, w, 40)
+func _title_advance() -> void:
+	title_step = "menu"
+	title_focus = 0
+
+
+func _title_back() -> void:
+	match title_step:
+		"menu":
+			title_step = "attract"
+		"difficulty":
+			title_step = "menu"
+			title_focus = 1 if saved != null else 0
+		"confirm":
+			title_step = "difficulty"
+			title_focus = difficulty
+
+
+func _title_choose(k: int) -> void:
+	var items := title_items()
+	if k < 0 or k >= items.size():
+		return
+	var label: String = items[k][0]
+	if label == "Back":
+		_title_back()
+	elif label.begins_with("Continue"):
+		_continue_run()
+	elif label == "New Game":
+		title_step = "difficulty"
+		title_focus = difficulty
+	elif label == "Encyclopedia & Practice":
+		library_return = "title"
+		scene = "library"
+	elif title_step == "difficulty":
+		difficulty = k
+		if saved != null:
+			title_step = "confirm"
+			title_focus = 0
+		else:
+			_new_run()
+	elif title_step == "confirm":
+		_new_run()
+
+
+func _title_key(key: int) -> void:
+	if title_step == "attract":
+		_title_advance()
+		return
+	var count := title_items().size()
+	if key in [KEY_UP, KEY_W, KEY_LEFT, KEY_A]:
+		title_focus = posmod(title_focus - 1, count)
+	elif key in [KEY_DOWN, KEY_S, KEY_RIGHT, KEY_D]:
+		title_focus = posmod(title_focus + 1, count)
+	elif key in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		_title_choose(title_focus)
+
+
+# Difficulty rows leave room for each tier's description under its button.
+static func title_item_step(step: String) -> float:
+	return 62.0 if step == "difficulty" else 53.0
+
+
+static func title_item_rect(step: String, k: int) -> Rect2:
+	var top := TITLE_MENU.position.y + (118.0 if step == "confirm" else 52.0)
+	return Rect2(TITLE_MENU.position.x + 28, top + k * title_item_step(step), TITLE_MENU.size.x - 56, 38.0 if step == "difficulty" else TITLE_ITEM_H)
+
+
+# The panel ends just below its last item (and description) and the key hint.
+static func title_menu_rect(step: String, count: int) -> Rect2:
+	var bottom := title_item_rect(step, maxi(count, 1) - 1).end.y + (26.0 if step == "difficulty" else 8.0) + 34.0
+	return Rect2(TITLE_MENU.position, Vector2(TITLE_MENU.size.x, bottom - TITLE_MENU.position.y))
 
 
 # Battle nodes name only their kind so the map never reveals the encounter.
