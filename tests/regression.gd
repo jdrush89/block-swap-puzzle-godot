@@ -363,6 +363,50 @@ func _difficulty_tiers() -> void:
 
 # Esc on a run's between-battle screens opens the pause menu instead of quitting; Save & Quit saves,
 # including an unfinished victory screen, which Continue reopens with its rewards still pending.
+func _battle_backdrop() -> void:
+	var Game = load("res://game.gd")
+	# Every biome's battles use the forest art for now, and the image ships with the game.
+	check(ResourceLoader.exists(Game.FOREST_BACKGROUND) and load(Game.FOREST_BACKGROUND) is Texture2D, "The forest battle background is a bundled texture")
+	var regions := range(Data.REGIONS.size())
+	check(regions.all(func(r: int) -> bool: return Game.battle_background(r) == Game.FOREST_BACKGROUND), "Every biome's battles use the forest background")
+	# Route fights take their node's region; practice fights take the enemy's.
+	var game = Game.new()
+	made_games.append(game)
+	game.route = Route.new(11, 3)
+	game.difficulty = 3
+	var seen := {}
+	for column: Array in game.route.columns:
+		for n: Dictionary in column:
+			if seen.has(n.region) or not n.kind in ["Fight", "Elite", "Boss"]:
+				continue
+			game.node = n
+			game.lane = n.lane
+			game._start_battle(n.enemy)
+			seen[n.region] = game.battle_region == n.region and Game.battle_background(game.battle_region) == Game.FOREST_BACKGROUND
+	check(seen.size() == Data.REGIONS.size() and seen.values().all(func(ok: bool) -> bool: return ok), "Fights in all four biomes draw the forest background: %s" % [seen])
+	check(Game.enemy_region("wolf") == 0 and Game.enemy_region("crystal_bat") == 2 and Game.enemy_region("dragon") == 3 and Game.enemy_region("carnivorous_plant") == 0, "Practice fights find their enemy's biome, including event-only elites")
+	# The thick board frame clears the HUD panels and the garbage warnings, which stay above it.
+	var frame: Rect2 = Game.FIELD.grow(Game.BOARD_FRAME + 2.0)
+	var hits := []
+	for abilities in range(1, 9):
+		for party in [1, 2]:
+			if Rect2(212, 140, 344, Game.hud_column_bottom(abilities, party) - 140).intersects(frame):
+				hits.append(["column", abilities, party])
+	for count in range(1, 7):
+		var panel: Rect2 = Game.enemy_panel_rect(count, false)
+		if panel.intersects(frame) or panel.intersects(Game.BOTTOM_PANEL):
+			hits.append(["enemies", count])
+		for i in count:
+			var intent: Rect2 = Game.intent_rect(i, count)
+			if not panel.encloses(Game.enemy_rect(i, count)) or not panel.has_point(intent.get_center()) or panel.end.y < intent.end.y:
+				hits.append(["outside", count, i])
+	if Game.effects_panel_rect(12).intersects(Rect2(212, 140, 344, 600)) or Game.BOTTOM_PANEL.intersects(frame):
+		hits.append("effects/bottom")
+	if Game.incoming_rect({"width": 6, "height": 3}, Game.FIELD.position.x).end.y > frame.position.y:
+		hits.append("warnings")
+	check(hits.is_empty(), "Board frame, HUD panels and garbage warnings don't overlap: %s" % [hits])
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2290,6 +2334,7 @@ func _physics() -> void:
 	_chart_groups()
 	_chart_items()
 	_crystal_bats()
+	_battle_backdrop()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()
