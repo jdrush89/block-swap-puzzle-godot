@@ -79,6 +79,28 @@ func _face(heavy: bool, numeric: bool, height := 16) -> Font:
 	return mono if numeric else (bold if heavy else font)
 
 
+# Text in a fixed-width slot. Classic uses the 13px pixel font when it fits, then the 8px pixel
+# caps, and only falls back to the Modern font (no wider than Modern would draw it) for the longest labels.
+func fit_style(value: String, height: int, room: float, heavy := false) -> String:
+	if not classic or width_of(value, height, heavy) <= room:
+		return "text"
+	if pixel_caps.get_string_size(value.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x <= room:
+		return "caps"
+	return "modern"
+
+
+func fit_text(value: String, p: Vector2, height: int, room: float, color := INK, center := false, heavy := false) -> void:
+	match fit_style(value, height, room, heavy):
+		"caps":
+			caps(value.to_upper(), p - Vector2(0, 1), CLASSIC_INK if color == INK else (CLASSIC_MUTED if color == MUTED else color), center)
+		"modern":
+			classic = false
+			text(value, p, height, color, center, heavy)
+			classic = true
+		_:
+			text(value, p, height, color, center, heavy)
+
+
 # Small all-caps headers ("SPELLS", "MANA") in the classic style.
 func caps(value: String, p: Vector2, color := CLASSIC_MUTED, center := false) -> void:
 	if center:

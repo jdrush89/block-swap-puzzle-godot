@@ -526,6 +526,10 @@ static func gear_button_rect(k: int) -> Rect2:
 	return Rect2(612 - k * 168, 785, 160, 38)
 
 
+static func gear_icon_rect(button: Rect2) -> Rect2:
+	return Rect2(button.position.x + 26, button.position.y + 5, 28, 28)
+
+
 static func potion_button_rect(i: int) -> Rect2:
 	return Rect2(781 + i * 76, 785, 70, 38)
 
@@ -1232,7 +1236,7 @@ func _draw_battle_hud() -> void:
 		var y := rect.position.y - 18
 		var s := rect.size.x
 		var selected := battle.target == i
-		art.text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, Art.INK if selected else Art.MUTED, true, true)
+		art.fit_text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, enemy_label_room(multiple), Art.INK if selected else Art.MUTED, true, true)
 		var pose := _pose(enemy.hp, enemy.hurt > battle.time)
 		if ending.get("result", "") == "victory":
 			pose = beaten_pose(phase)
@@ -1248,7 +1252,7 @@ func _draw_battle_hud() -> void:
 		art.text("%d / %d HP" % [enemy.hp, enemy.max_hp], Vector2(x + s * 0.5, y + s + 51), 11, Art.INK, true, false, true)
 		var charge: float = enemy.charge / enemy.attack[1]
 		_bar(Rect2(x, y + s + 59, s, 8), charge, Color("#ffbd4f"))
-		art.text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, Art.MUTED, true)
+		art.fit_text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, enemy_label_room(multiple), Art.MUTED, true)
 		if ending.is_empty() and enemy.hp > 0:
 			_draw_intent(battle.enemy_intent(enemy), intent_rect(i, alive.size()), multiple)
 		if targeting >= 0 and ending.is_empty():
@@ -1298,8 +1302,22 @@ func _draw_battle_hud() -> void:
 	var actives := battle.gear_actives()
 	for k in actives.size():
 		var wait := battle.gear_wait(k)
-		var gear_label: String = Battle.GEAR_KEYS[k] + "  " + Data.EQUIPMENT[actives[k].id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
-		_button(gear_button_rect(k), gear_label, battle.use_gear.bind(k), false, wait == 0.0)
+		var gear_id: String = actives[k].id
+		var state := "" if wait == 0.0 else ("used" if wait < 0 else "%ds" % ceili(wait))
+		if not art.classic:
+			_button(gear_button_rect(k), Battle.GEAR_KEYS[k] + "  " + Data.EQUIPMENT[gear_id].active.name + ("" if state.is_empty() else "  " + state), battle.use_gear.bind(k), false, wait == 0.0)
+			continue
+		# Classic: key, the item's pixel icon, then the ability name and its wait.
+		var gear_rect := gear_button_rect(k)
+		var ready := wait == 0.0
+		_button(gear_rect, "", battle.use_gear.bind(k), false, ready)
+		var ink := Art.INK if ready else Art.MUTED
+		art.text(Battle.GEAR_KEYS[k], Vector2(gear_rect.position.x + 15, gear_rect.get_center().y + 5), 15, ink, true, true)
+		var gear_icon := gear_icon_rect(gear_rect)
+		_icon(gear_icon, func(cv: CanvasItem) -> void: GearIcons.draw(cv, gear_id, gear_icon, not ready))
+		art.text(Data.EQUIPMENT[gear_id].active.name, Vector2(gear_icon.end.x + 6, gear_rect.get_center().y + 5), 15, ink)
+		if not state.is_empty():
+			art.text(state, Vector2(gear_rect.end.x - 8 - art.width_of(state, 13), gear_rect.get_center().y + 5), 13, Art.MUTED)
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
 
 
@@ -1541,6 +1559,11 @@ static func enemy_rect(i: int, count: int) -> Rect2:
 static func enemy_slot_rect(i: int, count: int) -> Rect2:
 	var rect := enemy_rect(i, count)
 	return Rect2(rect.position.x, rect.position.y - 26, rect.size.x, rect.size.y + 95)
+
+
+# Width an enemy's name or move name may use: in the 3-across layout, its 94px column less a gap.
+static func enemy_label_room(multiple: bool) -> float:
+	return 90.0 if multiple else 250.0
 
 
 static func intent_rect(i: int, count: int) -> Rect2:
