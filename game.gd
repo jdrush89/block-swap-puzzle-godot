@@ -1526,6 +1526,8 @@ func _draw_battle() -> void:
 		effect_lines.append(["Speed -%d" % battle.speed_penalty, 12, Color("#fc6681")])
 	if battle.min_match() == 4:
 		effect_lines.append(["Matches need 4+", 12, Color("#fc6681")])
+	if battle.mana_starved():
+		effect_lines.append(["3-matches: no mana", 12, Color("#fc6681")])
 	if battle.bind > 0:
 		effect_lines.append(["Bound: %d" % battle.bind, 13, Art.ACCENT])
 	if battle.webs > 0:
@@ -2316,6 +2318,11 @@ func _draw_board(glyphs: Array) -> void:
 				art.box(rect.grow(-2.0).grow_individual(0, 0, 0, -2), color, 6)
 			if block.color in elemental and y < Board.PLAYABLE:
 				art.box(rect, Color.TRANSPARENT, 7, Color("#ffd096"), 2)
+			if block.has("reject"):
+				# A 3-run the Silence won't clear: a red flash that fades (steady with reduce motion).
+				var fade: float = block.reject / Board.REJECT_FLASH
+				var pulse := 1.0 if reduce_motion else 0.75 + 0.25 * absf(sin(block.reject * 16.0))
+				art.box(rect, Color(1.0, 0.08, 0.12, 0.85 * minf(1.0, fade * 1.6) * pulse), 7, Color(1.0, 0.45, 0.45, minf(1.0, fade * 2.0)), 3)
 			if rect.size.y > 29:
 				var mark: String = block.get("mark", "")
 				var ink := Color("#f9f8ff") if y < Board.PLAYABLE else Color("#62626e")

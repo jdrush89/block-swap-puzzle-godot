@@ -1372,27 +1372,55 @@ func _chart_enemies() -> void:
 	battle._attack(battle.enemies[0])
 	check(battle.has_effect("Burning"), "Fuse Spark sets you burning")
 
-	# Goblin Wizard: 3-matches don't clear while it lives; Silence stops all clears for 15s.
+	# Goblin Wizard: while it lives 3-matches clear but pay no mana; Silence blocks 3-matches for 10s.
 	battle = _sure_battle("goblin_wizard")
 	var wizard: Dictionary = battle.enemies[0]
 	battle.advance(false, false)
-	check(battle.min_match() == 4 and battle.board.minimum == 4, "While the Goblin Wizard lives you need 4-block matches")
+	check(battle.min_match() == 3 and battle.board.minimum == 3 and battle.mana_starved(), "With the Goblin Wizard alive 3-matches still clear")
+	var three := {"cells": {Vector2i(0, 9): true, Vector2i(1, 9): true, Vector2i(2, 9): true}, "color": 0}
+	var mana_before: int = battle.resources[0][0]
+	battle._on_clear([three], [3, 0, 0, 0, 0, 0], 1)
+	battle._on_chain_end(1)
+	check(battle.resources[0][0] == mana_before, "A 3-match gives no mana while the Goblin Wizard lives")
+	var four := {"cells": {Vector2i(0, 9): true, Vector2i(1, 9): true, Vector2i(2, 9): true, Vector2i(3, 9): true}, "color": 0}
+	battle._on_clear([four], [4, 0, 0, 0, 0, 0], 1)
+	battle._on_chain_end(1)
+	check(battle.resources[0][0] > mana_before, "A 4-match still pays mana")
 	wizard.attack = _move("goblin_wizard", "seal")
 	battle._attack(wizard)
 	battle.advance(false, false)
-	check(battle.board.minimum == 99, "Silence stops every match from clearing")
+	check(battle.board.minimum == 4 and battle.board.flash_short, "Silence blocks 3-matches and turns on the red flash")
 	var sealed := empty_board()
 	_floor(sealed)
-	for x in 5:
-		sealed.grid[Board.PLAYABLE - 2][x] = sealed._block(1)
-	sealed.minimum = 99
+	for x in 3:
+		sealed.grid[Board.PLAYABLE - 1][x] = sealed._block(1)
+	sealed.minimum = 4
+	sealed.flash_short = true
 	sealed.advance(Battle.STEP, 0.0)
-	check(sealed.waves.is_empty(), "A sealed board doesn't clear even 5 in a row")
+	var row: Array = sealed.grid[Board.PLAYABLE - 1]
+	check(sealed.waves.is_empty() and row[0].has("reject") and row[2].has("reject") and row[3] == null, "A blocked 3-run doesn't clear and flashes red")
+	row[0].reject = 0.05
+	sealed.find_matches()
+	check(row[0].reject == 0.05, "A run that stays put flashes only once")
+	for i in 60:
+		sealed.advance(Battle.STEP, 0.0)
+	check(not row[0].has("reject") and not row[2].has("reject"), "The flash fades")
+	sealed.grid[Board.PLAYABLE - 1][3] = sealed._block(1)
+	sealed.advance(Battle.STEP, 0.0)
+	check(not sealed.waves.is_empty(), "4 in a row still clears under Silence")
+	var quiet := empty_board()
+	_floor(quiet)
+	for x in 3:
+		quiet.grid[Board.PLAYABLE - 1][x] = quiet._block(2)
+	quiet.minimum = 4
+	quiet.advance(Battle.STEP, 0.0)
+	check(not quiet.grid[Board.PLAYABLE - 1][0].has("reject"), "Without Silence, a short run under the 4+ rule doesn't flash")
 	battle.time += Data.SEAL_TIME
 	battle.advance(false, false)
-	check(battle.board.minimum == 4, "Silence ends after 15s")
+	check(battle.board.minimum == 3 and not battle.board.flash_short and Data.SEAL_TIME == 10.0, "Silence ends after 10s")
+	battle._status("Sealed", 5.0)
 	battle._status("Cleanse", 5.0)
-	check(battle.min_match() == 3, "Cleanse lifts the 4-match rule")
+	check(battle.min_match() == 3, "Cleanse lifts Silence")
 	battle.effects.erase("Cleanse")
 	battle.board.queued.clear()
 	wizard.attack = _move("goblin_wizard", "hex_bolt")
@@ -1400,7 +1428,7 @@ func _chart_enemies() -> void:
 	battle._attack(wizard)
 	check(battle.party[0].hp == hp - 2 and battle.board.queued.size() == 2 and battle.board.queued.all(func(entry: Dictionary) -> bool: return entry.width == Board.COLS and entry.height == 1), "Hex Bolt deals 2 magic damage and drops 2 one-row blocks")
 	battle.strike(wizard, 999)
-	check(battle.min_match() == 3, "Once the Goblin Wizard falls, 3-matches clear again")
+	check(not battle.mana_starved(), "Once the Goblin Wizard falls, 3-matches pay mana again")
 
 	# Carnivorous Plant: 3 flies every 60s; Consume eats them for Strength; flies leave when it dies.
 	battle = _sure_battle("carnivorous_plant")
