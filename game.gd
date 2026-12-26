@@ -133,6 +133,10 @@ func _ready() -> void:
 	pause_view.visible = false
 	pause_view.draw.connect(_draw_pause_content)
 	add_child(pause_view)
+	detail_view = Control.new()
+	detail_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	detail_view.draw.connect(_draw_details)
+	add_child(detail_view)
 	load_settings()
 	saved = Route.restore()
 	if saved == null and FileAccess.file_exists(Route.save_path):
@@ -814,6 +818,9 @@ func _key(event: InputEventKey) -> void:
 		else:
 			_title()
 		return
+	if key == KEY_V and not event.echo and scene != "title":
+		stat_details = not stat_details
+		return
 	if paused:
 		_pause_key(key)
 		return
@@ -1077,8 +1084,10 @@ func _draw() -> void:
 			_draw_service()
 		"victory", "defeat", "complete", "bonus":
 			_draw_result()
-	if not paused:
+	if not paused and not (stat_details and compare_target() >= 0):
 		_draw_compare()
+	detail_view.size = size
+	detail_view.queue_redraw()
 	pause_view.visible = paused
 	if paused:
 		toolbar.clear()
@@ -2609,6 +2618,123 @@ func _draw_compare() -> void:
 		y += 6.0
 
 
+# Stat details (V while hovering gear): what each stat an item grants does, from the real formulas.
+var stat_details := false
+var detail_view: Control
+var pause_gear: Array = [] # [rect, id] of gear cards drawn in the pause menu this frame
+const DETAIL_W := 320.0
+const DETAIL_CHARS := 48
+
+
+# [title, explanation] per stat the item grants; empty when it grants none of these.
+static func stat_detail_lines(id: String) -> Array:
+	var lines: Array = []
+	var stats: Dictionary = Data.EQUIPMENT[id].stats
+	var element_names := {"fire_power": "Fire", "water_power": "Water", "sun_power": "Sun"}
+	for key: String in stats:
+		var v: float = stats[key]
+		var n := int(v)
+		match key:
+			"vitality":
+				lines.append(["Vitality: +5 max HP per point", "+%d Vitality → +%d max HP" % [n, n * 5]])
+			"strength":
+				lines.append(["Strength: +1 staff damage per 5 points", "+%d Strength toward the Wizard's staff bonus (counts total Strength)" % n])
+			"dexterity":
+				lines.append(["Dexterity: +1% dodge chance per 3 points", "+%d Dexterity → +%s%% chance to dodge physical attacks" % [n, String.num(n / 3.0, 1)]])
+			"mana":
+				lines.append(["Mana: +2 Wizard max mana per point", "+%d Mana → +%d max mana. Every 15 total Mana also adds +1 mana (Warrior: +1 meter) per clear" % [n, n * 2]])
+			"speed":
+				lines.append(["Speed: -1% cooldowns per point", "+%d Speed → -%d%% ability cooldowns (each point counts half above 50 Speed, less above 100)" % [n, roundi(Data.speed_reduction(n))]])
+			"luck":
+				lines.append(["Luck: +1% better-loot chance per point", "+%d Luck → +%d%% uncommon+, +%s%% rare+, +%s%% heroic loot (the party uses the Wizard's Luck)" % [n, n, String.num(n / 2.0, 1), String.num(n / 4.0, 2)]])
+			"defense":
+				lines.append(["Defense: -1 physical damage taken per point", "+%d Defense → physical hits deal %d less damage" % [n, n]])
+			"thorns":
+				if id == "spiked-helmet":
+					lines.append(["Thorns: 1 damage back per point when hit", "+%d Thorns, doubled by this helmet → %d damage back per hit taken. Also doubles Thorns from other gear" % [n, n * 2]])
+				else:
+					lines.append(["Thorns: 1 damage back per point when hit", "+%d Thorns → %d damage back per hit taken" % [n, n]])
+			"fire_power", "water_power", "sun_power":
+				lines.append(["%s Power: +1 %s spell level per point" % [element_names[key], element_names[key]], "+%d → %s spells hit harder or last longer" % [n, element_names[key]]])
+			"crit_damage":
+				lines.append(["Critical damage multiplier", "Critical hits deal %s× damage instead of 2×" % String.num(2.0 * v, 2)])
+			"stun_chance":
+				lines.append(["Stun chance multiplier", "Stun meter chance ×%s" % String.num(v, 2)])
+			"stun_damage":
+				lines.append(["Stunned-enemy damage multiplier", "Hits on stunned enemies deal ×%s damage" % String.num(v, 2)])
+			"squish_reduction":
+				lines.append(["Squish damage reduction", "Squish damage ticks %d%% less often" % roundi(v)])
+			"exp_bonus":
+				lines.append(["Experience bonus", "+%d%% experience from fights" % n])
+			"fight_gold":
+				lines.append(["Gold bonus", "+%d gold from each fight" % n])
+			"heal_after_fight":
+				lines.append(["Recovery", "Heal %d HP after each fight" % n])
+	return lines
+
+
+# Item name row, a line per stat (title + wrapped explanation), then the hide hint.
+static func stat_detail_height(id: String) -> float:
+	var lines := stat_detail_lines(id)
+	var height := 48.0 + 22.0
+	if lines.is_empty():
+		var text: String = Data.EQUIPMENT[id].get("text", "")
+		return height + 18.0 + 14.0 * (_wrap(text, DETAIL_CHARS).size() if text != "" else 1)
+	for line: Array in lines:
+		height += 20.0 + 14.0 * _wrap(line[1], DETAIL_CHARS).size() + 6.0
+	return height
+
+
+# The gear the details describe: hovered pause-menu gear, else the hovered or focused reward/shop card.
+func detail_target() -> Array:
+	if paused:
+		var inner: Rect2 = _pause_layout().inner
+		for entry: Array in pause_gear:
+			var shown: Rect2 = entry[0].intersection(inner)
+			if shown.has_point(mouse_point):
+				return [shown, entry[1]]
+		return []
+	var index := compare_target()
+	return compare_cards[index] if index >= 0 else []
+
+
+func _draw_details() -> void:
+	if not stat_details:
+		return
+	var target := detail_target()
+	if target.is_empty():
+		return
+	detail_view.draw_set_transform(render_origin - detail_view.position, 0, Vector2.ONE * render_scale)
+	art.canvas = detail_view
+	var id: String = target[1]
+	var definition: Dictionary = Data.EQUIPMENT[id]
+	var popup := compare_popup_rect(target[0], Vector2(DETAIL_W, stat_detail_height(id)))
+	art.box(popup.grow(3), Color(0, 0, 0, 0.35), 13)
+	art.box(popup, Color("#17142a"), 10, Data.RARITY_COLORS[definition.rarity], 2)
+	GearIcons.draw(detail_view, id, Rect2(popup.position + Vector2(12, 8), Vector2(28, 28)))
+	art.text(definition.name, popup.position + Vector2(48, 22), 13, Data.RARITY_COLORS[definition.rarity], false, true)
+	art.text("Stat details", popup.position + Vector2(48, 37), 10, Art.MUTED)
+	art.line(popup.position + Vector2(12, 44), Vector2(popup.end.x - 12, popup.position.y + 44), UI_LINE, 1)
+	var y := popup.position.y + 48.0
+	var lines := stat_detail_lines(id)
+	if lines.is_empty():
+		art.text("No stat bonuses", Vector2(popup.position.x + 14, y + 15), 12, Art.INK, false, true)
+		y += 18.0
+		var text: String = definition.get("text", "")
+		for line in _wrap(text, DETAIL_CHARS):
+			art.text(line, Vector2(popup.position.x + 14, y + 13), 11, Art.MUTED)
+			y += 14.0
+	for line: Array in lines:
+		art.text(line[0], Vector2(popup.position.x + 14, y + 15), 12, Art.INK, false, true)
+		y += 20.0
+		for part in _wrap(line[1], DETAIL_CHARS):
+			art.text(part, Vector2(popup.position.x + 14, y + 11), 11, Color("#c8d3ff"))
+			y += 14.0
+		y += 6.0
+	art.text("V: hide details", Vector2(popup.end.x - 14 - art.width_of("V: hide details", 10), popup.end.y - 10), 10, Art.MUTED)
+	art.canvas = self
+
+
 func _card_key(key: int) -> bool:
 	if compare_cards.is_empty():
 		return false
@@ -2690,6 +2816,8 @@ func _draw_service() -> void:
 						var price: int = Data.EQUIPMENT[id].price
 						compare_cards.append([rect, id])
 						_item_card(rect, id, _buy.bind(i), "%d G" % price, route.gold >= price and not _eligible(id).is_empty())
+				if not compare_cards.is_empty():
+					art.text("Hover + V: stat details", Vector2(640, 525), 12, Art.MUTED, true)
 		"Blacksmith":
 			if service.has("result"):
 				var result: String = service.result
@@ -2781,6 +2909,7 @@ func _draw_step() -> void:
 				compare_cards.append([card, id])
 				_item_card(card, id, _choose_loot.bind(id), "", not _eligible(id).is_empty())
 			_button(Rect2(1075, 640, 120, 40), "Skip", _step_done.bind("Skipped equipment."))
+			art.text("Hover + V: stat details", Vector2(1135, 700), 12, Art.MUTED, true)
 		"assign":
 			art.text("Who should equip %s?" % Data.EQUIPMENT[step.id].name, Vector2(640, 560), 18, Art.INK, true, true)
 			_button(Rect2(416, 585, 210, 43), "Wizard", _assign.bind(0), true)
@@ -3118,6 +3247,7 @@ func _gear_card(piece: Dictionary, width: float, label: String, action: Callable
 	var definition: Dictionary = Data.EQUIPMENT[piece.id]
 	var lines := art.wrap(definition.text, width - 52, 12)
 	return [66 + lines.size() * 17, func(r: Rect2) -> void:
+		pause_gear.append([r, piece.id])
 		art.box(r, UI_CARD, 12, Color(tint, 0.5), 2)
 		var rarity: Color = Data.RARITY_COLORS[definition.rarity]
 		GearIcons.draw(art.canvas, piece.id, Rect2(r.position + Vector2(10, 10), Vector2(34, 34)))
@@ -3368,6 +3498,7 @@ func _garbage_mark(piece: Dictionary, rect: Rect2, fill: Color) -> void:
 
 func _draw_pause_content() -> void:
 	pause_buttons.clear()
+	pause_gear.clear()
 	if not paused:
 		return
 	var layout := _pause_layout()
