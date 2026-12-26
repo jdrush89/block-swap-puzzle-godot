@@ -15,10 +15,26 @@ const COLORS := [Color("#ff304c"), Color("#128af9"), Color("#13c94c"), Color("#f
 const REGIONS := [Color("#083b2a"), Color("#754707"), Color("#222339"), Color("#5e0812")]
 const REGION_LIGHT := [Color("#42e69b"), Color("#ffc465"), Color("#9b9de9"), Color("#ff6869")]
 
-var canvas: Control
+var canvas: CanvasItem
 var font: Font
 var bold: Font
 var mono: Font
+# Classic (SNES) HUD style: pixel fonts, beveled window frames, square portraits. Game turns this on
+# only while drawing the battle HUD.
+var classic := false
+var pixel: FontFile
+var pixel_bold: FontVariation
+var pixel_caps: FontFile
+
+# Classic palette, pulled from the portraits and backgrounds (deep indigo windows, lavender frames).
+const WINDOW_TOP := Color("#2c2660")
+const WINDOW_BOTTOM := Color("#120f2c")
+const FRAME_LIGHT := Color("#e4dcf8")
+const FRAME_MID := Color("#8f84c8")
+const FRAME_DARK := Color("#06050f")
+const CLASSIC_INK := Color("#f6f1e4")
+const CLASSIC_MUTED := Color("#aba3cf")
+const SHADOW := Color("#06050f")
 var styles := {}
 var textures := {}
 
@@ -31,9 +47,73 @@ func _init(surface: Control) -> void:
 	bold.font_weight = 700
 	mono = SystemFont.new()
 	mono.font_names = PackedStringArray(["Menlo", "DejaVu Sans Mono"])
+	pixel = _crisp("res://assets/fonts/PixelifySans.ttf")
+	pixel_bold = FontVariation.new()
+	pixel_bold.base_font = pixel
+	pixel_bold.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): 700}
+	pixel_caps = _crisp("res://assets/fonts/Silkscreen.ttf")
+
+
+# Pixel fonts drawn without smoothing; symbols they lack (≤, arrows) fall back to the default font.
+static func _crisp(path: String) -> FontFile:
+	var face: FontFile = load(path).duplicate()
+	face.antialiasing = TextServer.FONT_ANTIALIASING_NONE
+	face.hinting = TextServer.HINTING_NONE
+	face.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+	face.fallbacks = [ThemeDB.fallback_font]
+	return face
+
+
+# Classic text snaps to the pixel font's grid: Pixelify Sans is drawn on a 13-unit em, so only
+# multiples of 13px put every font pixel on a screen pixel (other sizes drop or double pixels).
+static func pixel_size(height: int) -> int:
+	if height <= 19:
+		return 13
+	return 26 if height <= 32 else 39
+
+
+# At 13px the pixel font's bold weight smears letters together, so small text stays regular.
+func _face(heavy: bool, numeric: bool, height := 16) -> Font:
+	if classic:
+		return pixel_bold if heavy and pixel_size(height) >= 26 else pixel
+	return mono if numeric else (bold if heavy else font)
+
+
+# Text in a fixed-width slot. Classic uses the 13px pixel font when it fits, then the 8px pixel
+# caps, and only falls back to the Modern font (no wider than Modern would draw it) for the longest labels.
+func fit_style(value: String, height: int, room: float, heavy := false) -> String:
+	if not classic or width_of(value, height, heavy) <= room:
+		return "text"
+	if pixel_caps.get_string_size(value.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x <= room:
+		return "caps"
+	return "modern"
+
+
+func fit_text(value: String, p: Vector2, height: int, room: float, color := INK, center := false, heavy := false) -> void:
+	match fit_style(value, height, room, heavy):
+		"caps":
+			caps(value.to_upper(), p - Vector2(0, 1), CLASSIC_INK if color == INK else (CLASSIC_MUTED if color == MUTED else color), center)
+		"modern":
+			classic = false
+			text(value, p, height, color, center, heavy)
+			classic = true
+		_:
+			text(value, p, height, color, center, heavy)
+
+
+# Small all-caps headers ("SPELLS", "MANA") in the classic style.
+func caps(value: String, p: Vector2, color := CLASSIC_MUTED, center := false) -> void:
+	if center:
+		p.x -= pixel_caps.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x * 0.5
+	p = p.round()
+	canvas.draw_string(pixel_caps, p + Vector2(1, 1), value, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, SHADOW)
+	canvas.draw_string(pixel_caps, p, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, color)
 
 
 func box(rect: Rect2, fill: Color, radius := 10, border := Color.TRANSPARENT, width := 1) -> void:
+	if classic:
+		window(rect, fill, border)
+		return
 	var key := [fill, radius, border, width]
 	if not styles.has(key):
 		var style := StyleBoxFlat.new()
@@ -43,6 +123,83 @@ func box(rect: Rect2, fill: Color, radius := 10, border := Color.TRANSPARENT, wi
 		style.border_color = border
 		styles[key] = style
 	canvas.draw_style_box(styles[key], rect)
+
+
+# Classic window: a dark outline, a light bevel (lit top-left, shaded bottom-right), and a vertical
+# gradient fill. Dark panel fills become the palette's indigo window; other fills keep their hue.
+# Small boxes (bars, chips) get a single-pixel frame; corners are notched like SNES menus.
+func window(rect: Rect2, fill: Color, border := Color.TRANSPARENT) -> void:
+	rect = Rect2(rect.position.round(), rect.size.round())
+	if rect.size.x < 2.0 or rect.size.y < 2.0:
+		return
+	var top := fill
+	var bottom := fill
+	if fill.a > 0.0:
+		if fill.v < 0.2 and fill.s < 0.55:
+			top = Color(WINDOW_TOP.lerp(fill, 0.3), fill.a)
+			bottom = Color(WINDOW_BOTTOM, fill.a)
+		else:
+			top = fill.lightened(0.14)
+			bottom = fill.darkened(0.22)
+	var small := rect.size.y < 14.0 or rect.size.x < 14.0
+	var framed := border.a > 0.0
+	var unit := 1.0 if small or rect.size.y < 40.0 else 2.0
+	if fill.a > 0.0:
+		var inner := rect.grow(-unit) if framed else rect
+		canvas.draw_polygon(PackedVector2Array([inner.position, Vector2(inner.end.x, inner.position.y), inner.end, Vector2(inner.position.x, inner.end.y)]),
+			PackedColorArray([top, top, bottom, bottom]))
+	if not framed:
+		return
+	var light := FRAME_LIGHT if border.s < 0.25 else border.lightened(0.35)
+	var mid := FRAME_MID if border.s < 0.25 else border.darkened(0.15)
+	if border.s < 0.25 and border.v < 0.35:
+		light = FRAME_MID
+		mid = FRAME_MID.darkened(0.35)
+	light.a = border.a
+	mid.a = border.a
+	var dark := Color(FRAME_DARK, border.a)
+	_frame(rect, unit, dark, dark)
+	if not small:
+		_frame(rect.grow(-unit), unit, light, mid)
+		_frame(rect.grow(-unit * 2.0), unit, Color(dark, border.a * 0.6), Color(dark, border.a * 0.6))
+	else:
+		_frame(rect.grow(-unit), unit, Color(light, border.a * 0.8), Color(mid, border.a * 0.8))
+
+
+# Chunky segmented bar: a framed dark trough with lit cells (top highlight, darker base); the last
+# cell fills partially so small changes still show.
+func meter(rect: Rect2, progress: float, tint: Color) -> void:
+	rect = Rect2(rect.position.round(), rect.size.round())
+	canvas.draw_rect(rect, FRAME_DARK)
+	var inner := rect.grow(-1)
+	canvas.draw_rect(inner, Color("#1a1636"))
+	var cell := 4.0 if inner.size.y <= 6.0 else 5.0
+	var step := cell + 1.0
+	var count := maxi(1, floori((inner.size.x + 1.0) / step))
+	var gap := (inner.size.x - count * step + 1.0) / 2.0
+	var lit := clampf(progress, 0.0, 1.0) * count
+	for k in count:
+		var x := inner.position.x + gap + k * step
+		var part := clampf(lit - k, 0.0, 1.0)
+		if part <= 0.0:
+			canvas.draw_rect(Rect2(x, inner.position.y, cell, inner.size.y), Color("#2a2550"))
+			continue
+		var w := maxf(1.0, roundf(cell * part))
+		canvas.draw_rect(Rect2(x, inner.position.y, w, inner.size.y), tint.darkened(0.25))
+		var top := maxf(1.0, floorf(inner.size.y * 0.5))
+		canvas.draw_rect(Rect2(x, inner.position.y, w, top), tint)
+		if inner.size.y >= 5.0:
+			canvas.draw_rect(Rect2(x, inner.position.y, w, 1), tint.lightened(0.45))
+
+
+# One ring of a frame: lit top and left edges, shaded bottom and right; corners left open (notched).
+func _frame(rect: Rect2, unit: float, lit: Color, shade: Color) -> void:
+	if rect.size.x <= unit * 2.0 or rect.size.y <= unit * 2.0:
+		return
+	canvas.draw_rect(Rect2(rect.position.x + unit, rect.position.y, rect.size.x - unit * 2.0, unit), lit)
+	canvas.draw_rect(Rect2(rect.position.x, rect.position.y + unit, unit, rect.size.y - unit * 2.0), lit)
+	canvas.draw_rect(Rect2(rect.position.x + unit, rect.end.y - unit, rect.size.x - unit * 2.0, unit), shade)
+	canvas.draw_rect(Rect2(rect.end.x - unit, rect.position.y + unit, unit, rect.size.y - unit * 2.0), shade)
 
 
 # Symbols the bundled fallback font (also used by the web build) lacks; drawn as shapes inline.
@@ -61,6 +218,8 @@ static func has_drawn(value: String) -> bool:
 
 
 func _measure(value: String, face: Font, height: int) -> float:
+	if classic:
+		height = pixel_size(height)
 	if not has_drawn(value):
 		return face.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x
 	var total := 0.0
@@ -91,9 +250,19 @@ func _symbol(c: String, p: Vector2, height: int, color: Color) -> void:
 
 
 func text(value: String, p: Vector2, height := 18, color := INK, center := false, heavy := false, numeric := false) -> void:
-	var face := mono if numeric else (bold if heavy else font)
+	var face := _face(heavy, numeric, height)
 	if center:
 		p.x -= _measure(value, face, height) * 0.5
+	if classic:
+		height = pixel_size(height)
+		p = p.round()
+		if color == INK:
+			color = CLASSIC_INK
+		elif color == MUTED:
+			color = CLASSIC_MUTED
+		# Hard drop shadow, like SNES menu text.
+		if color.a > 0.5 and not has_drawn(value):
+			canvas.draw_string(face, p + Vector2(1, 1), value, HORIZONTAL_ALIGNMENT_LEFT, -1, height, Color(SHADOW, color.a * 0.85))
 	if not has_drawn(value):
 		canvas.draw_string(face, p, value, HORIZONTAL_ALIGNMENT_LEFT, -1, height, color)
 		return
@@ -112,11 +281,11 @@ func text(value: String, p: Vector2, height := 18, color := INK, center := false
 
 
 func line(from: Vector2, to: Vector2, color: Color, width := 2.0) -> void:
-	canvas.draw_line(from, to, color, width, true)
+	canvas.draw_line(from, to, color, width, not classic)
 
 
 func wrap(value: String, width: float, height := 13, heavy := false) -> PackedStringArray:
-	var face := bold if heavy else font
+	var face := _face(heavy, false, height)
 	var lines := PackedStringArray()
 	var current := ""
 	for word in value.split(" ", false):
@@ -132,7 +301,7 @@ func wrap(value: String, width: float, height := 13, heavy := false) -> PackedSt
 
 
 func width_of(value: String, height := 13, heavy := false) -> float:
-	return _measure(value, bold if heavy else font, height)
+	return _measure(value, _face(heavy, false, height), height)
 
 
 func _poly(center: Vector2, scale: float, points: Array, color: Color) -> void:
@@ -201,6 +370,14 @@ func portrait(rect: Rect2, art_id: String, label: String, tint: Color, pose := "
 	box(rect, PANEL, 12, tint, 2)
 	var inner := rect.grow(-3)
 	var image := _texture(art_id, pose)
+	if classic and image != null:
+		# Square picture inside the beveled frame.
+		inner = rect.grow(-3.0 if rect.size.x < 40.0 else -5.0)
+		var side := float(mini(image.get_width(), image.get_height()))
+		canvas.draw_texture_rect_region(image, inner, Rect2((Vector2(image.get_size()) - Vector2.ONE * side) * 0.5, Vector2.ONE * side))
+		return
+	if classic:
+		inner = rect.grow(-5)
 	if image != null:
 		var square := mini(image.get_width(), image.get_height())
 		var image_size := image.get_size()
