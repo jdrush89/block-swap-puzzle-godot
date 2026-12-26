@@ -1585,6 +1585,37 @@ func _chomp_zone() -> void:
 	check(risen.end.y < Game.pause_bar_rect(true).position.y and risen.position.y >= Game.FIELD.position.y, "The zone stays clear of the pause buttons and the incoming-garbage icons above the board")
 
 
+func _swipe_line() -> void:
+	var Game = load("res://game.gd")
+	var moves: Array = Data.ENEMIES.utahraptor[6]
+	var battle := Battle.new(["utahraptor"], [Battle.character(0, 3)], 3, 4)
+	var raptor: Dictionary = battle.enemies[0]
+	raptor.attack = moves[0]
+	check(battle.swipe_rows() == 0, "No Swipe line while the Utahraptor winds up Chase")
+	raptor.attack = moves[1]
+	check(battle.swipe_rows() == 3, "Charging Swipe marks the top 3 rows")
+	# The line's colour follows Swipe's own rule: it hits only when rows 0-2 are empty.
+	for y in battle.board.grid.size():
+		for x in Board.COLS:
+			if y < 3:
+				battle.board.grid[y][x] = null
+	var hp: int = battle.party[0].hp
+	battle._attack(raptor)
+	check(not battle.board.top_occupied(battle.SWIPE_ROWS) and battle.party[0].hp < hp, "Red line: nothing above it, and Swipe hits")
+	raptor.attack = moves[1]
+	battle.board.grid[2][5] = battle.board._block(1)
+	hp = battle.party[0].hp
+	battle._attack(raptor)
+	check(battle.board.top_occupied(battle.SWIPE_ROWS) and battle.party[0].hp == hp, "Green line: a block in row 3 is above it, and Swipe misses")
+	raptor.attack = moves[1]
+	raptor.hp = 0
+	check(battle.swipe_rows() == 0, "A defeated Utahraptor shows no line")
+	raptor.hp = 10
+	battle.result = "victory"
+	check(battle.swipe_rows() == 0, "No line once the fight is decided")
+	check(is_equal_approx(Game.swipe_line_y(0.0, 3), Game.BOARD_POS.y + 3 * Game.TILE - 2.0) and is_equal_approx(Game.swipe_line_y(0.6, 3), Game.BOARD_POS.y + 2.4 * Game.TILE - 2.0), "The line sits under row 3 and rises with the stack")
+
+
 func _weapon_meters() -> void:
 	var Game = load("res://game.gd")
 	var weapons := []
@@ -2618,6 +2649,7 @@ func _physics() -> void:
 	_xp_curve()
 	_weapon_meters()
 	_chomp_zone()
+	_swipe_line()
 	_armor_minimum()
 	_chart_enemies()
 	_chart_groups()

@@ -1017,6 +1017,20 @@ func chomp_rows() -> int:
 	return 0
 
 
+# Rows that must hold a block to dodge a charging Swipe (none when nobody is winding one up).
+# Swipe hits when not board.top_occupied(SWIPE_ROWS).
+const SWIPE_ROWS := 3
+
+
+func swipe_rows() -> int:
+	if not result.is_empty():
+		return 0
+	for enemy: Dictionary in living():
+		if enemy.attack[2] == "swipe":
+			return SWIPE_ROWS
+	return 0
+
+
 func enemy_intent(enemy: Dictionary) -> Dictionary:
 	var info := intent(enemy.id, enemy.attack, enemy.strength, enemy.bonus)
 	if enemy.attack[2] == "elemental_blast":
@@ -1141,7 +1155,7 @@ func _attack(enemy: Dictionary) -> void:
 			_garbage("normal", 1)
 			_status("Haste", 12.0)
 		"swipe":
-			hits = not board.top_occupied(3)
+			hits = not board.top_occupied(SWIPE_ROWS)
 		"sand_spit":
 			_garbage("sand", maxi(1, parameter))
 		"bind":

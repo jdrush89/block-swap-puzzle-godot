@@ -297,7 +297,7 @@ const MOVE_INFO := {
 	"trex": ["Sweeps its tail, dropping 3 or 4 full garbage rows.", "Chomps for 8 damage if any block is in the top 3 rows."],
 	"blob": ["Flops onto the board, dropping a full garbage row and dealing 1 damage.", "Grows, permanently gaining 1 Strength (+1 damage to every hit)."],
 	"giant": ["Stomps for 10 damage and pushes the whole stack, garbage included, down 2 rows; the bottom rows sink out of sight and rise back up first. If any block is in the top row, the stack braces and the Giant takes 5 damage instead.", "Drops 2 full garbage rows and deals 4 damage."],
-	"utahraptor": ["Drops a full garbage row and speeds up the rising stack for 12s.", "Swipes for 8 damage if the top 3 rows are empty."],
+	"utahraptor": ["Drops a full garbage row and speeds up the rising stack for 12s.", "Swipes for 8 damage if the top 3 rows are empty. While it charges, a line marks row 3: red until a block sits above it, then green."],
 	"giant_worm": ["Drops 2 full rows of sand garbage. Revealed blocks are sand, which only matches sand and gives no mana.", "Binds you for 3 damage every 3s until you make 3 matches."],
 	"phoenix": ["Deals 5 damage if your cursor is within one column of the marked column.", "Stores sun power: its next hit deals 5 extra damage. Revives once at half HP with +4 Strength."],
 	"bull": ["Charges for 6 damage and a searing burn (1 damage every 3s until you match water blocks). Dodge it by matching fire blocks in the last 2s of the charge.", "Drops 3 full garbage rows of lava debris."],
