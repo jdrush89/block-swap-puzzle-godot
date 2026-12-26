@@ -536,6 +536,37 @@ func _title_screen() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Route.save_path))
 
 
+func _end_wall_pixels() -> void:
+	var Game = load("res://game.gd")
+	var size: Vector2 = Vector2(Game.FIELD.size) / Game.WALL_PIXEL
+	check(size == size.floor(), "The wall's pixel grid divides the field exactly: %s" % [size])
+	var walls := {}
+	for won in [true, false]:
+		var rows: Array = Game.wall_pixels(won)
+		var counts := {}
+		var cracked := 0
+		for y in rows.size():
+			for x in rows[y].size():
+				counts[rows[y][x]] = counts.get(rows[y][x], 0) + 1
+		var image: Image = Game.wall_image(won)
+		var colors := {}
+		for y in image.get_height():
+			for x in image.get_width():
+				colors[image.get_pixel(x, y)] = true
+		check(Vector2(image.get_size()) == size and rows == Game.wall_pixels(won), "The wall image is deterministic and quarter-resolution")
+		check(colors.size() <= 7 and counts.size() == 7, "The wall uses a limited 7-colour palette with every shade: %d colours" % colors.size())
+		# Mortar inside bricks marks the cracks; dither and bevel shades make up a real share.
+		for y in rows.size():
+			for x in rows[y].size():
+				if rows[y][x] == 0 and y % Game.WALL_BRICK.y > 1 and y % Game.WALL_BRICK.y < Game.WALL_BRICK.y - 1:
+					var lx: int = (x + (Game.WALL_BRICK.x / 2 if (y / Game.WALL_BRICK.y) % 2 == 1 else 0)) % Game.WALL_BRICK.x
+					if lx > 2:
+						cracked += 1
+		check(cracked > 10 and counts[1] > 300 and counts[4] > 300, "Bricks have cracks, shadows and highlights: %d crack px" % cracked)
+		walls[won] = Game.WALL_PALETTES[won]
+	check(walls[true] != walls[false] and walls[true][6] == Color("#ffd55f") and walls[false][6] == Color("#ff5a6e"), "Victory and Defeat walls keep distinct palettes and accents")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2466,6 +2497,7 @@ func _physics() -> void:
 	_battle_backdrop()
 	_map_ground()
 	_title_screen()
+	_end_wall_pixels()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()

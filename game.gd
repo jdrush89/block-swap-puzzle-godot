@@ -367,6 +367,97 @@ func _beaten_flash(rect: Rect2, phase: Array, beaten: bool) -> void:
 	art.box(rect.grow(-2), Color(1, 1, 1, 0.75 * strength), 11)
 
 
+# Victory/Defeat wall bricks: SNES-style pixel art drawn at quarter resolution (95x130 for the
+# 380x520 field) and upscaled 4x with nearest filtering. Each palette runs mortar, shadow, base,
+# mid and highlight; Victory is cool slate, Defeat a dark blood-red stone.
+const WALL_PIXEL := 4
+const WALL_BRICK := Vector2i(24, 10)
+const WALL_PALETTES := {
+	true: [Color("#1a1830"), Color("#2c2c4a"), Color("#40406a"), Color("#55588a"), Color("#7a80b4"), Color("#b08a2c"), Color("#ffd55f")],
+	false: [Color("#1a0c12"), Color("#381a24"), Color("#552834"), Color("#6e3644"), Color("#965064"), Color("#8a2232"), Color("#ff5a6e")],
+}
+
+
+static func _wall_hash(a: int, b: int, c := 0) -> int:
+	var h := (a * 73856093) ^ (b * 19349663) ^ (c * 83492791)
+	h = (h ^ (h >> 13)) * 1274126177
+	return absi(h ^ (h >> 16))
+
+
+# The wall image in palette indices: 0 mortar, 1 shadow, 2 base, 3 mid, 4 highlight, and the bottom
+# trim in 5 (dark accent) and 6 (accent).
+static func wall_pixels(won: bool) -> Array:
+	var size := Vector2i(int(FIELD.size.x) / WALL_PIXEL, int(FIELD.size.y) / WALL_PIXEL)
+	var rows := []
+	for y in size.y:
+		var row := PackedByteArray()
+		row.resize(size.x)
+		var brick_row := y / WALL_BRICK.y
+		var ly := y % WALL_BRICK.y
+		var shift := WALL_BRICK.x / 2 if brick_row % 2 == 1 else 0
+		for x in size.x:
+			var bx := x + shift
+			var brick_col := bx / WALL_BRICK.x
+			var lx := bx % WALL_BRICK.x
+			var seed := _wall_hash(brick_row, brick_col, 1 if won else 2)
+			var value := 0
+			if lx != 0 and ly != 0:
+				# Bricks vary between three base tones; edges catch light top-left, shade bottom-right.
+				var tone: int = [2, 2, 3, 1][seed % 4]
+				value = tone
+				if ly == 1 or lx == 1:
+					value = mini(tone + 1, 4) if tone > 1 else 3
+					if ly == 1 and lx == 1:
+						value = 4
+				elif ly == WALL_BRICK.y - 1 or lx == WALL_BRICK.x - 1:
+					value = maxi(tone - 1, 1)
+				else:
+					# Speckle: some bricks shade toward their bottom-right with an ordered checker dither,
+					# and every brick gets sparse pits and glints.
+					var noise := _wall_hash(x, y, seed) % 100
+					if seed % 3 == 0 and (x + y) % 2 == 0 and lx + ly * 2 > WALL_BRICK.x - 2:
+						value = maxi(tone - 1, 1)
+					elif noise < 7:
+						value = maxi(tone - 1, 1)
+					elif noise > 95:
+						value = mini(tone + 1, 4)
+				# About one brick in six carries a jagged crack.
+				if seed % 6 == 0 and lx > 2 and lx < WALL_BRICK.x - 2 and ly > 1 and ly < WALL_BRICK.y - 1:
+					var start := 4 + seed % 10
+					var crack := start + (ly * 2 + (ly % 2)) - 6
+					if lx == crack:
+						value = 0
+					elif lx == crack + 1:
+						value = mini(value + 1, 4)
+			row[x] = value
+		rows.append(row)
+	# A two-pixel accent trim along the wall's bottom edge.
+	for x in size.x:
+		rows[size.y - 2][x] = 6 if x % 6 != 0 else 5
+		rows[size.y - 1][x] = 5
+	return rows
+
+
+static func wall_image(won: bool) -> Image:
+	var rows := wall_pixels(won)
+	var palette: Array = WALL_PALETTES[won]
+	var image := Image.create(rows[0].size(), rows.size(), false, Image.FORMAT_RGBA8)
+	for y in rows.size():
+		for x in rows[y].size():
+			image.set_pixel(x, y, palette[rows[y][x]])
+	return image
+
+
+func _wall_texture(won: bool) -> CanvasTexture:
+	var key := "wall-%s" % won
+	if not backdrops.has(key):
+		var texture := CanvasTexture.new()
+		texture.diffuse_texture = ImageTexture.create_from_image(wall_image(won))
+		texture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		backdrops[key] = texture
+	return backdrops[key]
+
+
 # Rect of the wall at this point of the sequence: above the board until it drops, then covering it.
 func end_wall_rect(phase: Array) -> Rect2:
 	var drop := 0.0
@@ -384,26 +475,12 @@ func _draw_end_wall(phase: Array) -> void:
 	var won: bool = ending.result == "victory"
 	var wall := end_wall_rect(phase)
 	var fade: float = snappedf(phase[1], 0.05) if reduce_motion and phase[0] == "drop" else 1.0
-	var stone := Color("#3a3a5c") if won else Color("#4a2a32")
-	var mortar := Color("#22213a") if won else Color("#241419")
 	var accent := Color("#ffd55f") if won else Color("#ff5a6e")
 	var visible := wall.intersection(FIELD)
 	if not visible.has_area():
 		return
-	draw_rect(visible, Color(mortar, fade))
-	var brick := Vector2(FIELD.size.x / 4.0, 40.0)
-	for row in ceili(FIELD.size.y / brick.y):
-		var offset := brick.x * 0.5 if row % 2 == 1 else 0.0
-		for col in 6:
-			var cell := Rect2(wall.position + Vector2(col * brick.x - offset, row * brick.y), brick).grow(-2.0)
-			var shown := cell.intersection(FIELD)
-			if shown.has_area():
-				var shade := 0.06 * (posmod(row * 7 + col * 3, 5) - 2)
-				draw_rect(shown, Color(stone.lightened(shade) if shade > 0 else stone.darkened(-shade), fade))
-				draw_line(shown.position, Vector2(shown.end.x, shown.position.y), Color(1, 1, 1, 0.07 * fade), 2.0)
-	var edge := Rect2(wall.position.x, wall.end.y - 6.0, wall.size.x, 6.0).intersection(FIELD)
-	if edge.has_area():
-		draw_rect(edge, Color(accent.darkened(0.3), fade))
+	var source := Rect2((visible.position - wall.position) / WALL_PIXEL, visible.size / WALL_PIXEL)
+	draw_texture_rect_region(_wall_texture(won), visible, source, Color(1, 1, 1, fade))
 	var plaque := Rect2(wall.get_center() - Vector2(150, 46), Vector2(300, 92))
 	if FIELD.encloses(plaque):
 		art.box(plaque, Color(Art.PANEL, 0.96 * fade), 14, Color(accent, fade), 3)
