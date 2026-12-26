@@ -955,6 +955,9 @@ func _board_frame() -> void:
 
 
 func _background() -> void:
+	if scene == "title":
+		_title_background()
+		return
 	if scene == "battle" and battle != null:
 		_battle_background()
 		return
@@ -1002,16 +1005,57 @@ func _draw() -> void:
 		art.text(error_message, Vector2(640, 39), 15, Art.INK, true)
 
 
+# Start screen: the heroes' art fills the window. The title sits on a plate over the smoky sky and
+# the menu in a panel on the left, over the cave, so both heroes' faces stay clear.
+const TITLE_BACKGROUND := "res://assets/backgrounds/title.png"
+const TITLE_PLATE := Rect2(360, 34, 560, 108)
+const TITLE_MENU := Rect2(26, 172, 344, 470)
+const TITLE_BUTTONS_Y := 226.0
+# Where the heroes' faces sit in the 1280x850 view (frog wizard with his crystal eye, giraffe knight).
+const HERO_FACES := [Rect2(458, 520, 150, 130), Rect2(738, 376, 150, 124)]
+
+
+# Cover-scaled art rect for a screen, centred like the battle backdrops.
+static func cover_rect(screen: Rect2, image: Vector2) -> Rect2:
+	var shown := image * maxf(screen.size.x / image.x, screen.size.y / image.y)
+	return Rect2(screen.get_center() - shown * 0.5, shown)
+
+
+func _title_background() -> void:
+	var screen := _screen_rect()
+	var texture := _backdrop(TITLE_BACKGROUND)
+	draw_texture_rect(texture, cover_rect(screen, Vector2(texture.get_size())), false)
+	# Vignette: darker edges, strongest on the left behind the menu and along the top behind the title.
+	var dark := Color(0.02, 0.01, 0.05)
+	var edge := PackedColorArray([Color(dark, 0.72), Color(dark, 0.0), Color(dark, 0.0), Color(dark, 0.72)])
+	var left := screen.position.x
+	draw_polygon(PackedVector2Array([Vector2(left, screen.position.y), Vector2(440, screen.position.y), Vector2(440, screen.end.y), Vector2(left, screen.end.y)]), edge)
+	draw_polygon(PackedVector2Array([Vector2(left, screen.position.y), Vector2(screen.end.x, screen.position.y), Vector2(screen.end.x, 190), Vector2(left, 190)]),
+		PackedColorArray([Color(dark, 0.6), Color(dark, 0.6), Color(dark, 0.0), Color(dark, 0.0)]))
+	draw_polygon(PackedVector2Array([Vector2(left, 760), Vector2(screen.end.x, 760), Vector2(screen.end.x, screen.end.y), Vector2(left, screen.end.y)]),
+		PackedColorArray([Color(dark, 0.0), Color(dark, 0.0), Color(dark, 0.55), Color(dark, 0.55)]))
+
+
+# Text with a dark outline so it reads over the busy art.
+func _outlined(value: String, p: Vector2, height: int, color: Color, heavy := false, width := 2.0) -> void:
+	for k in 8:
+		art.text(value, p + Vector2.from_angle(k * TAU / 8.0) * width, height, Color(0.02, 0.01, 0.05, 0.85), true, heavy)
+	art.text(value, p, height, color, true, heavy)
+
+
 func _draw_title() -> void:
-	var center := Vector2(640, 356)
+	art.box(TITLE_PLATE, Color(0.03, 0.02, 0.07, 0.72), 18, Color(0.62, 0.55, 0.9, 0.35), 1)
+	var center := Vector2(640, 116)
 	for ring in range(6, 0, -1):
 		for i in 12:
 			var offset := Vector2.from_angle(i * TAU / 12.0) * ring * 2.8
-			art.text("Block Attack", center + offset, 74, Color(0.48, 0.31, 1.0, 0.012), true, true)
-	art.text("Block Attack", center, 74, Art.ACCENT, true, true)
-	var count := Data.DIFFICULTIES.size()
-	for i in count:
-		_button(Rect2(640 - count * 51 + 5 + i * 102, 403, 92, 40), Data.DIFFICULTIES[i], func() -> void: difficulty = i, false, true, i == difficulty)
+			art.text("Block Attack", center + offset, 74, Color(0.48, 0.31, 1.0, 0.02), true, true)
+	_outlined("Block Attack", center, 74, Art.ACCENT, true, 3.0)
+	var menu := title_menu_rect(saved != null)
+	art.box(menu, Color(0.03, 0.025, 0.07, 0.86), 16, Color(0.62, 0.55, 0.9, 0.4), 1)
+	art.text("DIFFICULTY", Vector2(menu.get_center().x, menu.position.y + 32), 13, Art.MUTED, true, true)
+	for i in Data.DIFFICULTIES.size():
+		_button(title_difficulty_rect(i), Data.DIFFICULTIES[i], func() -> void: difficulty = i, false, true, i == difficulty)
 	var descriptions := [
 		"Mightiest heroes, slow opponents, no squish damage",
 		"Much stronger heroes, slow opponents",
@@ -1019,14 +1063,37 @@ func _draw_title() -> void:
 		"The standard experience; a defeat ends the run",
 		"Less health, faster opponents; a defeat ends the run",
 	]
-	art.text(descriptions[difficulty], Vector2(640, 470), 14, Art.MUTED, true)
-	_center_button(492, "New Game", _new_run, true)
-	var y := 547
-	if saved != null:
-		_center_button(y, "Continue", _continue_run)
+	var lines := art.wrap(descriptions[difficulty], menu.size.x - 40, 14)
+	for k in lines.size():
+		art.text(lines[k], Vector2(menu.get_center().x, menu.position.y + 168 + k * 20), 14, Art.INK.darkened(0.08), true)
+	var y := menu.position.y + TITLE_BUTTONS_Y
+	for entry: Array in title_buttons(saved != null):
+		_button(Rect2(menu.position.x + 36, y, menu.size.x - 72, 43), entry[0], {"New Game": _new_run, "Continue": _continue_run, "Encyclopedia & Practice": func() -> void: library_return = "title"; scene = "library"}[entry[0]], entry[0] == "New Game")
 		y += 53
-	_center_button(y, "Encyclopedia & Practice", func() -> void: library_return = "title"; scene = "library")
-	art.text("Press Space or Enter to start", Vector2(640, y + 71), 14, Art.MUTED, true)
+	art.text("Press Space or Enter to start", Vector2(menu.get_center().x, menu.end.y - 22), 14, Art.MUTED, true)
+
+
+# The menu panel ends just below its last button and the start hint.
+static func title_menu_rect(has_save: bool) -> Rect2:
+	return Rect2(TITLE_MENU.position, Vector2(TITLE_MENU.size.x, TITLE_BUTTONS_Y + title_buttons(has_save).size() * 53 + 46))
+
+
+static func title_buttons(has_save: bool) -> Array:
+	var list := [["New Game"]]
+	if has_save:
+		list.append(["Continue"])
+	list.append(["Encyclopedia & Practice"])
+	return list
+
+
+# Difficulty choices in the menu panel: three on the first row, two on the second.
+static func title_difficulty_rect(i: int) -> Rect2:
+	var row := 0 if i < 3 else 1
+	var per_row := 3 if row == 0 else 2
+	var w := 96.0
+	var start := TITLE_MENU.get_center().x - (per_row * w + (per_row - 1) * 8.0) * 0.5
+	var k := i if row == 0 else i - 3
+	return Rect2(start + k * (w + 8.0), TITLE_MENU.position.y + 50 + row * 48, w, 40)
 
 
 # Battle nodes name only their kind so the map never reveals the encounter.
