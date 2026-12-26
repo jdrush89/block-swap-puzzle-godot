@@ -409,6 +409,38 @@ func _battle_backdrop() -> void:
 	check(hits.is_empty(), "Board frame, HUD panels and garbage warnings don't overlap: %s" % [hits])
 
 
+func _map_ground() -> void:
+	var Game = load("res://game.gd")
+	# Each region's map stretch uses its own bundled ground texture.
+	var paths := range(Data.REGIONS.size()).map(func(r: int) -> String: return Game.map_background(r))
+	check(paths == ["res://assets/map/forest.png", "res://assets/map/desert.png", "res://assets/map/cave.png", "res://assets/map/volcano.png"], "Forest, Desert, Cave and Volcano map stretches each use their own texture: %s" % [paths])
+	check(paths.all(func(path: String) -> bool: return ResourceLoader.exists(path) and load(path) is Texture2D), "Every map texture is bundled")
+	# Bands line up with the route's region columns and cross-fade over one column at each boundary.
+	var route := Route.new(5, 3)
+	var bad := []
+	for c in Route.COLUMNS - 1:
+		var x: float = Game.node_point(route, c, 0).x
+		var band := floori(c / float(Route.WIDTH))
+		var weights: Dictionary = Game.map_band_weights(x)
+		if weights.get(band, 0.0) < 0.5 or route.order[band] != route.columns[c][0].region:
+			bad.append(c)
+	check(bad.is_empty(), "Each column sits on its region's band: %s" % [bad])
+	var blend := []
+	for i in range(1, 4):
+		var boundary: float = Game.MAP_BAND_X + i * Game.MAP_BAND
+		var mid: Dictionary = Game.map_band_weights(boundary)
+		var before: Dictionary = Game.map_band_weights(boundary - Game.MAP_BLEND * 0.25)
+		var outside: Dictionary = Game.map_band_weights(boundary - Game.MAP_BLEND * 0.6)
+		if not (is_equal_approx(mid.get(i - 1, 0.0), 0.5) and is_equal_approx(mid.get(i, 0.0), 0.5)):
+			blend.append([i, "mid"])
+		if not (is_equal_approx(before.get(i - 1, 0.0), 0.75) and is_equal_approx(before.get(i, 0.0), 0.25)):
+			blend.append([i, "ramp"])
+		if outside.keys() != [i - 1] or Game.map_band_weights(Game.MAP_BAND_X + (i - 0.5) * Game.MAP_BAND).keys() != [i - 1]:
+			blend.append([i, "solid"])
+	check(blend.is_empty() and Game.MAP_BLEND == Game.MAP_BAND / Route.WIDTH, "Regions cross-fade over one column centred on each boundary and stay solid elsewhere: %s" % [blend])
+	check(Game.MAP_WASH[1] >= 0.5 and Game.MAP_WASH[3] >= 0.5, "Bright sand and lava get a strong darkening wash")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2337,6 +2369,7 @@ func _physics() -> void:
 	_chart_items()
 	_crystal_bats()
 	_battle_backdrop()
+	_map_ground()
 	_esc_pause()
 	_reward_repeats()
 	_learn_icons()
