@@ -567,6 +567,58 @@ func _end_wall_pixels() -> void:
 	check(walls[true] != walls[false] and walls[true][6] == Color("#ffd55f") and walls[false][6] == Color("#ff5a6e"), "Victory and Defeat walls keep distinct palettes and accents")
 
 
+func _stat_details() -> void:
+	var Game = load("res://game.gd")
+	# Every stat key on any item is explained, or is a passive marker whose item text covers it.
+	var markers := ["combo_shield", "early_slow", "element_growth", "garbage_hang", "growth", "lucky_seven", "mana_burn", "power_suit", "rainbow", "sacrifice_elements", "sacrifice_strength"]
+	var missing := []
+	var tall := []
+	for id: String in Data.EQUIPMENT:
+		var explained: int = Game.stat_detail_lines(id).size()
+		var keys: Array = Data.EQUIPMENT[id].stats.keys().filter(func(key: String) -> bool: return key not in markers)
+		if explained != keys.size():
+			missing.append(id)
+		if Game.stat_detail_height(id) > Game.VIEW.y - 16:
+			tall.append(id)
+	check(missing.is_empty() and tall.is_empty(), "Every item stat has a details line that fits on screen: %s %s" % [missing, tall])
+	var canvas := Control.new()
+	var art = load("res://art.gd").new(canvas)
+	var wide := []
+	for id: String in Data.EQUIPMENT:
+		for line: Array in Game.stat_detail_lines(id):
+			if art.width_of(line[0], 12, true) > Game.DETAIL_W - 28:
+				wide.append(line[0])
+	canvas.free()
+	check(wide.is_empty(), "Stat detail titles fit the popup: %s" % [wide])
+	# The numbers come from the real formulas: +3 Vitality is the max HP the gear actually adds.
+	var route := Route.new(4, 3)
+	var hero: Dictionary = route.party[0]
+	var before: int = Battle.max_hp_of(hero)
+	Battle.equip(hero, "breastplate-of-vitality")
+	var gained: int = Battle.max_hp_of(hero) - before
+	var vitality: Array = Game.stat_detail_lines("breastplate-of-vitality")
+	check(vitality == [["Vitality: +5 max HP per point", "+3 Vitality → +%d max HP" % gained]] and gained == 15, "Vitality details match the max HP formula: %s" % [vitality])
+	check(Game.stat_detail_lines("alpha-crown").size() == 6 and Game.stat_detail_lines("rusty-sword").is_empty(), "Alpha Crown explains all six stats; a weapon with no stats has none")
+	check("6 damage back" in Game.stat_detail_lines("spiked-helmet")[0][1] or "2 damage back" in Game.stat_detail_lines("spiked-helmet")[0][1], "Spiked Helmet's thorns show doubled")
+	# V toggles the popup off the title screen, and it replaces the comparison for the hovered card.
+	var game = load("res://game.gd").new()
+	made_games.append(game)
+	game.scene = "title"
+	_press(game, KEY_V)
+	check(not game.stat_details and game.title_step == "menu", "V on the title still just opens the menu")
+	game.scene = "victory"
+	game.route = route
+	game.compare_cards = [[Rect2(100, 100, 200, 200), "rabbits-foot"]]
+	game.mouse_point = Vector2(150, 150)
+	_press(game, KEY_V)
+	check(game.stat_details and game.detail_target() == game.compare_cards[0], "V toggles stat details for the hovered reward card")
+	game.mouse_point = Vector2(900, 900)
+	game.card_focus = 0
+	check(game.detail_target() == game.compare_cards[0], "Keyboard card focus also picks the details target")
+	_press(game, KEY_V)
+	check(not game.stat_details, "V again hides the details")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2497,6 +2549,7 @@ func _physics() -> void:
 	_battle_backdrop()
 	_map_ground()
 	_title_screen()
+	_stat_details()
 	_end_wall_pixels()
 	_esc_pause()
 	_reward_repeats()
