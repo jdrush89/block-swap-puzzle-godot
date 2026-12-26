@@ -581,15 +581,12 @@ func _stat_details() -> void:
 		if Game.stat_detail_height(id) > Game.VIEW.y - 16:
 			tall.append(id)
 	check(missing.is_empty() and tall.is_empty(), "Every item stat has a details line that fits on screen: %s %s" % [missing, tall])
-	var canvas := Control.new()
-	var art = load("res://art.gd").new(canvas)
 	var wide := []
 	for id: String in Data.EQUIPMENT:
 		for line: Array in Game.stat_detail_lines(id):
-			if art.width_of(line[0], 12, true) > Game.DETAIL_W - 28:
+			if Game._wrap(line[0], Game.DETAIL_TITLE_CHARS).size() > 1:
 				wide.append(line[0])
-	canvas.free()
-	check(wide.is_empty(), "Stat detail titles fit the popup: %s" % [wide])
+	check(wide.is_empty(), "Stat detail titles stay on one line: %s" % [wide])
 	# The numbers come from the real formulas: +3 Vitality is the max HP the gear actually adds.
 	var route := Route.new(4, 3)
 	var hero: Dictionary = route.party[0]
