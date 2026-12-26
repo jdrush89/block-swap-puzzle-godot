@@ -10,7 +10,6 @@ const AbilityFx = preload("res://ability_fx.gd")
 const EnemyFx = preload("res://enemy_fx.gd")
 const GearIcons = preload("res://gear_icons.gd")
 const PotionIcons = preload("res://potion_icons.gd")
-const Pixelator = preload("res://pixelator.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -101,18 +100,12 @@ var reduce_motion := false
 # Ability targeting: 0 asks for a target with 1-N badges, 1 always hits the first enemy, 2 the lowest HP.
 const TARGET_MODES := ["Choose target", "First enemy", "Lowest HP"]
 var target_mode := 0
-# Battle HUD look: Classic (SNES pixel style, the default) or Modern.
-const HUD_STYLES := ["Classic (SNES)", "Modern"]
-var hud_classic := true
-var pixels: Pixelator
 var targeting := -1
 var settings_path := "user://settings.cfg"
 
 
 func _ready() -> void:
 	art = Art.new(self)
-	pixels = Pixelator.new(VIEW)
-	add_child(pixels)
 	pause_view = Control.new()
 	pause_view.clip_contents = true
 	pause_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -526,10 +519,6 @@ static func gear_button_rect(k: int) -> Rect2:
 	return Rect2(612 - k * 168, 785, 160, 38)
 
 
-static func gear_icon_rect(button: Rect2) -> Rect2:
-	return Rect2(button.position.x + 26, button.position.y + 5, 28, 28)
-
-
 static func potion_button_rect(i: int) -> Rect2:
 	return Rect2(781 + i * 76, 785, 70, 38)
 
@@ -893,7 +882,6 @@ func _draw() -> void:
 	if paused:
 		toolbar.clear()
 		_draw_pause()
-	pixels.flush()
 	if not error_message.is_empty():
 		art.box(Rect2(312, 14, 656, 38), Color("#3d172b"), 8)
 		art.text(error_message, Vector2(640, 39), 15, Art.INK, true)
@@ -1080,9 +1068,6 @@ func _pose(health: int, wounded: bool) -> String:
 
 
 func _bar(rect: Rect2, progress: float, tint: Color) -> void:
-	if art.classic:
-		art.meter(rect, progress, tint)
-		return
 	art.box(rect, Color("#1b1b2c"), 6, Art.BORDER)
 	if progress > 0:
 		var fill := rect.grow(-1)
@@ -1092,20 +1077,6 @@ func _bar(rect: Rect2, progress: float, tint: Color) -> void:
 
 
 func _draw_battle() -> void:
-	art.classic = hud_classic
-	_draw_battle_hud()
-	art.classic = false
-
-
-# Classic HUD icons are drawn through the pixelator (half resolution, upscaled with hard pixels).
-func _icon(rect: Rect2, job: Callable) -> void:
-	if art.classic:
-		pixels.icon(self, rect, job)
-	else:
-		job.call(art.canvas)
-
-
-func _draw_battle_hud() -> void:
 	var hero: Dictionary = battle.party[battle.active]
 	var names := Data.WIZARD_COLORS if battle.active == 0 else Data.WARRIOR_COLORS
 	var glyphs := Data.ELEMENT_GLYPHS if battle.active == 0 else Data.WARRIOR_GLYPHS
@@ -1154,9 +1125,7 @@ func _draw_battle_hud() -> void:
 			_full_meter_glow(rect, charged, duration + slot * 0.21, true)
 		var well := ability_well(rect)
 		art.box(well, Color("#0d0d1a"), 8, Color(tint, 0.35) if ready else Color("#24243a"))
-		var spin: float = duration + slot * 0.37
-		var still := reduce_motion
-		_icon(well.grow(4), func(cv: CanvasItem) -> void: AbilityFx.ready_icon(cv, id, well.get_center(), well.size.x * 0.5, spin, ready, still))
+		AbilityFx.ready_icon(self, id, well.get_center(), well.size.x * 0.5, duration + slot * 0.37, ready, reduce_motion)
 		art.box(Rect2(well.position - Vector2(3, 3), Vector2(17, 17)), Art.PANEL, 5, Art.ACCENT.darkened(0.3) if ready else Art.BORDER)
 		art.text(str(slot + 1), well.position + Vector2(5.5, 10), 11, Art.ACCENT if ready else Art.MUTED, true, true, true)
 		var title := battle.ability_name(id)
@@ -1192,24 +1161,13 @@ func _draw_battle_hud() -> void:
 		var full := value >= cap
 		art.box(resource_row_rect(i), Art.PANEL, 7, Art.COLORS[i].darkened(0.2) if full else Art.BORDER)
 		art.box(Rect2(451, y + 4, 23, 23), Art.COLORS[i].darkened(0.17), 5)
-		var glyph_kind: String = glyphs[i]
-		_icon(Rect2(451, y + 4, 23, 23), func(cv: CanvasItem) -> void:
-			var keep := art.canvas
-			art.canvas = cv
-			art.glyph(glyph_kind, Vector2(462, y + 15.5), 8)
-			art.canvas = keep)
-		if art.classic:
-			art.caps(names[i].to_upper(), Vector2(479, y + 13))
-		else:
-			art.text(names[i], Vector2(479, y + 14), 10, Art.MUTED)
+		art.glyph(glyphs[i], Vector2(462, y + 15.5), 8)
+		art.text(names[i], Vector2(479, y + 14), 10, Art.MUTED)
 		var amount := "%d/%d" % [value, cap]
 		art.text(amount, Vector2(546 - art.width_of(amount, 11, true), y + 14), 11, Art.INK if value > 0 else Art.MUTED, false, true, true)
 		var meter := resource_meter_rect(i)
-		var fill := clampf(float(value) / maxf(1.0, cap), 0.0, 1.0)
-		if art.classic:
-			art.meter(meter, fill, Art.COLORS[i].lightened(0.15 if full else 0.0))
-			continue
 		art.box(meter, Color("#0d0c18"), 3)
+		var fill := clampf(float(value) / maxf(1.0, cap), 0.0, 1.0)
 		if fill > 0.0:
 			art.box(Rect2(meter.position, Vector2(maxf(6.0, meter.size.x * fill), meter.size.y)), Art.COLORS[i].lightened(0.15 if full else 0.0), 3)
 	if battle.party.size() == 2:
@@ -1222,8 +1180,6 @@ func _draw_battle_hud() -> void:
 			label = "%ds" % ceili(battle.switch_cooldown)
 		_button(Rect2(493, 588, 61, 31), label, func() -> void: switch_touch = true, changing)
 		art.text("%d / %d HP" % [ally.hp, ally.max_hp], Vector2(451, 644), 11, Art.MUTED)
-	var hud := art.classic
-	art.classic = false
 	_draw_field(glyphs)
 	var phase: Array = ending_phase()
 	var alive: Array = battle.living() if ending.is_empty() else ending.enemies
@@ -1236,7 +1192,7 @@ func _draw_battle_hud() -> void:
 		var y := rect.position.y - 18
 		var s := rect.size.x
 		var selected := battle.target == i
-		art.fit_text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, enemy_label_room(multiple), Art.INK if selected else Art.MUTED, true, true)
+		art.text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, Art.INK if selected else Art.MUTED, true, true)
 		var pose := _pose(enemy.hp, enemy.hurt > battle.time)
 		if ending.get("result", "") == "victory":
 			pose = beaten_pose(phase)
@@ -1252,13 +1208,12 @@ func _draw_battle_hud() -> void:
 		art.text("%d / %d HP" % [enemy.hp, enemy.max_hp], Vector2(x + s * 0.5, y + s + 51), 11, Art.INK, true, false, true)
 		var charge: float = enemy.charge / enemy.attack[1]
 		_bar(Rect2(x, y + s + 59, s, 8), charge, Color("#ffbd4f"))
-		art.fit_text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, enemy_label_room(multiple), Art.MUTED, true)
+		art.text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, Art.MUTED, true)
 		if ending.is_empty() and enemy.hp > 0:
 			_draw_intent(battle.enemy_intent(enemy), intent_rect(i, alive.size()), multiple)
 		if targeting >= 0 and ending.is_empty():
 			_target_badge(target_badge_rect(i, alive.size()), i + 1)
 		toolbar.append([rect.grow(6), click_enemy.bind(i)])
-	art.classic = false
 	_draw_lasting(alive)
 	for fx: Dictionary in move_effects:
 		EnemyFx.draw_move(self, fx, reduce_motion)
@@ -1266,7 +1221,6 @@ func _draw_battle_hud() -> void:
 		AbilityFx.draw_effect(self, fx, reduce_motion)
 	_draw_weapon_hits()
 	_draw_end_wall(phase)
-	art.classic = hud
 	if battle.message_time > 0.0:
 		art.text(battle.message, Vector2(765, ATTACK_NAME_Y), 17, Art.ACCENT, true, true)
 	elif battle.chain_time > 0 and battle.last_chain > 1:
@@ -1293,31 +1247,15 @@ func _draw_battle_hud() -> void:
 		_button(rect, "" if held else "%s  -" % POTION_KEYS[i], _potion.bind(i), false, usable)
 		if held:
 			art.text(POTION_KEYS[i], Vector2(rect.position.x + 15, rect.get_center().y + 5), 15, Art.INK if usable else Art.MUTED, true, true)
-			var potion_id: String = battle.potions[i]
-			var icon_rect := potion_icon_rect(rect)
-			_icon(icon_rect, func(cv: CanvasItem) -> void: PotionIcons.draw(cv, potion_id, icon_rect, not usable))
+			PotionIcons.draw(art.canvas, battle.potions[i], potion_icon_rect(rect), not usable)
 			if rect.has_point(mouse_point):
 				var potion: Array = Data.POTIONS[battle.potions[i]]
 				art.text("%s: %s" % [potion[0], potion[2]], Vector2(1013, 770), 12, Art.MUTED, true)
 	var actives := battle.gear_actives()
 	for k in actives.size():
 		var wait := battle.gear_wait(k)
-		var gear_id: String = actives[k].id
-		var state := "" if wait == 0.0 else ("used" if wait < 0 else "%ds" % ceili(wait))
-		if not art.classic:
-			_button(gear_button_rect(k), Battle.GEAR_KEYS[k] + "  " + Data.EQUIPMENT[gear_id].active.name + ("" if state.is_empty() else "  " + state), battle.use_gear.bind(k), false, wait == 0.0)
-			continue
-		# Classic: key, the item's pixel icon, then the ability name and its wait.
-		var gear_rect := gear_button_rect(k)
-		var ready := wait == 0.0
-		_button(gear_rect, "", battle.use_gear.bind(k), false, ready)
-		var ink := Art.INK if ready else Art.MUTED
-		art.text(Battle.GEAR_KEYS[k], Vector2(gear_rect.position.x + 15, gear_rect.get_center().y + 5), 15, ink, true, true)
-		var gear_icon := gear_icon_rect(gear_rect)
-		_icon(gear_icon, func(cv: CanvasItem) -> void: GearIcons.draw(cv, gear_id, gear_icon, not ready))
-		art.text(Data.EQUIPMENT[gear_id].active.name, Vector2(gear_icon.end.x + 6, gear_rect.get_center().y + 5), 15, ink)
-		if not state.is_empty():
-			art.text(state, Vector2(gear_rect.end.x - 8 - art.width_of(state, 13), gear_rect.get_center().y + 5), 13, Art.MUTED)
+		var gear_label: String = Battle.GEAR_KEYS[k] + "  " + Data.EQUIPMENT[actives[k].id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
+		_button(gear_button_rect(k), gear_label, battle.use_gear.bind(k), false, wait == 0.0)
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
 
 
@@ -1360,12 +1298,9 @@ func _draw_weapon_meters(hero: Dictionary) -> void:
 				flash = maxf(flash, 1.0 - hit.t / WEAPON_HIT_TIME)
 		art.box(rect, Art.PANEL.lerp(tint, 0.25 * flash), 6, tint.darkened(0.2).lerp(Color.WHITE, 0.5 * flash), 1)
 		var bar := Rect2(rect.position.x + 22, rect.end.y - 6, rect.size.x - 26, 3)
+		art.box(bar, Color("#0d0c18"), 1)
 		var fill := clampf(float(entry.get("meter", 0)) / info[0], 0.0, 1.0)
-		if art.classic:
-			art.meter(Rect2(bar.position - Vector2(0, 1), bar.size + Vector2(0, 2)), fill, tint.lightened(0.2))
-		else:
-			art.box(bar, Color("#0d0c18"), 1)
-		if fill > 0.0 and not art.classic:
+		if fill > 0.0:
 			art.box(Rect2(bar.position, Vector2(maxf(2.0, bar.size.x * fill), bar.size.y)), tint.lightened(0.2), 1)
 		GearIcons.draw(art.canvas, entry.id, Rect2(rect.position + Vector2(3, 3), Vector2(16, 16)))
 		var count := "%d/%d" % [entry.get("meter", 0), info[0]]
@@ -1536,14 +1471,12 @@ func load_settings() -> void:
 		return
 	reduce_motion = bool(config.get_value("settings", "reduce_motion", reduce_motion))
 	target_mode = clampi(int(config.get_value("settings", "targeting", target_mode)), 0, TARGET_MODES.size() - 1)
-	hud_classic = bool(config.get_value("settings", "hud_classic", hud_classic))
 
 
 func save_settings() -> void:
 	var config := ConfigFile.new()
 	config.set_value("settings", "reduce_motion", reduce_motion)
 	config.set_value("settings", "targeting", target_mode)
-	config.set_value("settings", "hud_classic", hud_classic)
 	config.save(settings_path)
 
 
@@ -1559,11 +1492,6 @@ static func enemy_rect(i: int, count: int) -> Rect2:
 static func enemy_slot_rect(i: int, count: int) -> Rect2:
 	var rect := enemy_rect(i, count)
 	return Rect2(rect.position.x, rect.position.y - 26, rect.size.x, rect.size.y + 95)
-
-
-# Width an enemy's name or move name may use: in the 3-across layout, its 94px column less a gap.
-static func enemy_label_room(multiple: bool) -> float:
-	return 90.0 if multiple else 250.0
 
 
 static func intent_rect(i: int, count: int) -> Rect2:
@@ -1780,7 +1708,6 @@ func _draw_field(glyphs: Array) -> void:
 	if ending.is_empty() and battle.chomp_rows() > 0:
 		_draw_chomp_zone(chomp_zone_rect(battle.board.rise, battle.chomp_rows()), battle.board.top_occupied(battle.chomp_rows()))
 	draw_set_transform(render_origin, 0, Vector2.ONE * render_scale)
-	art.classic = hud_classic and scene == "battle"
 	_draw_incoming()
 
 
@@ -2948,15 +2875,6 @@ func _control_blocks() -> Array:
 			var chosen := target_mode == m
 			_ui_button(Rect2(r.position.x + 14 + m * (w + 6), r.position.y + 40, w, 30), TARGET_MODES[m], func() -> void:
 				target_mode = m
-				save_settings(), UI_BLUE if chosen else UI_SECOND)])
-	blocks.append([84, func(r: Rect2) -> void:
-		art.box(Rect2(r.position, r.size - Vector2(0, 4)), UI_SECOND.darkened(0.15), 9)
-		art.text("HUD style", r.position + Vector2(14, 26), 13, Art.INK, false, true)
-		var w := (r.size.x - 28 - 6) / HUD_STYLES.size()
-		for m in HUD_STYLES.size():
-			var chosen := hud_classic == (m == 0)
-			_ui_button(Rect2(r.position.x + 14 + m * (w + 6), r.position.y + 40, w, 30), HUD_STYLES[m], func() -> void:
-				hud_classic = m == 0
 				save_settings(), UI_BLUE if chosen else UI_SECOND)])
 	return blocks
 
