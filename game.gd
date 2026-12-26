@@ -14,9 +14,11 @@ const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
 const FIELD := Rect2(574, 146, 380, 520)
-# Battle backdrop per region (Forest, Desert, Cave, Volcano). For now every biome uses the forest art.
+# Battle backdrop per region (Forest, Desert, Cave, Volcano).
 const FOREST_BACKGROUND := "res://assets/backgrounds/forest.png"
-const BATTLE_BACKGROUNDS := [FOREST_BACKGROUND, FOREST_BACKGROUND, FOREST_BACKGROUND, FOREST_BACKGROUND]
+const BATTLE_BACKGROUNDS := [FOREST_BACKGROUND, "res://assets/backgrounds/desert.png", "res://assets/backgrounds/cave.png", "res://assets/backgrounds/volcano.png"]
+# Dark wash over each backdrop so the HUD reads: the bright desert needs much more than the night scenes.
+const BACKGROUND_WASH := [0.28, 0.5, 0.22, 0.34]
 # Thick wooden frame around the board so it stands out from the busy art.
 const BOARD_FRAME := 14.0
 # Dark panels behind each HUD group keep text legible over the backdrop.
@@ -864,6 +866,10 @@ static func enemy_region(id: String) -> int:
 	return 0
 
 
+static func background_wash(region: int) -> float:
+	return BACKGROUND_WASH[clampi(region, 0, BACKGROUND_WASH.size() - 1)]
+
+
 static func battle_background(region: int) -> String:
 	return BATTLE_BACKGROUNDS[clampi(region, 0, BATTLE_BACKGROUNDS.size() - 1)]
 
@@ -886,7 +892,7 @@ func _battle_background() -> void:
 	var scale := maxf(screen.size.x / image.x, screen.size.y / image.y)
 	var shown := image * scale
 	draw_texture_rect(texture, Rect2(screen.get_center() - shown * 0.5, shown), false)
-	draw_rect(screen, Color(0.02, 0.01, 0.05, 0.28))
+	draw_rect(screen, Color(0.02, 0.01, 0.05, background_wash(battle_region)))
 
 
 # Dark translucent panels sit behind each HUD group, sized to its contents so the backdrop shows
