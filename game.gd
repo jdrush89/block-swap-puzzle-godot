@@ -10,6 +10,7 @@ const AbilityFx = preload("res://ability_fx.gd")
 const EnemyFx = preload("res://enemy_fx.gd")
 const GearIcons = preload("res://gear_icons.gd")
 const PotionIcons = preload("res://potion_icons.gd")
+const BossEmblems = preload("res://boss_emblems.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -1289,7 +1290,9 @@ static func node_point(map: RefCounted, c: int, index: int) -> Vector2:
 
 
 static func node_radius(n: Dictionary) -> float:
-	return 29.0 * {"Elite": 1.15, "Boss": 1.35}.get(n.kind, 1.0)
+	if n.kind == "Boss":
+		return BossEmblems.SIZE.x * BossEmblems.PIXEL * 0.5 - 6.0
+	return 29.0 * {"Elite": 1.15}.get(n.kind, 1.0)
 
 
 # Places every node's label (unpanned) below its node when there is room, otherwise above, right
@@ -1426,6 +1429,43 @@ func _map_bands(screen: Rect2) -> Array:
 	return bands
 
 
+# The boss node is drawn as its boss's emblem (see boss_emblems.gd), centred on the node point.
+static func boss_emblem_rect(p: Vector2) -> Rect2:
+	var size := Vector2(BossEmblems.SIZE * BossEmblems.PIXEL)
+	return Rect2(p - size * 0.5, size)
+
+
+# Where a click or hover selects a map node: the whole emblem face for the boss.
+static func node_hit_rect(n: Dictionary, p: Vector2) -> Rect2:
+	if n.kind == "Boss":
+		return boss_emblem_rect(p).grow(-14)
+	return Rect2(p - Vector2(35, 35), Vector2(70, 70))
+
+
+func _boss_emblem(boss: String, region: int) -> CanvasTexture:
+	var key := "boss-emblem-%s-%d" % [boss, region]
+	if not backdrops.has(key):
+		var texture := CanvasTexture.new()
+		texture.diffuse_texture = ImageTexture.create_from_image(BossEmblems.image(boss, Art.REGION_LIGHT[region]))
+		texture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		backdrops[key] = texture
+	return backdrops[key]
+
+
+# A reachable boss glows in its region colour behind the emblem; otherwise a faint wash keeps the
+# ink readable on bright ground.
+func _draw_boss_node(n: Dictionary, p: Vector2, open: bool, visited: bool) -> void:
+	var tint: Color = Art.REGION_LIGHT[n.region]
+	var rect := boss_emblem_rect(p)
+	var pulse := 1.0 if reduce_motion or not open else 0.75 + 0.25 * sin(duration * TAU * 0.8)
+	for ring in 6:
+		var alpha := (0.07 if open else 0.035) * pulse
+		draw_circle(p, rect.size.x * (0.3 + ring * 0.05), Color(tint if open or visited else Color(0.9, 0.85, 0.8), alpha), true, -1, true)
+	if open or visited:
+		draw_arc(p, rect.size.x * 0.52, 0, TAU, 64, Color(tint, 0.75 * pulse), 3.0, true)
+	draw_texture_rect(_boss_emblem(n.enemy, n.region), rect, false, Color(1, 1, 1, 1.0 if open or visited else 0.9))
+
+
 func _draw_map() -> void:
 	var screen := _screen_rect()
 	_draw_map_ground(screen)
@@ -1441,6 +1481,9 @@ func _draw_map() -> void:
 				continue
 			for j: int in route.columns[c][index].links:
 				var b := _node_point(c + 1, j)
+				# Paths run into the boss emblem's edge rather than across its face.
+				if c + 1 == Route.COLUMNS - 1:
+					b.x -= boss_emblem_rect(b).size.x * 0.36
 				var points := PackedVector2Array()
 				for k in 21:
 					points.append(a.bezier_interpolate(a + Vector2(82, 0), b - Vector2(82, 0), b, k / 20.0))
@@ -1449,7 +1492,7 @@ func _draw_map() -> void:
 	for c in Route.COLUMNS:
 		for index in route.columns[c].size():
 			var p := _node_point(c, index)
-			if p.x < screen.position.x - 35 or p.x > screen.end.x + 35:
+			if p.x < screen.position.x - 95 or p.x > screen.end.x + 95:
 				continue
 			var n: Dictionary = route.columns[c][index]
 			var open: bool = c == route.column and index in available
@@ -1458,6 +1501,14 @@ func _draw_map() -> void:
 			if n.kind not in ["Fight", "Elite", "Boss"]:
 				tint = Color("#a994ff") if n.kind != "Event" else Color("#51d6dd")
 			var scale: float = {"Elite": 1.15, "Boss": 1.35}.get(n.kind, 1.0)
+			var hit := node_hit_rect(n, p)
+			if n.kind == "Boss":
+				_draw_boss_node(n, p, open, visited)
+				if open or hit.has_point(mouse_point):
+					shown.append([label_layout[Vector2i(c, index)], _node_label(n)])
+				if open:
+					toolbar.append([hit, _select_node.bind(index)])
+				continue
 			if open:
 				for i in 5:
 					draw_circle(p, (32 + i * 2.0) * scale, Color(tint, 0.035), true, -1, true)
@@ -1465,10 +1516,10 @@ func _draw_map() -> void:
 			draw_circle(p, 29 * scale, tint if open or visited else Color("#7a6676"), true, -1, true)
 			draw_circle(p, 26 * scale, tint.darkened(0.65 if open else 0.77), true, -1, true)
 			art.glyph(SERVICES[n.kind] if n.kind != "Boss" else "!", p, 16 * scale, Art.INK if open else Art.MUTED)
-			if open or Rect2(p - Vector2(35, 35), Vector2(70, 70)).has_point(mouse_point):
+			if open or hit.has_point(mouse_point):
 				shown.append([label_layout[Vector2i(c, index)], _node_label(n)])
 			if open:
-				toolbar.append([Rect2(p - Vector2(35, 35), Vector2(70, 70)), _select_node.bind(index)])
+				toolbar.append([hit, _select_node.bind(index)])
 	# Labels last, so no node or link is ever drawn over them.
 	for label: Array in shown:
 		var rect: Rect2 = label[0]
