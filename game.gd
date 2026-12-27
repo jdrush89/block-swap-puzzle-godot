@@ -255,25 +255,45 @@ func _select_node(index: int) -> void:
 		return
 	lane = index
 	node = route.columns[route.column][index]
+	if node.kind == "Fight" and route.flags.get("plant", false) and plant_ambush(route, index):
+		# The fed Carnivorous Plant has grown, and it remembers the party.
+		route.flags.erase("plant")
+		node.pack = ["carnivorous_plant"]
+		node.enemy = "carnivorous_plant"
+		node.plant = true
 	if node.kind in ["Fight", "Elite", "Boss"]:
 		_start_battle(node.enemy)
 	else:
 		_open_service()
 
 
+static func plant_ambush(map: RefCounted, index: int) -> bool:
+	var roll := RandomNumberGenerator.new()
+	roll.seed = hash([map.seed_value, map.column, index, "plant"])
+	return roll.randf() < Data.PLANT_AMBUSH
+
+
 func _start_battle(id: String, preview_seed := -1) -> void:
 	var pack := Data.encounter(id)
 	if not practice:
-		pack = node.pack
+		pack = node.pack.duplicate()
+		# Event effects can bring an extra foe (the taunted Bomb) into the next fight.
+		for effect: Dictionary in route.events:
+			if effect.type == "extra_enemy" and pack.size() < Data.MAX_ENEMIES:
+				pack.append(effect.id)
 	var scale := 1.0
 	if not practice and (node.kind == "Elite" or node.get("elite", false)):
 		scale = [0.5, 0.75, 1.0, 1.0][floori(route.column / 6.0)]
+	if not practice and node.get("plant", false):
+		scale = Data.PLANT_SCALE
 	var seed_number: int = hash([route.seed_value, route.column, lane, route.attempts]) if preview_seed < 0 else preview_seed
 	retry_party = route.party.duplicate(true)
 	retry_potions = route.potions.duplicate()
 	var options := {"potions": route.potions, "shrine": route.shrine_bonus(), "events": route.events}
 	battle = Battle.new(pack, route.party, difficulty, seed_number, scale, options)
 	battle_region = enemy_region(id) if practice or not node.has("region") else int(node.region)
+	if not practice and node.get("plant", false):
+		battle._tell("The plant has grown, and it remembers you!")
 	if practice:
 		battle.active = 1 if practice_warrior else 0
 	_enter_battle()
@@ -609,7 +629,9 @@ func _finish_battle() -> void:
 		steps.append({"kind": "level", "hero": level.hero, "level": level.level})
 		if level.level % 3 == 0:
 			steps.append({"kind": "learn", "hero": level.hero})
-	for i in 1 + battle.chests:
+	var bonus_loot := 1 if node.get("event_reward", "") == "loot" else 0
+	node.erase("event_reward")
+	for i in 1 + battle.chests + bonus_loot:
 		var picks := route.roll_equipment(roundi(battle.difficulty_total))
 		if not picks.is_empty():
 			steps.append({"kind": "loot", "items": picks})
@@ -765,7 +787,10 @@ func _open_service() -> void:
 		"Shrine":
 			service.type = route.roll_shrine()
 		"Event":
-			service.event = route.event_for(node.region)
+			service.event = route.event_for(node.region, lane)
+			service.done = service.event.get("shop", false)
+			service.bought = []
+			service.give = []
 	scene = "service"
 
 
@@ -875,15 +900,218 @@ func _blessing() -> void:
 
 func _event_choice(choice: int) -> void:
 	var option: Dictionary = service.event.choices[choice]
-	route.choose_event(service.event, choice)
-	service.done = true
-	service.text = option.text
-	# Some events lead into a fight (the Carnivorous Plant elite); winning it moves on along the route.
-	if option.has("fight"):
-		node.pack = [option.fight]
-		node.enemy = option.fight
-		node.elite = true
-		_start_battle(option.fight)
+	if not event_choice_open(choice):
+		return
+	match option.get("cost", ""):
+		"potion":
+			if route.potions.size() > 1:
+				service.pick = {"kind": "potion", "choice": choice}
+				return
+			_resolve_event(choice, 0)
+		"weapon":
+			var weapons := route.weapon_choices()
+			if weapons.size() > 1:
+				service.pick = {"kind": "weapon", "choice": choice}
+				return
+			_resolve_event(choice, [weapons[0][0], weapons[0][1]])
+		_:
+			_resolve_event(choice, null)
+
+
+func _resolve_event(choice: int, paid: Variant) -> void:
+	var event: Dictionary = service.event
+	service.erase("pick")
+	var out := route.resolve_event(event, choice, paid, lane)
+	if out.is_empty():
+		return
+	if event.get("shop", false):
+		service.bought.append(choice)
+		service.text = out.text
+	else:
+		service.outcome = out
+		service.text = ""
+		service.done = not out.has("fight") and not out.get("backtrack", false)
+	for id: String in out.items:
+		if id != "":
+			service.give.append(id)
+	_give_next()
+
+
+# Event items go straight to the one hero who can use them, or ask who takes them.
+func _give_next() -> void:
+	while not service.give.is_empty():
+		var id: String = service.give[0]
+		var heroes := _eligible(id)
+		if heroes.size() > 1:
+			return
+		service.give.pop_front()
+		if heroes.size() == 1:
+			route.give(heroes[0], id)
+
+
+func _event_assign(hero_index: int) -> void:
+	if service.get("give", []).is_empty():
+		return
+	route.give(hero_index, service.give.pop_front())
+	_give_next()
+
+
+func _event_fight() -> void:
+	var out: Dictionary = service.outcome
+	node.pack = out.fight.duplicate()
+	node.enemy = out.fight[0]
+	node.elite = Data.ELITES.any(func(list: Array) -> bool: return list.has(out.fight[0]))
+	node.event_reward = out.get("reward", "")
+	_start_battle(out.fight[0])
+
+
+# Whether a choice can be taken now, and if not, why.
+func event_choice_block(choice: int) -> String:
+	var event: Dictionary = service.event
+	var option: Dictionary = event.choices[choice]
+	if event.get("shop", false):
+		if service.bought.has(choice):
+			return "Sold"
+		if route.gold < option.get("price", 0):
+			return "Not enough gold"
+		if option.has("potion") and route.potions.size() >= Data.MAX_POTIONS:
+			return "Potion belt full"
+		return ""
+	match option.get("cost", ""):
+		"potion":
+			return "" if route.can_pay("potion") else "No potions"
+		"weapon":
+			return "" if route.can_pay("weapon") else "No weapon"
+	return ""
+
+
+func event_choice_open(choice: int) -> bool:
+	return event_choice_block(choice) == "" and not service.has("outcome") and service.get("give", []).is_empty()
+
+
+# The event can be left: its outcome is settled, nothing is waiting to be handed out or fought.
+func event_settled() -> bool:
+	return service.get("done", false) and service.get("give", []).is_empty() and not service.has("pick")
+
+
+# The buttons on the event panel, top to bottom: [rect, label, action, strong, enabled, note].
+const EVENT_PANEL := Rect2(220, 236, 840, 400)
+
+
+func event_buttons() -> Array:
+	var event: Dictionary = service.event
+	var top := event_body_top()
+	var list := []
+	if service.has("pick"):
+		var pick: Dictionary = service.pick
+		var entries := []
+		if pick.kind == "potion":
+			for slot in route.potions.size():
+				entries.append(["      " + Data.POTIONS[route.potions[slot]][0], _resolve_event.bind(pick.choice, slot)])
+		else:
+			for weapon: Array in route.weapon_choices():
+				entries.append(["      %s's %s" % [_hero_name(weapon[0]), Data.EQUIPMENT[weapon[2]].name], _resolve_event.bind(pick.choice, [weapon[0], weapon[1]])])
+		entries.append(["Back", func() -> void: service.erase("pick")])
+		for k in entries.size():
+			list.append([Rect2(440, top + 30 + k * 50, 400, 42), entries[k][0], entries[k][1], k == 0, true, ""])
+		return list
+	if not service.get("give", []).is_empty():
+		for k in route.party.size():
+			list.append([Rect2(440, top + 30 + k * 50, 400, 42), "Give it to the %s" % _hero_name(k), _event_assign.bind(k), k == 0, true, ""])
+		return list
+	if service.has("outcome"):
+		var out: Dictionary = service.outcome
+		var y := top + 26.0 * event_outcome_lines().size() + (34.0 if out.has("save") else 8.0) + 16.0
+		if out.has("fight"):
+			list.append([Rect2(490, y, 300, 44), "Fight!", _event_fight, true, true, ""])
+		elif out.get("backtrack", false):
+			list.append([Rect2(490, y, 300, 44), "Go back to the fork", _open_map, true, true, ""])
+		return list
+	for i in event.choices.size():
+		var option: Dictionary = event.choices[i]
+		var block := event_choice_block(i)
+		var label: String = option.label
+		if event.get("shop", false):
+			label = "%s  /  %d G" % [option.label, option.price]
+		list.append([Rect2(330, top + i * 74, 620, 42), label, _event_choice.bind(i), i == 0 and block == "", block == "", option.text if block == "" else "%s  (%s)" % [option.text, block]])
+	return list
+
+
+func event_body_top() -> float:
+	return EVENT_PANEL.position.y + 84.0 + 22.0 * art.wrap(service.event.text, EVENT_PANEL.size.x - 80, 17).size()
+
+
+func event_outcome_lines() -> Array:
+	return art.wrap(service.outcome.text, EVENT_PANEL.size.x - 80, 17)
+
+
+func _draw_event() -> void:
+	var event: Dictionary = service.event
+	var panel := EVENT_PANEL
+	var teal := Color("#51d6dd")
+	art.box(panel, Color(0.03, 0.025, 0.07, 0.88), 16, Color(teal, 0.55), 1)
+	art.text(event.name, Vector2(640, panel.position.y + 44), 28, teal, true, true)
+	var lines := art.wrap(event.text, panel.size.x - 80, 17)
+	for k in lines.size():
+		art.text(lines[k], Vector2(640, panel.position.y + 78 + k * 22), 17, Art.INK, true)
+	var top := event_body_top()
+	if service.has("pick"):
+		art.text("Which potion will you give?" if service.pick.kind == "potion" else "Which weapon will you give?", Vector2(640, top + 12), 17, Color("#ffc65b"), true, true)
+	elif not service.give.is_empty():
+		var id: String = service.give[0]
+		art.text("Who takes the %s?" % Data.EQUIPMENT[id].name, Vector2(640, top + 12), 17, Color("#ffc65b"), true, true)
+	elif service.has("outcome"):
+		var out: Dictionary = service.outcome
+		var outcome := event_outcome_lines()
+		for k in outcome.size():
+			art.text(outcome[k], Vector2(640, top + 8 + k * 26), 17, Color("#ffc65b"), true, true)
+		if out.has("save"):
+			var save: Dictionary = out.save
+			var line := "d20 rolled %d  +  %d (half %s %d)  =  %d   vs   %d:  %s" % [save.roll, save.bonus, Data.STAT_NAMES[save.stat], save.score, save.total, save.dc, "Success!" if save.pass else "Failure"]
+			art.text(line, Vector2(640, top + 8 + outcome.size() * 26 + 8), 15, Color("#4ade80") if save.pass else Color("#fc6681"), true, true)
+	var buttons := event_buttons()
+	for k in buttons.size():
+		var entry: Array = buttons[k]
+		var rect: Rect2 = entry[0]
+		_button(rect, entry[1], entry[2], entry[3], entry[4], k == event_focus)
+		if service.has("pick") and k < buttons.size() - 1:
+			var icon := Rect2(rect.position + Vector2(8, 5), Vector2(32, 32))
+			if service.pick.kind == "potion":
+				PotionIcons.draw(art.canvas, route.potions[k], icon)
+			else:
+				GearIcons.draw(art.canvas, route.weapon_choices()[k][2], icon)
+		if entry[5] != "":
+			art.text(entry[5], Vector2(640, rect.end.y + 17), 13, Art.MUTED if entry[4] else Color("#fc6681", 0.8), true)
+	if not buttons.is_empty() and not service.has("outcome") or service.has("pick") or not service.give.is_empty():
+		art.text("1-%d choose" % buttons.size(), Vector2(640, panel.end.y - 12), 11, Art.MUTED, true)
+
+
+var event_focus := -1
+
+
+# Number keys pick an event button; Enter takes the focused (or only) one.
+func _event_key(key: int) -> bool:
+	var buttons := event_buttons()
+	var index := -1
+	if key >= KEY_1 and key <= KEY_9:
+		index = key - KEY_1
+	elif key in [KEY_UP, KEY_W, KEY_DOWN, KEY_S] and not buttons.is_empty():
+		var step := -1 if key in [KEY_UP, KEY_W] else 1
+		event_focus = posmod(event_focus + step, buttons.size()) if event_focus >= 0 else (0 if step > 0 else buttons.size() - 1)
+		return true
+	elif key in [KEY_ENTER, KEY_SPACE]:
+		if event_focus >= 0 and event_focus < buttons.size():
+			index = event_focus
+		elif buttons.size() == 1:
+			index = 0
+		elif event_settled():
+			_advance_route()
+			return true
+	if index < 0 or index >= buttons.size() or not buttons[index][4]:
+		return false
+	event_focus = -1
+	buttons[index][2].call()
+	return true
 
 
 func _recruit() -> void:
@@ -991,6 +1219,8 @@ func _key(event: InputEventKey) -> void:
 		return
 	if scene == "service" and node.get("kind", "") == "Shop" and not event.echo:
 		_shop_key(key)
+		return
+	if scene == "service" and node.get("kind", "") == "Event" and not event.echo and not paused and _event_key(key):
 		return
 	if scene in ["service", "victory"] and not event.echo and _card_key(key):
 		return
@@ -1756,6 +1986,19 @@ func _draw_biome_plate(rect: Rect2, region: int) -> void:
 	art.text(title, base, 26, f.call(Color("#fff3cf")), true, true)
 
 
+const COMPASS_BUTTON := Rect2(964, 785, 168, 38)
+
+
+# The Compass lets the next move ignore paths; raising it opens every node in the next column.
+func _toggle_compass() -> void:
+	if route.has_compass():
+		if route.flags.get("compass", false):
+			route.flags.erase("compass")
+		else:
+			route.flags.compass = true
+		map_focus = -1
+
+
 func _draw_map() -> void:
 	var screen := _screen_rect()
 	_draw_map_ground(screen)
@@ -1829,6 +2072,15 @@ func _draw_map() -> void:
 		art.text(label[1], Vector2(rect.get_center().x, rect.end.y - 5), 14, Art.INK, true, true)
 	art.box(Rect2(24, 21, 95, 31), Art.PANEL, 15, Art.BORDER)
 	art.text("%d G" % route.gold, Vector2(71, 42), 15, Color("#ffc65b"), true, true)
+	if route.tongues > 0:
+		var tongue_text := "%d Monster Tongue%s" % [route.tongues, "" if route.tongues == 1 else "s"]
+		art.box(Rect2(24, 58, art.width_of(tongue_text, 13) + 24, 26), Art.PANEL, 13, Art.BORDER)
+		art.text(tongue_text, Vector2(36, 76), 13, Color("#f0a0c0"))
+	if route.has_compass() and route.column < Route.COLUMNS - 1:
+		var raised: bool = route.flags.get("compass", false)
+		_button(COMPASS_BUTTON, "Put Compass away" if raised else "Use Compass", _toggle_compass, raised)
+		if raised:
+			art.text("Compass: any node in the next column", Vector2(COMPASS_BUTTON.get_center().x, COMPASS_BUTTON.position.y - 10), 13, Color("#ffd55f"), true, true)
 	var route_text := "ROUTE  %02d / %02d       Drag or ← → to explore   ↑ ↓ to choose" % [route.column + 1, Route.COLUMNS]
 	art.box(Rect2(14, 795, art.width_of(route_text, 15) + 24, 33), Color(Art.PANEL, 0.88), 9)
 	art.text(route_text, Vector2(26, 818), 15, Art.INK)
@@ -3059,6 +3311,10 @@ static func stat_detail_lines(id: String) -> Array:
 				lines.append(["Experience bonus", "+%d%% experience from fights" % n])
 			"fight_gold":
 				lines.append(["Gold bonus", "+%d gold from each fight" % n])
+			"gold_find":
+				lines.append(["Gold find", "+%d%% gold from each fight" % n])
+			"burn_slow":
+				lines.append(["Firewalking", "Burning hurts you only every %d seconds instead of every 3" % (n * 3)])
 			"heal_after_fight":
 				lines.append(["Recovery", "Heal %d HP after each fight" % n])
 	return lines
@@ -3802,7 +4058,7 @@ func _draw_service() -> void:
 		cx = SHRINE_CX
 		art.box(SHRINE_PLATE, Color(0.03, 0.025, 0.07, 0.8), 16, Color(0.62, 0.55, 0.9, 0.4), 1)
 	art.text(node.kind, Vector2(cx, 150), 46, Art.ACCENT, true, true)
-	var header := "%d Gold   /   Potions: %s" % [route.gold, "" if not route.potions.is_empty() else "none"]
+	var header := "%d Gold%s   /   Potions: %s" % [route.gold, "   /   %d Monster Tongue%s" % [route.tongues, "" if route.tongues == 1 else "s"] if route.tongues > 0 else "", "" if not route.potions.is_empty() else "none"]
 	var header_w := art.width_of(header, 16) + route.potions.size() * 30.0
 	art.text(header, Vector2(cx - header_w * 0.5, 190), 16, Art.MUTED)
 	for k in route.potions.size():
@@ -3841,7 +4097,8 @@ func _draw_service() -> void:
 					var rect: Rect2 = entry[0]
 					var id: String = entry[3]
 					var cost: int = Data.FORGE_COSTS[Data.EQUIPMENT[id].rarity]
-					_button(rect, "      %s  /  %d G" % [Data.EQUIPMENT[id].name, cost], _forge.bind(entry[1], entry[2]), false, route.gold >= cost)
+					var price := "1 Tongue" if route.tongues > 0 else "%d G" % cost
+					_button(rect, "      %s  /  %s" % [Data.EQUIPMENT[id].name, price], _forge.bind(entry[1], entry[2]), false, route.gold >= cost or route.tongues > 0)
 					GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(5, 4), Vector2.ONE * (rect.size.y - 8)), route.gold < cost)
 					if entry[2] is String:
 						art.text("worn", Vector2(rect.end.x - 12 - art.width_of("worn", 11), rect.position.y + 23), 11, Art.MUTED)
@@ -3851,15 +4108,8 @@ func _draw_service() -> void:
 			art.text(shrine[1], Vector2(cx, 340), 18, Art.INK, true)
 			_center_button(380, "Receive the blessing", _blessing, true, true, cx)
 		"Event":
-			var event: Dictionary = service.event
-			art.text(event.name, Vector2(640, 280), 28, Color("#51d6dd"), true, true)
-			art.text(event.text, Vector2(640, 318), 17, Art.INK, true)
-			if not service.done:
-				for i in event.choices.size():
-					var choice: Dictionary = event.choices[i]
-					_center_button(350 + i * 90, choice.label, _event_choice.bind(i), i == 0)
-					art.text(choice.text, Vector2(640, 412 + i * 90), 13, Art.MUTED, true)
-	var blocked: bool = (node.kind == "Event" and not service.done) or service.has("result") or service.has("assign")
+			_draw_event()
+	var blocked: bool = (node.kind == "Event" and not event_settled()) or service.has("result") or service.has("assign")
 	_center_button(650, "Leave" if node.kind in ["Bonfire", "Shrine", "Ally"] else "Continue route", _advance_route, false, not blocked, cx)
 
 
@@ -4384,7 +4634,7 @@ func _stat_blocks(hero_index: int) -> Array:
 	for entry: Dictionary in route.shrines:
 		blocks.append(_note("%s  ·  %d fights left" % [Data.SHRINES[entry.type][0], entry.fights], Color("#fbbf24")))
 	for entry: Dictionary in route.events:
-		blocks.append(_note("Event: %s  ·  %d fight left" % ["25% less damage" if entry.type == "damage_reduction" else "-%d speed" % entry.value, entry.fights], Color("#fc6681")))
+		blocks.append(_note("Event: %s  ·  %d fight left" % [Data.event_effect_text(entry), entry.fights], Color("#fc6681")))
 	return blocks
 
 

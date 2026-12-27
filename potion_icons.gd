@@ -10,6 +10,7 @@ const KINDS := {
 	"mana": ["#3d7bff", "sparkle"],
 	"time": ["#e8b54a", "hourglass"],
 	"armor": ["#9aa7bd", "shield"],
+	"shrink": ["#9a5ad8", "shrink"],
 }
 # Bottle per rarity: common round flask, greater cone flask, rare tall vial, heroic crowned flask.
 const SHAPES := {"common": "round", "uncommon": "cone", "rare": "vial", "heroic": "crowned"}
@@ -26,6 +27,8 @@ static func kind(id: String) -> String:
 		return "mana"
 	if effect.has("slow"):
 		return "time"
+	if effect.has("shrink"):
+		return "shrink"
 	return "armor"
 
 
@@ -119,6 +122,9 @@ static func _emblem(cv: CanvasItem, emblem: String, o: Vector2, u: float, c: Vec
 			_poly(cv, o, u, [c + Vector2(0, 0), c + Vector2(9, 11), c + Vector2(-9, 11)], color)
 		"shield":
 			_poly(cv, o, u, [c + Vector2(-10, -11), c + Vector2(10, -11), c + Vector2(10, 0), c + Vector2(0, 12), c + Vector2(-10, 0)], color)
+		"shrink":
+			for side: float in [-1.0, 1.0]:
+				_poly(cv, o, u, [c + Vector2(side * 12, -7), c + Vector2(side * 3, 0), c + Vector2(side * 12, 7)], color)
 
 
 static func _poly(cv: CanvasItem, o: Vector2, u: float, points: Array, color: Color) -> void:

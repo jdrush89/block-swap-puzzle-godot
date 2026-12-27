@@ -38,6 +38,11 @@ var pending: Dictionary = {}
 var attempts := 0
 var rng := RandomNumberGenerator.new()
 var encounters_used := {}
+var seen_events: Array = [] # events met this run; the pool doesn't repeat them
+var path: Array = [] # the lane taken at each finished column
+var blocked: Dictionary = {} # {column, lane}: the node a backtrack ruled out
+var flags: Dictionary = {} # run-long event state (the fed plant, a raised compass, each node's event)
+var tongues := 0 # Monster Tongues: the Blacksmith takes one in place of gold
 # First column of the guaranteed 3-column locked stretch.
 var locked_from := -1
 
@@ -255,15 +260,90 @@ static func pack_weight(pack: Array) -> float:
 func available() -> Array:
 	if column >= COLUMNS:
 		return []
-	if column == 0:
-		return range(columns[0].size())
-	return columns[column - 1][lane].links
+	var options: Array = range(columns[column].size()) if column == 0 or flags.get("compass", false) else columns[column - 1][lane].links.duplicate()
+	if blocked.get("column", -1) == column:
+		options.erase(blocked.lane)
+	return options
 
 
 func finish(index: int) -> void:
+	if flags.get("compass", false):
+		flags.erase("compass")
+		_spend_compass()
+	path.resize(mini(path.size(), column))
+	while path.size() < column:
+		path.append(-1)
+	path.append(index)
+	if blocked.get("column", -1) == column:
+		blocked = {}
 	lane = index
 	column += 1
 	attempts = 0
+
+
+# Lanes open at column c on the way the party came (with a backtrack's ruled-out node removed).
+func _options_at(c: int) -> Array:
+	var from := -1
+	if c > 0:
+		from = lane if c == column else (path[c - 1] if c - 1 < path.size() else -1)
+		if from < 0:
+			return []
+	var options: Array = range(columns[0].size()) if c == 0 else columns[c - 1][from].links.duplicate()
+	if blocked.get("column", -1) == c:
+		options.erase(blocked.lane)
+	return options
+
+
+# The most recent column (the current one included) where the path forked, or -1.
+func last_branch() -> int:
+	for c in range(mini(column, COLUMNS - 1), -1, -1):
+		var options := _options_at(c)
+		if options.is_empty():
+			return -1 # the way here isn't known (a run saved before paths were kept)
+		if options.size() > 1:
+			return c
+	return -1
+
+
+func can_pay(cost: String) -> bool:
+	match cost:
+		"potion":
+			return not potions.is_empty()
+		"weapon":
+			return not weapon_choices().is_empty()
+	return true
+
+
+# The Carnivorous Plant sends the party back to its last fork: that column's choice is reopened with
+# the node they took (or the plant's own node, when the fork is right here) ruled out.
+func backtrack(event_lane: int) -> bool:
+	var c := last_branch()
+	if c < 0:
+		return false
+	var taken: int = event_lane if c == column else path[c]
+	blocked = {"column": c, "lane": taken}
+	if c < column:
+		column = c
+		lane = path[c - 1] if c > 0 else -1
+		path.resize(c)
+	return true
+
+
+func biome_number() -> int:
+	return mini(4, floori(column / float(WIDTH)) + 1)
+
+
+func has_compass() -> bool:
+	return party.any(func(hero: Dictionary) -> bool: return hero.trinkets.any(func(entry: Dictionary) -> bool: return entry.id == "compass"))
+
+
+func _spend_compass() -> void:
+	for hero: Dictionary in party:
+		for i in hero.trinkets.size():
+			if hero.trinkets[i].id == "compass":
+				hero.trinkets.remove_at(i)
+				Battle.refresh(hero)
+				return
 
 
 # XP from level n to n+1: 20, rising 20% per level, rounded to the nearest point (20, 24, 29, 35, 41, 50...).
@@ -438,7 +518,7 @@ func roll_potion(enemy_difficulty: int) -> String:
 	var rarity := roll_rarity(enemy_difficulty)
 	var pool := []
 	for id: String in Data.POTIONS:
-		if Data.POTIONS[id][1] == rarity:
+		if Data.POTIONS[id][1] == rarity and not Data.EVENT_POTIONS.has(id):
 			pool.append(id)
 	return pool[rng.randi_range(0, pool.size() - 1)]
 
@@ -515,13 +595,16 @@ func forge(hero_index: int, source: Variant) -> String:
 	if piece == null:
 		return ""
 	var rarity: String = Data.EQUIPMENT[piece.id].rarity
-	if not Data.FORGE_COSTS.has(rarity) or gold < Data.FORGE_COSTS[rarity]:
+	if not Data.FORGE_COSTS.has(rarity) or (gold < Data.FORGE_COSTS[rarity] and tongues <= 0):
 		return ""
 	var next: String = Data.RARITIES[Data.RARITIES.find(rarity) + 1]
 	var pool := _equipment_pool(next, [])
 	if pool.is_empty():
 		return ""
-	gold -= Data.FORGE_COSTS[rarity]
+	if tongues > 0:
+		tongues -= 1
+	else:
+		gold -= Data.FORGE_COSTS[rarity]
 	if source is int:
 		hero.inventory.remove_at(source)
 	elif source is String and source.begins_with("trinket"):
@@ -553,11 +636,45 @@ func bless(type: String) -> void:
 	shrines.append({"type": type, "fights": 3})
 
 
-func event_for(region: int) -> Dictionary:
+static func event_by_id(id: String) -> Dictionary:
 	for event: Dictionary in Data.EVENTS:
-		if event.region == region:
+		if event.id == id:
 			return event
-	return Data.EVENTS[0]
+	return {}
+
+
+# Events that can happen here: the region's own and region-free ones (-1), not met yet this run.
+func event_pool(region: int, event_lane := -1) -> Array:
+	return Data.EVENTS.filter(func(event: Dictionary) -> bool:
+		return event.region in [region, -1] and not seen_events.has(event.id) and event_possible(event, event_lane))
+
+
+func event_possible(event: Dictionary, _event_lane := -1) -> bool:
+	match event.get("needs", ""):
+		"branch":
+			var c := last_branch()
+			return c >= 0 and column - c <= 2
+	return true
+
+
+# The event at this node. It is picked once (randomly from the pool, seeded by the node) and
+# remembered, so leaving and resuming the run meets the same event.
+func event_for(region: int, event_lane := -1) -> Dictionary:
+	var key := "event@%d:%d" % [column, event_lane]
+	if flags.has(key) and not event_by_id(flags[key]).is_empty():
+		return event_by_id(flags[key])
+	var pool := event_pool(region, event_lane)
+	if pool.is_empty():
+		pool = Data.EVENTS.filter(func(event: Dictionary) -> bool: return event.region in [region, -1] and event_possible(event, event_lane))
+	if pool.is_empty():
+		pool = [event_by_id("water-mirage")]
+	var pick := RandomNumberGenerator.new()
+	pick.seed = hash([seed_value, column, event_lane, "event"])
+	var event: Dictionary = pool[pick.randi_range(0, pool.size() - 1)]
+	flags[key] = event.id
+	if not seen_events.has(event.id):
+		seen_events.append(event.id)
+	return event
 
 
 func choose_event(event: Dictionary, choice: int) -> void:
@@ -567,6 +684,119 @@ func choose_event(event: Dictionary, choice: int) -> void:
 		party[0].elements[option.element[0]] += option.element[1]
 	for effect: Dictionary in option.get("effects", []):
 		events.append(effect.duplicate())
+
+
+func d20() -> int:
+	return rng.randi_range(1, 20)
+
+
+# Saving throw: d20 plus half the party's best score in a stat, against a difficulty.
+func saving_throw(stat_index: int, dc: int) -> Dictionary:
+	var best := 0
+	for hero: Dictionary in party:
+		if hero.hp > 0:
+			best = maxi(best, Battle.total_stat(hero, stat_index, shrine_bonus()))
+	var roll := d20()
+	var bonus := floori(best / 2.0)
+	return {"roll": roll, "bonus": bonus, "total": roll + bonus, "dc": dc, "pass": roll + bonus >= dc, "stat": stat_index, "score": best}
+
+
+# Everything a hero has in a weapon slot: [hero, slot, id].
+func weapon_choices() -> Array:
+	var list := []
+	for i in party.size():
+		for slot: String in ["weapon1", "weapon2"]:
+			if party[i].gear.get(slot) != null:
+				list.append([i, slot, party[i].gear[slot].id])
+	return list
+
+
+func take_weapon(hero_index: int, slot: String) -> String:
+	var piece: Variant = party[hero_index].gear.get(slot)
+	if piece == null:
+		return ""
+	party[hero_index].gear[slot] = null
+	Battle.refresh(party[hero_index])
+	return piece.id
+
+
+func take_potion(slot: int) -> String:
+	if slot < 0 or slot >= potions.size():
+		return ""
+	return potions.pop_at(slot)
+
+
+# A random equipment drop from an event, rolled like a fight reward against a middling difficulty.
+func event_item() -> String:
+	var id := _pick_equipment(roll_rarity(10 + 5 * biome_number()), [])
+	if id != "" and not offered.has(id):
+		offered.append(id)
+	return id
+
+
+# Resolves an event choice. `paid` is the potion slot or [hero, weapon slot] spent on it. Returns
+# what happened: text, an optional saving throw, items to hand out, a fight (pack and reward), a
+# backtrack, or a purchase.
+func resolve_event(event: Dictionary, choice: int, paid: Variant = null, event_lane := -1) -> Dictionary:
+	var option: Dictionary = event.choices[choice]
+	var out := {"text": option.text, "items": []}
+	if event.get("shop", false):
+		var price: int = option.get("price", 0)
+		if gold < price or (option.has("potion") and potions.size() >= Data.MAX_POTIONS):
+			return {}
+		gold -= price
+		if option.has("potion"):
+			potions.append(option.potion)
+		if option.has("item"):
+			out.items.append(option.item)
+		tongues += option.get("tongues", 0)
+		out.text = "Bought %s." % option.label
+		return out
+	choose_event(event, choice)
+	match "%s/%s" % [event.id, option.get("id", "")]:
+		"carnivorous-plant/feed":
+			var drink := take_potion(paid if paid is int else 0)
+			var id := event_item()
+			flags.plant = true
+			out.items.append(id)
+			out.text = "The plant gulps down the %s, swells, and burps out %s. It lets you pass, but it will remember you." % [Data.POTIONS[drink][0], Data.EQUIPMENT[id].name]
+		"carnivorous-plant/cut":
+			var eaten := take_weapon(paid[0], paid[1])
+			backtrack(event_lane)
+			out.backtrack = true
+			out.text = "The plant snaps the %s out of your hands and swallows it whole. You'll have to go back to the last fork." % Data.EQUIPMENT[eaten].name
+		"sandworms/jump", "sandworms/still":
+			var save := saving_throw(option.save[0], option.save[1])
+			out.save = save
+			if save.pass:
+				out.items.append(option.pass_item)
+				out.text = "%s! You find a %s." % ["You leap clear of the burst" if option.id == "jump" else "The worms pass beneath you", Data.EQUIPMENT[option.pass_item].name]
+			else:
+				var pack := []
+				for i in biome_number():
+					pack.append("sand_worm")
+				out.fight = pack
+				out.text = "The sand erupts: %d Sand Worm%s attack!" % [pack.size(), "s" if pack.size() > 1 else ""]
+		"sandworms/thrust":
+			out.fight = ["giant_worm"]
+			out.reward = "loot"
+			out.text = "Your weapon strikes something huge. A Giant Sand Worm bursts from the dune!"
+		"desert-soldiers/weapon":
+			var hero: Dictionary = party[paid[0]]
+			var piece: Dictionary = hero.gear[paid[1]]
+			if rng.randf() < 0.5:
+				piece.sharp = piece.get("sharp", 0) + Data.SHARPEN
+				out.text = "The soldiers hone the %s to a wicked edge and hand it back: +%d weapon meter damage." % [Data.EQUIPMENT[piece.id].name, Data.SHARPEN]
+			else:
+				take_weapon(paid[0], paid[1])
+				out.items.append("boots-of-firewalking")
+				out.text = "The soldiers keep the %s. In return they give you Boots of Firewalking." % Data.EQUIPMENT[piece.id].name
+		"desert-soldiers/potion":
+			var drink := take_potion(paid if paid is int else 0)
+			var gift := "compass" if rng.randf() < 0.5 else "divining-rod"
+			out.items.append(gift)
+			out.text = "The soldiers share the %s around and give you a %s." % [Data.POTIONS[drink][0], Data.EQUIPMENT[gift].name]
+	return out
 
 
 func recruit() -> void:
@@ -604,6 +834,7 @@ func store() -> Error:
 	file.store_var({
 		"version": SAVE_VERSION, "difficulty": difficulty, "seed": seed_value, "column": column, "lane": lane, "gold": gold, "party": party,
 		"potions": potions, "potion_chance": potion_chance, "shrines": shrines, "events": events, "defeated": defeated, "pending": pending, "offered": offered,
+		"seen_events": seen_events, "path": path, "blocked": blocked, "flags": flags, "tongues": tongues,
 	})
 	var error := file.get_error()
 	file.close()
@@ -670,6 +901,18 @@ static func restore() -> RefCounted:
 	route.defeated = saved.defeated
 	route.offered = saved.get("offered", []).filter(func(id: Variant) -> bool: return Data.EQUIPMENT.has(id)) if saved.get("offered") is Array else []
 	route.pending = saved.get("pending", {}) if _valid_pending(saved.get("pending"), route.party.size()) else {}
+	# Event state (added later): missing or malformed fields fall back to a fresh run's.
+	if saved.get("seen_events") is Array:
+		route.seen_events = saved.seen_events.filter(func(id: Variant) -> bool: return id is String)
+	if saved.get("path") is Array and saved.path.all(func(value: Variant) -> bool: return value is int):
+		route.path = saved.path.slice(0, route.column)
+	var held: Variant = saved.get("blocked")
+	if held is Dictionary and held.get("column") is int and held.get("lane") is int and held.column in range(COLUMNS) and held.lane in range(route.columns[held.column].size()):
+		route.blocked = held
+	if saved.get("flags") is Dictionary:
+		route.flags = saved.flags
+	if saved.get("tongues") is int:
+		route.tongues = maxi(0, saved.tongues)
 	return route
 
 
