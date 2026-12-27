@@ -95,6 +95,12 @@ var map_offset := 0.0
 var label_route: RefCounted
 var label_layout := {}
 var map_target := 0.0
+# Reachable map node chosen with Up/Down (index into route.available()), or -1 for none.
+var map_focus := -1
+# Eased 0..1 hover amount per map node, keyed by Vector2i(column, index).
+var map_hover := {}
+const HOVER_GROW := 0.2
+const HOVER_SPEED := 6.0
 var mouse_point := Vector2(-100, -100)
 var fast_touch := false
 var switch_touch := false
@@ -151,6 +157,8 @@ func _process(dt: float) -> void:
 	map_offset = lerpf(map_offset, map_target, minf(dt * 9.0, 1.0))
 	if scene == "victory" and not paused:
 		xp_time += dt
+	if scene == "map" and not paused:
+		_age_map_hover(dt)
 	if targeting >= 0 and not can_target(targeting):
 		targeting = -1
 	if battle != null:
@@ -233,6 +241,8 @@ func _open_map() -> void:
 	paused = false
 	map_target = clampf((route.column - 1) * 167.0 - 92.0, 0, (Route.COLUMNS - 6) * 167.0)
 	map_offset = map_target
+	map_focus = -1
+	map_hover.clear()
 	_save()
 
 
@@ -803,6 +813,52 @@ func _map_pan(delta: float) -> void:
 	map_target = clampf(map_target + delta, 0.0, (Route.COLUMNS - 6) * 167.0)
 
 
+# Up/Down moves keyboard focus between the reachable nodes (top to bottom) and pans them into view.
+func _map_focus_step(step: int) -> void:
+	var options := route.available()
+	if options.is_empty():
+		return
+	map_focus = (0 if step > 0 else options.size() - 1) if map_focus < 0 else posmod(map_focus + step, options.size())
+	var x := node_point(route, route.column, options[map_focus]).x - map_target
+	if x < 90.0 or x > 1190.0:
+		map_target = clampf((route.column - 1) * 167.0 - 92.0, 0, (Route.COLUMNS - 6) * 167.0)
+
+
+# The reachable node under the mouse, else the keyboard-focused one; Vector2i(-1, -1) for none.
+# Unreachable nodes never count, so they never react.
+func map_hovered() -> Vector2i:
+	if route == null or route.column >= Route.COLUMNS:
+		return Vector2i(-1, -1)
+	var options := route.available()
+	for index: int in options:
+		if node_hit_rect(route.columns[route.column][index], _node_point(route.column, index)).has_point(mouse_point):
+			return Vector2i(route.column, index)
+	if map_focus >= 0 and map_focus < options.size():
+		return Vector2i(route.column, options[map_focus])
+	return Vector2i(-1, -1)
+
+
+func _age_map_hover(dt: float) -> void:
+	var target := map_hovered()
+	if target.x >= 0 and not map_hover.has(target):
+		map_hover[target] = 0.0
+	for key: Vector2i in map_hover.keys():
+		map_hover[key] = move_toward(map_hover[key], 1.0 if key == target else 0.0, dt * HOVER_SPEED)
+		if map_hover[key] <= 0.0 and key != target:
+			map_hover.erase(key)
+
+
+# Hovered nodes grow ~20% (eased) and, unless Reduce motion is on, bob gently while hovered.
+static func hover_scale(amount: float) -> float:
+	return 1.0 + HOVER_GROW * smoothstep(0.0, 1.0, amount)
+
+
+static func hover_lift(amount: float, time: float, still: bool) -> float:
+	if still:
+		return 0.0
+	return -smoothstep(0.0, 1.0, amount) * (2.5 + 2.5 * sin(time * TAU * 1.2))
+
+
 func _key(event: InputEventKey) -> void:
 	var key := event.physical_keycode if event.physical_keycode != 0 else event.keycode
 	if key == KEY_ESCAPE and not event.echo:
@@ -834,8 +890,11 @@ func _key(event: InputEventKey) -> void:
 		"map":
 			if key in [KEY_LEFT, KEY_A, KEY_RIGHT, KEY_D]:
 				_map_pan(125.0 if key in [KEY_RIGHT, KEY_D] else -125.0)
+			elif key in [KEY_UP, KEY_W, KEY_DOWN, KEY_S]:
+				_map_focus_step(-1 if key in [KEY_UP, KEY_W] else 1)
 			elif key in [KEY_ENTER, KEY_SPACE] and not event.echo and not route.available().is_empty():
-				_select_node(route.available()[0])
+				var options := route.available()
+				_select_node(options[map_focus] if map_focus >= 0 and map_focus < options.size() else options[0])
 		"library":
 			if key == KEY_UP:
 				selected_enemy = posmod(selected_enemy - 1, Data.ENEMIES.size())
@@ -1454,9 +1513,10 @@ func _boss_emblem(boss: String, region: int) -> CanvasTexture:
 
 # A reachable boss glows in its region colour behind the emblem; otherwise a faint wash keeps the
 # ink readable on bright ground.
-func _draw_boss_node(n: Dictionary, p: Vector2, open: bool, visited: bool) -> void:
+func _draw_boss_node(n: Dictionary, p: Vector2, open: bool, visited: bool, grow := 1.0) -> void:
 	var tint: Color = Art.REGION_LIGHT[n.region]
 	var rect := boss_emblem_rect(p)
+	rect = Rect2(p - rect.size * grow * 0.5, rect.size * grow)
 	var pulse := 1.0 if reduce_motion or not open else 0.75 + 0.25 * sin(duration * TAU * 0.8)
 	for ring in 6:
 		var alpha := (0.07 if open else 0.035) * pulse
@@ -1464,6 +1524,16 @@ func _draw_boss_node(n: Dictionary, p: Vector2, open: bool, visited: bool) -> vo
 	if open or visited:
 		draw_arc(p, rect.size.x * 0.52, 0, TAU, 64, Color(tint, 0.75 * pulse), 3.0, true)
 	draw_texture_rect(_boss_emblem(n.enemy, n.region), rect, false, Color(1, 1, 1, 1.0 if open or visited else 0.9))
+
+
+# Pushes a node's (unpanned) label straight away from the node by `push`, so a grown node never
+# covers it.
+func _hover_label(rect: Rect2, home: Vector2, push: float) -> Rect2:
+	if push <= 0.0:
+		return rect
+	var away := rect.get_center() - (home + Vector2(map_offset, 0))
+	var axis := Vector2(signf(away.x), 0) if absf(away.x) > absf(away.y) else Vector2(0, signf(away.y))
+	return Rect2(rect.position + axis * push, rect.size)
 
 
 func _draw_map() -> void:
@@ -1502,22 +1572,29 @@ func _draw_map() -> void:
 				tint = Color("#a994ff") if n.kind != "Event" else Color("#51d6dd")
 			var scale: float = {"Elite": 1.15, "Boss": 1.35}.get(n.kind, 1.0)
 			var hit := node_hit_rect(n, p)
+			var home := p
+			var amount: float = map_hover.get(Vector2i(c, index), 0.0) if open else 0.0
+			var grow := hover_scale(amount)
+			p.y += hover_lift(amount, duration, reduce_motion)
+			scale *= grow
 			if n.kind == "Boss":
-				_draw_boss_node(n, p, open, visited)
+				_draw_boss_node(n, p, open, visited, grow)
 				if open or hit.has_point(mouse_point):
-					shown.append([label_layout[Vector2i(c, index)], _node_label(n)])
+					shown.append([_hover_label(label_layout[Vector2i(c, index)], home, node_radius(n) * (grow - 1.0)), _node_label(n)])
 				if open:
 					toolbar.append([hit, _select_node.bind(index)])
 				continue
 			if open:
 				for i in 5:
 					draw_circle(p, (32 + i * 2.0) * scale, Color(tint, 0.035), true, -1, true)
+			if amount > 0.0:
+				draw_arc(p, 35 * scale, 0, TAU, 48, Color(tint, 0.85 * smoothstep(0.0, 1.0, amount)), 2.5, true)
 			draw_circle(p, 32 * scale, Color(0.02, 0.015, 0.04, 0.9), true, -1, true)
 			draw_circle(p, 29 * scale, tint if open or visited else Color("#7a6676"), true, -1, true)
 			draw_circle(p, 26 * scale, tint.darkened(0.65 if open else 0.77), true, -1, true)
 			art.glyph(SERVICES[n.kind] if n.kind != "Boss" else "!", p, 16 * scale, Art.INK if open else Art.MUTED)
 			if open or hit.has_point(mouse_point):
-				shown.append([label_layout[Vector2i(c, index)], _node_label(n)])
+				shown.append([_hover_label(label_layout[Vector2i(c, index)], home, 32.0 * scale / grow * (grow - 1.0) + 4.0 * minf(amount, 1.0)), _node_label(n)])
 			if open:
 				toolbar.append([hit, _select_node.bind(index)])
 	# Labels last, so no node or link is ever drawn over them.
@@ -1532,7 +1609,7 @@ func _draw_map() -> void:
 		var region: int = route.order[i]
 		art.box(Rect2(843 + i * 104, 22, 96, 30), Art.REGIONS[region], 15, Art.REGION_LIGHT[region].darkened(0.4))
 		art.text(Data.REGIONS[region], Vector2(891 + i * 104, 42), 14, Art.INK, true, true)
-	var route_text := "ROUTE  %02d / %02d       Drag or use arrows to explore" % [route.column + 1, Route.COLUMNS]
+	var route_text := "ROUTE  %02d / %02d       Drag or ← → to explore   ↑ ↓ to choose" % [route.column + 1, Route.COLUMNS]
 	art.box(Rect2(14, 795, art.width_of(route_text, 15) + 24, 33), Color(Art.PANEL, 0.88), 9)
 	art.text(route_text, Vector2(26, 818), 15, Art.INK)
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
