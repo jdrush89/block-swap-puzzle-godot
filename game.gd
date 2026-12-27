@@ -737,6 +737,54 @@ func _buy(index: int, hero_index := -1) -> void:
 	service.text = "Purchased %s." % (Data.POTIONS[id][0] if Data.POTIONS.has(id) else Data.EQUIPMENT[id].name)
 
 
+# Blacksmith: every forgeable piece a hero has, equipped (gear and trinkets) or in the inventory,
+# as [source, id] where source is what Route.forge takes.
+static func forge_sources(hero: Dictionary) -> Array:
+	var sources := []
+	for slot: String in Battle.SLOTS:
+		if hero.gear[slot] != null:
+			sources.append([slot, hero.gear[slot].id])
+	for i in hero.trinkets.size():
+		sources.append(["trinket%d" % i, hero.trinkets[i].id])
+	for i in hero.inventory.size():
+		sources.append([i, hero.inventory[i].id])
+	return sources.filter(func(entry: Array) -> bool: return Data.FORGE_COSTS.has(Data.EQUIPMENT[entry[1]].rarity))
+
+
+const FORGE_ROWS := 8
+const FORGE_TOP := 276.0
+const FORGE_PITCH := 42.0
+
+
+# Each hero gets a column of their own, so one hero's gear can't push another's off the list.
+static func forge_column(hero_index: int, heroes: int) -> Rect2:
+	var x := 447.0 if heroes == 1 else 250.0 + hero_index * 395.0
+	return Rect2(x, FORGE_TOP, 385, 26 + FORGE_ROWS * FORGE_PITCH)
+
+
+func forge_pages(hero_index: int) -> int:
+	return maxi(1, ceili(forge_sources(route.party[hero_index]).size() / float(FORGE_ROWS)))
+
+
+func _forge_page(hero_index: int, step: int) -> void:
+	var pages: Dictionary = service.get("pages", {})
+	pages[hero_index] = posmod(pages.get(hero_index, 0) + step, forge_pages(hero_index))
+	service.pages = pages
+
+
+# The forge buttons on screen: [rect, hero, source, id] for each hero's current page.
+func forge_rows() -> Array:
+	var rows := []
+	for hero_index in route.party.size():
+		var column := forge_column(hero_index, route.party.size())
+		var sources := forge_sources(route.party[hero_index])
+		var page: int = mini(service.get("pages", {}).get(hero_index, 0), forge_pages(hero_index) - 1)
+		for k in range(page * FORGE_ROWS, mini(sources.size(), (page + 1) * FORGE_ROWS)):
+			var rect := Rect2(column.position.x, column.position.y + 26 + (k - page * FORGE_ROWS) * FORGE_PITCH, column.size.x, FORGE_PITCH - 6)
+			rows.append([rect, hero_index, sources[k][0], sources[k][1]])
+	return rows
+
+
 func _forge(hero_index: int, source: Variant) -> void:
 	var result := route.forge(hero_index, source)
 	if result != "":
@@ -3356,29 +3404,27 @@ func _draw_service() -> void:
 				art.text("The forge cools. One forging per visit.", Vector2(640, 320), 18, Art.MUTED, true)
 			else:
 				art.text("Sacrifice an item and gold to forge a random item of the next rarity.", Vector2(640, 254), 16, Art.INK, true)
-				var row := 0
+				var rows := forge_rows()
 				for hero_index in route.party.size():
-					var hero: Dictionary = route.party[hero_index]
-					var sources := []
-					for slot: String in Battle.SLOTS:
-						if hero.gear[slot] != null:
-							sources.append([slot, hero.gear[slot]])
-					for i in hero.trinkets.size():
-						sources.append(["trinket%d" % i, hero.trinkets[i]])
-					for i in hero.inventory.size():
-						sources.append([i, hero.inventory[i]])
-					for source: Array in sources:
-						var id: String = source[1].id
-						var rarity: String = Data.EQUIPMENT[id].rarity
-						if not Data.FORGE_COSTS.has(rarity) or row >= 12:
-							continue
-						var cost: int = Data.FORGE_COSTS[rarity]
-						var rect := Rect2(250 + (row % 2) * 395, 280 + floori(row / 2.0) * 46, 385, 40)
-						_button(rect, "      %s: %s  /  %d G" % [_hero_name(hero_index), Data.EQUIPMENT[id].name, cost], _forge.bind(hero_index, source[0]), false, route.gold >= cost)
-						GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(5, 5), Vector2.ONE * (rect.size.y - 10)), route.gold < cost)
-						row += 1
-				if row == 0:
-					art.text("Nothing to forge.", Vector2(640, 320), 18, Art.MUTED, true)
+					var column := forge_column(hero_index, route.party.size())
+					var pages := forge_pages(hero_index)
+					art.text("%s's gear" % _hero_name(hero_index), Vector2(column.position.x + 4, column.position.y + 16), 15, Art.ACCENT, false, true)
+					if pages > 1:
+						var page: int = service.get("pages", {}).get(hero_index, 0)
+						var label := "%d / %d" % [page + 1, pages]
+						art.text(label, Vector2(column.end.x - 52, column.position.y + 16), 13, Art.MUTED, true)
+						_button(Rect2(column.end.x - 98, column.position.y - 2, 28, 24), "<", _forge_page.bind(hero_index, -1))
+						_button(Rect2(column.end.x - 28, column.position.y - 2, 28, 24), ">", _forge_page.bind(hero_index, 1))
+					elif forge_sources(route.party[hero_index]).is_empty():
+						art.text("Nothing to forge.", Vector2(column.get_center().x, column.position.y + 60), 14, Art.MUTED, true)
+				for entry: Array in rows:
+					var rect: Rect2 = entry[0]
+					var id: String = entry[3]
+					var cost: int = Data.FORGE_COSTS[Data.EQUIPMENT[id].rarity]
+					_button(rect, "      %s  /  %d G" % [Data.EQUIPMENT[id].name, cost], _forge.bind(entry[1], entry[2]), false, route.gold >= cost)
+					GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(5, 4), Vector2.ONE * (rect.size.y - 8)), route.gold < cost)
+					if entry[2] is String:
+						art.text("worn", Vector2(rect.end.x - 12 - art.width_of("worn", 11), rect.position.y + 23), 11, Art.MUTED)
 		"Bonfire":
 			art.text("Rest to heal 30% of max HP, or train to upgrade one ability.", Vector2(640, 254), 16, Art.INK, true)
 			_center_button(280, "Rest and heal party", _rest, true)
