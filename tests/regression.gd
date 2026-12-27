@@ -711,6 +711,65 @@ func _boss_emblems() -> void:
 	check(Game.node_hit_rect(route.columns[0][0], Game.node_point(route, 0, 0)).size == Vector2(70, 70), "Other nodes keep their click area")
 
 
+func _map_hover() -> void:
+	var Game = load("res://game.gd")
+	var game = Game.new()
+	made_games.append(game)
+	game.route = Route.new(5, 3)
+	game.scene = "map"
+	game.map_offset = 0.0
+	var route: Route = game.route
+	check(route.columns[0].size() >= 2, "The test route offers a choice of first nodes")
+	var first: Vector2 = game._node_point(0, 0)
+	game.mouse_point = first
+	check(game.map_hovered() == Vector2i(0, 0), "A reachable node under the mouse counts as hovered")
+	game._age_map_hover(0.05)
+	var partway: float = game.map_hover.get(Vector2i(0, 0), 0.0)
+	check(partway > 0.0 and partway < 1.0 and Game.hover_scale(partway) > 1.0 and Game.hover_scale(partway) < 1.2, "Hover grows the node smoothly, not at once: %s" % partway)
+	for i in 10:
+		game._age_map_hover(0.05)
+	check(is_equal_approx(Game.hover_scale(game.map_hover[Vector2i(0, 0)]), 1.2), "A hovered node settles about 20%% bigger")
+	var lifts := []
+	for t in 12:
+		lifts.append(Game.hover_lift(1.0, t * 0.07, false))
+	check(lifts.max() - lifts.min() > 2.0 and lifts.max() <= 0.0 and lifts.min() >= -5.0, "A hovered node bobs gently: %s" % [lifts])
+	check(range(12).all(func(t: int) -> bool: return Game.hover_lift(1.0, t * 0.07, true) == 0.0), "Reduce motion keeps the grow but drops the bob")
+	check(Game.hover_lift(0.0, 0.3, false) == 0.0, "Nodes that aren't hovered don't move")
+	# Labels move out of the grown node's way.
+	var label: Rect2 = game.label_layout.get(Vector2i(0, 0), Rect2(first + Vector2(-30, 33), Vector2(60, 20)))
+	var pushed: Rect2 = game._hover_label(label, first, 6.4)
+	check(pushed.get_center().distance_to(first) > label.get_center().distance_to(first) + 6.0, "A hovered node's label moves away from it")
+	game.mouse_point = Vector2(-50, -50)
+	for i in 10:
+		game._age_map_hover(0.05)
+	check(game.map_hover.is_empty(), "Hover eases back and clears when the mouse leaves: %s" % [game.map_hover])
+	# Unreachable nodes never react.
+	game.mouse_point = game._node_point(1, 0)
+	game._age_map_hover(0.2)
+	check(game.map_hovered() == Vector2i(-1, -1) and game.map_hover.is_empty(), "Unreachable nodes don't react to hover")
+	# Keyboard focus hovers too: Up/Down step through the reachable nodes, Enter takes the focused one.
+	game.mouse_point = Vector2(-50, -50)
+	_press(game, KEY_DOWN)
+	check(game.map_focus == 0 and game.map_hovered() == Vector2i(0, route.available()[0]), "Down focuses the top reachable node")
+	_press(game, KEY_DOWN)
+	check(game.map_hovered() == Vector2i(0, route.available()[1]), "Down again moves focus to the next node")
+	_press(game, KEY_UP)
+	check(game.map_hovered() == Vector2i(0, route.available()[0]), "Up moves focus back")
+	_press(game, KEY_UP)
+	check(game.map_focus == route.available().size() - 1, "Focus wraps around")
+	game._age_map_hover(1.0)
+	check(game.map_hover.get(Vector2i(0, route.available()[-1]), 0.0) == 1.0, "The keyboard-focused node grows like a hovered one")
+	# The boss emblem reacts the same way when it is reachable.
+	route.column = Route.COLUMNS - 1
+	route.lane = 0
+	game.map_focus = -1
+	game.map_hover.clear()
+	game.map_offset = (Route.COLUMNS - 6) * 167.0
+	game.mouse_point = game._node_point(Route.COLUMNS - 1, 0) + Vector2(30, 20)
+	game._age_map_hover(1.0)
+	check(game.map_hover.get(Vector2i(Route.COLUMNS - 1, 0), 0.0) == 1.0, "Hovering the reachable boss emblem grows it")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2702,6 +2761,7 @@ func _physics() -> void:
 	_map_ground()
 	_title_screen()
 	_boss_emblems()
+	_map_hover()
 	_shrine_backdrop()
 	_victory_lineup()
 	_stat_details()
