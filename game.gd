@@ -1699,22 +1699,15 @@ func _hover_label(rect: Rect2, home: Vector2, push: float) -> Rect2:
 	return Rect2(rect.position + axis * push, rect.size)
 
 
-# Each region's SNES title plate floats above its stretch of the map, over the band's visible
-# part, so it scrolls in and out with the band and never leaves it. It stays right of the gold
-# counter while the band has room, and above every node and label (nodes start below y 148).
+# Each region's SNES title plate is part of the map's background: it sits at a fixed spot centred
+# over its biome's six columns, above every node and label (nodes start below y 148), and scrolls
+# exactly with the ground under the paths and nodes.
 const BIOME_PLATE := Vector2(250, 52)
 const BIOME_PLATE_Y := 22.0
-const BIOME_PLATE_LEFT := 132.0
 
 
-static func biome_plate_rect(i: int, offset: float, screen: Rect2) -> Rect2:
-	var start := MAP_BAND_X + i * MAP_BAND - offset
-	var end := start + MAP_BAND
-	var half := BIOME_PLATE.x * 0.5 + 42.0
-	var cx := (maxf(start, BIOME_PLATE_LEFT) + minf(end, screen.end.x - 12.0)) * 0.5
-	# Once the band is too narrow on screen, the plate hugs its edge and leaves with it.
-	cx = minf(maxf(cx, maxf(start, BIOME_PLATE_LEFT) + half), end - half)
-	cx = maxf(cx, start + half)
+static func biome_plate_rect(i: int, offset := 0.0) -> Rect2:
+	var cx := MAP_BAND_X + (i + 0.5) * MAP_BAND - offset
 	return Rect2(Vector2(cx - BIOME_PLATE.x * 0.5, BIOME_PLATE_Y), BIOME_PLATE)
 
 
@@ -1724,16 +1717,8 @@ static func biome_title(region: int) -> String:
 
 # A 16-bit style title plate: hard drop shadow, dark frame, banner tails, a region-tinted gradient
 # with a light bevel, corner studs and chunky shadowed lettering.
-# A plate leaving the left edge fades out as it slides behind the gold counter.
-static func biome_plate_alpha(rect: Rect2) -> float:
-	return clampf((rect.position.x - 40.0) / (BIOME_PLATE_LEFT - 40.0), 0.0, 1.0)
-
-
 func _draw_biome_plate(rect: Rect2, region: int) -> void:
-	var fade := biome_plate_alpha(rect)
-	if fade <= 0.0:
-		return
-	var f := func(color: Color) -> Color: return Color(color, color.a * fade)
+	var f := func(color: Color) -> Color: return color
 	var light: Color = Art.REGION_LIGHT[region]
 	var dark: Color = Art.REGIONS[region]
 	var ink := Color("#0a0610")
@@ -1774,6 +1759,10 @@ func _draw_biome_plate(rect: Rect2, region: int) -> void:
 func _draw_map() -> void:
 	var screen := _screen_rect()
 	_draw_map_ground(screen)
+	for i in 4:
+		var plate := biome_plate_rect(i, map_offset)
+		if plate.grow_individual(44, 0, 44, 8).intersects(screen):
+			_draw_biome_plate(plate, route.order[i])
 	var available := route.available()
 	if label_route != route:
 		label_route = route
@@ -1832,10 +1821,6 @@ func _draw_map() -> void:
 				shown.append([_hover_label(label_layout[Vector2i(c, index)], home, 32.0 * scale / grow * (grow - 1.0) + 4.0 * minf(amount, 1.0)), _node_label(n)])
 			if open:
 				toolbar.append([hit, _select_node.bind(index)])
-	for i in 4:
-		var plate := biome_plate_rect(i, map_offset, screen)
-		if plate.intersects(screen):
-			_draw_biome_plate(plate, route.order[i])
 	# Labels last, so no node or link is ever drawn over them.
 	for label: Array in shown:
 		var rect: Rect2 = label[0]
