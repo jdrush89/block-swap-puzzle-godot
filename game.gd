@@ -1653,6 +1653,78 @@ func _hover_label(rect: Rect2, home: Vector2, push: float) -> Rect2:
 	return Rect2(rect.position + axis * push, rect.size)
 
 
+# Each region's SNES title plate floats above its stretch of the map, over the band's visible
+# part, so it scrolls in and out with the band and never leaves it. It stays right of the gold
+# counter while the band has room, and above every node and label (nodes start below y 148).
+const BIOME_PLATE := Vector2(250, 52)
+const BIOME_PLATE_Y := 22.0
+const BIOME_PLATE_LEFT := 132.0
+
+
+static func biome_plate_rect(i: int, offset: float, screen: Rect2) -> Rect2:
+	var start := MAP_BAND_X + i * MAP_BAND - offset
+	var end := start + MAP_BAND
+	var half := BIOME_PLATE.x * 0.5 + 42.0
+	var cx := (maxf(start, BIOME_PLATE_LEFT) + minf(end, screen.end.x - 12.0)) * 0.5
+	# Once the band is too narrow on screen, the plate hugs its edge and leaves with it.
+	cx = minf(maxf(cx, maxf(start, BIOME_PLATE_LEFT) + half), end - half)
+	cx = maxf(cx, start + half)
+	return Rect2(Vector2(cx - BIOME_PLATE.x * 0.5, BIOME_PLATE_Y), BIOME_PLATE)
+
+
+static func biome_title(region: int) -> String:
+	return Data.REGIONS[region].to_upper()
+
+
+# A 16-bit style title plate: hard drop shadow, dark frame, banner tails, a region-tinted gradient
+# with a light bevel, corner studs and chunky shadowed lettering.
+# A plate leaving the left edge fades out as it slides behind the gold counter.
+static func biome_plate_alpha(rect: Rect2) -> float:
+	return clampf((rect.position.x - 40.0) / (BIOME_PLATE_LEFT - 40.0), 0.0, 1.0)
+
+
+func _draw_biome_plate(rect: Rect2, region: int) -> void:
+	var fade := biome_plate_alpha(rect)
+	if fade <= 0.0:
+		return
+	var f := func(color: Color) -> Color: return Color(color, color.a * fade)
+	var light: Color = Art.REGION_LIGHT[region]
+	var dark: Color = Art.REGIONS[region]
+	var ink := Color("#0a0610")
+	var mid := rect.position.y + rect.size.y * 0.5
+	for side: float in [-1.0, 1.0]:
+		var edge: float = rect.position.x - 4 if side < 0 else rect.end.x + 4
+		var tip: float = edge + side * 34.0
+		var tail := PackedVector2Array([Vector2(edge, mid - 14), Vector2(tip, mid - 14), Vector2(tip - side * 10, mid), Vector2(tip, mid + 14), Vector2(edge, mid + 14)])
+		var shadow := PackedVector2Array()
+		for point in tail:
+			shadow.append(point + Vector2(4, 4))
+		draw_colored_polygon(shadow, f.call(Color(0, 0, 0, 0.45)))
+		draw_colored_polygon(tail, f.call(ink))
+		var inner := PackedVector2Array([Vector2(edge, mid - 10), Vector2(tip - side * 4, mid - 10), Vector2(tip - side * 11, mid), Vector2(tip - side * 4, mid + 10), Vector2(edge, mid + 10)])
+		draw_colored_polygon(inner, f.call(dark.lerp(light, 0.25)))
+		draw_line(Vector2(edge, mid - 9), Vector2(tip - side * 5, mid - 9), f.call(light.darkened(0.2)), 2.0)
+	draw_rect(Rect2(rect.position + Vector2(5, 5), rect.size + Vector2(8, 8)).grow(-4), f.call(Color(0, 0, 0, 0.5)))
+	draw_rect(rect.grow(4), f.call(ink))
+	var top: Color = f.call(dark.lerp(light, 0.38))
+	var bottom: Color = f.call(dark.darkened(0.35))
+	draw_polygon(PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]),
+		PackedColorArray([top, top, bottom, bottom]))
+	draw_rect(rect, f.call(light), false, 3.0)
+	draw_rect(rect.grow(-5), f.call(Color(light.lightened(0.45), 0.7)), false, 1.0)
+	draw_line(rect.position + Vector2(6, 7), Vector2(rect.end.x - 6, rect.position.y + 7), f.call(Color(1, 1, 1, 0.22)), 2.0)
+	for corner: Vector2 in [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]:
+		var stud := Rect2(corner - Vector2(5, 5), Vector2(10, 10))
+		draw_rect(stud, f.call(ink))
+		draw_rect(stud.grow(-2), f.call(Color("#ffd55f")))
+		draw_rect(Rect2(stud.position + Vector2(2, 2), Vector2(3, 3)), f.call(Color("#fff4c0")))
+	var title := biome_title(region)
+	var base := Vector2(rect.get_center().x, rect.end.y - 15)
+	for nudge: Vector2 in [Vector2(3, 3), Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2)]:
+		art.text(title, base + nudge, 26, f.call(ink), true, true)
+	art.text(title, base, 26, f.call(Color("#fff3cf")), true, true)
+
+
 func _draw_map() -> void:
 	var screen := _screen_rect()
 	_draw_map_ground(screen)
@@ -1714,6 +1786,10 @@ func _draw_map() -> void:
 				shown.append([_hover_label(label_layout[Vector2i(c, index)], home, 32.0 * scale / grow * (grow - 1.0) + 4.0 * minf(amount, 1.0)), _node_label(n)])
 			if open:
 				toolbar.append([hit, _select_node.bind(index)])
+	for i in 4:
+		var plate := biome_plate_rect(i, map_offset, screen)
+		if plate.intersects(screen):
+			_draw_biome_plate(plate, route.order[i])
 	# Labels last, so no node or link is ever drawn over them.
 	for label: Array in shown:
 		var rect: Rect2 = label[0]
@@ -1722,10 +1798,6 @@ func _draw_map() -> void:
 		art.text(label[1], Vector2(rect.get_center().x, rect.end.y - 5), 14, Art.INK, true, true)
 	art.box(Rect2(24, 21, 95, 31), Art.PANEL, 15, Art.BORDER)
 	art.text("%d G" % route.gold, Vector2(71, 42), 15, Color("#ffc65b"), true, true)
-	for i in 4:
-		var region: int = route.order[i]
-		art.box(Rect2(843 + i * 104, 22, 96, 30), Art.REGIONS[region], 15, Art.REGION_LIGHT[region].darkened(0.4))
-		art.text(Data.REGIONS[region], Vector2(891 + i * 104, 42), 14, Art.INK, true, true)
 	var route_text := "ROUTE  %02d / %02d       Drag or ← → to explore   ↑ ↓ to choose" % [route.column + 1, Route.COLUMNS]
 	art.box(Rect2(14, 795, art.width_of(route_text, 15) + 24, 33), Color(Art.PANEL, 0.88), 9)
 	art.text(route_text, Vector2(26, 818), 15, Art.INK)

@@ -1090,6 +1090,56 @@ func _bonfire_flow() -> void:
 	check(solo.bonfire_step() == "choose", "Back from a lone hero's abilities returns to Rest or Train")
 
 
+func _biome_titles() -> void:
+	var Game = load("res://game.gd")
+	var measure = load("res://art.gd").new(null)
+	check(range(4).map(func(r: int) -> String: return Game.biome_title(r)) == ["FOREST", "DESERT", "CAVE", "VOLCANO"], "Each biome's plate names it")
+	var screen := Rect2(Vector2.ZERO, Game.VIEW)
+	var max_offset := (Route.COLUMNS - 6) * 167.0
+	var overlaps := []
+	var strays := []
+	var hidden := []
+	for seed_value in range(1, 41):
+		var route := Route.new(seed_value, 3)
+		var labels: Dictionary = Game.map_labels(route, measure)
+		var blockers := []
+		for c in Route.COLUMNS:
+			for index in route.columns[c].size():
+				var n: Dictionary = route.columns[c][index]
+				var hit: Rect2 = Game.node_hit_rect(n, Game.node_point(route, c, index))
+				# Room for a hovered node's 20% grow and bob, and its pushed label.
+				blockers.append(Rect2(hit.get_center() - hit.size * 0.65, hit.size * 1.3))
+				blockers.append(labels[Vector2i(c, index)].grow(14))
+		for step in 41:
+			var offset := max_offset * step / 40.0
+			for i in 4:
+				var plate: Rect2 = Game.biome_plate_rect(i, offset, screen)
+				var start: float = Game.MAP_BAND_X + i * Game.MAP_BAND - offset
+				var band := Rect2(start, 0, Game.MAP_BAND, Game.VIEW.y)
+				if not band.encloses(plate.grow_individual(38, 0, 38, 0)):
+					strays.append([seed_value, offset, i])
+				var shown := Rect2(maxf(start, Game.BIOME_PLATE_LEFT), 0, minf(start + Game.MAP_BAND, screen.end.x - 12.0) - maxf(start, Game.BIOME_PLATE_LEFT), 1)
+				if shown.size.x >= plate.size.x + 60.0 and not screen.encloses(plate):
+					hidden.append([offset, i])
+				if plate.position.x < Game.BIOME_PLATE_LEFT and start + Game.MAP_BAND - Game.BIOME_PLATE_LEFT >= plate.size.x + 84.0:
+					hidden.append([offset, i, "gold"])
+				var drawn := plate.grow(6).grow_individual(40, 0, 40, 6)
+				for blocker: Rect2 in blockers:
+					if drawn.intersects(Rect2(blocker.position - Vector2(offset, 0), blocker.size)):
+						overlaps.append([seed_value, offset, i])
+						break
+	check(strays.is_empty(), "Biome plates (and banner tails) stay over their own region: %s" % [strays.slice(0, 4)])
+	check(hidden.is_empty(), "A plate is fully on screen whenever its band has room, and never under the gold counter: %s" % [hidden.slice(0, 4)])
+	check(overlaps.is_empty(), "Biome plates never cover a node, a hovered node or a label: %s" % [overlaps.slice(0, 4)])
+	# Plates scroll with the map: panning moves a centred plate by the same amount at band edges.
+	var a: Rect2 = Game.biome_plate_rect(1, 0.0, screen)
+	var b: Rect2 = Game.biome_plate_rect(1, 300.0, screen)
+	check(b.position.x < a.position.x, "Panning right slides the next biome's plate left with the map")
+	var leaving: Rect2 = Game.biome_plate_rect(0, 900.0, screen)
+	check(leaving.position.x < Game.BIOME_PLATE_LEFT and Game.biome_plate_alpha(leaving) < 1.0 and Game.biome_plate_alpha(Game.biome_plate_rect(0, 0.0, screen)) == 1.0, "A plate fades as it slides behind the gold counter, and is solid otherwise")
+	check(Game.biome_plate_alpha(Rect2(Vector2(40, 22), Game.BIOME_PLATE)) == 0.0, "It is gone before reaching the counter's edge")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -3107,6 +3157,7 @@ func _physics() -> void:
 	_service_adjacency()
 	_blacksmith_all_heroes()
 	_bonfire_flow()
+	_biome_titles()
 	_map_hover()
 	_snes_shop()
 	_shop_potions()
