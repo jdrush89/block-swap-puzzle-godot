@@ -2134,9 +2134,11 @@ func _weapon_meters() -> void:
 				continue
 			var s: Array = Data.EQUIPMENT[staff].strike
 			var o: Array = Data.EQUIPMENT[other].strike
-			if s[1] * o[0] > o[1] * s[0]:
+			if s[1] * o[0] >= o[1] * s[0]:
 				strong_staffs.append([staff, other])
-	check(strong_staffs.is_empty(), "No staff out-strikes the swords, axes and hammers of its tier (or the best tier below) per block: %s" % [strong_staffs])
+	check(strong_staffs.is_empty(), "Every staff strikes for less per block than the swords, axes and hammers of its tier (or the best tier below): %s" % [strong_staffs])
+	for id: String in ["rusty-sword", "fire-sword", "gnarled-fire-staff"]:
+		check(Data.EQUIPMENT[id].strike == [10, 1] and Data.EQUIPMENT[id].text.ends_with("1 damage every 10 blocks cleared."), "%s strikes for 1 every 10 blocks" % Data.EQUIPMENT[id].name)
 	for staff: String in ["staff-of-dreams-and-nightmares", "staff-of-the-moon"]:
 		check(Data.EQUIPMENT[staff].strike == [10, 2] and Data.EQUIPMENT[staff].text.ends_with("2 damage every 10 blocks cleared."), "%s strikes for 2 every 10 blocks" % Data.EQUIPMENT[staff].name)
 	# Clearing blocks fills the meter, strikes the selected target and carries the remainder over.
@@ -3438,7 +3440,7 @@ func _systems() -> void:
 	battle = Battle.new(["golem"], [Battle.character(0, 3), Battle.character(1, 3)], 3, 3)
 	battle.active = 1
 	_wave(battle, [4, 3, 3, 0, 0, 0])
-	check(battle.enemies[0].hp == 29 and battle.party[1].gear.weapon1.progress == 0, "Rusty Sword strikes every 10 blocks")
+	check(battle.enemies[0].hp == 28 and battle.party[1].gear.weapon1.progress == 0 and battle.party[1].gear.weapon1.meter == 0, "Rusty Sword's passive and its 10-block meter each strike for 1")
 
 	# Route services, loot and save.
 	route = Route.new(8, 3)
