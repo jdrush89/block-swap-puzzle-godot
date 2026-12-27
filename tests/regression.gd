@@ -908,6 +908,34 @@ func _shop_potions() -> void:
 	check(game.shop_focus >= 0 and game.shop_focus < shelves, "Left moves focus back to the shelves")
 
 
+func _service_adjacency() -> void:
+	var repeats := []
+	var replaced := 0
+	for seed_value in 400:
+		var route := Route.new(seed_value, 3)
+		var found: Array = route.repeated_services()
+		if not found.is_empty():
+			repeats.append([seed_value, found])
+		for c in Route.COLUMNS:
+			for n: Dictionary in route.columns[c]:
+				if n.kind in Route.SERVICES and not n.pack.is_empty():
+					replaced += 1
+	check(repeats.is_empty(), "No Shop, Blacksmith or Shrine links straight into another of its kind (400 maps): %s" % [repeats.slice(0, 3)])
+	check(replaced == 0, "Service nodes carry no fight pack")
+	# The pass only changes service kinds: paths and fights are what they were.
+	var route := Route.new(77, 3)
+	var again := Route.new(77, 3)
+	var same := true
+	for c in Route.COLUMNS:
+		for i in route.columns[c].size():
+			var a: Dictionary = route.columns[c][i]
+			var b: Dictionary = again.columns[c][i]
+			same = same and a.kind == b.kind and a.links == b.links
+	check(same, "Map generation stays deterministic for a seed")
+	var Game = load("res://game.gd")
+	check(Game.SERVICES.Blacksmith == "anvil", "The Blacksmith node shows an anvil")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2899,6 +2927,7 @@ func _physics() -> void:
 	_map_ground()
 	_title_screen()
 	_boss_emblems()
+	_service_adjacency()
 	_map_hover()
 	_snes_shop()
 	_shop_potions()

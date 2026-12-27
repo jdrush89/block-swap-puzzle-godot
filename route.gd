@@ -88,6 +88,46 @@ func _init(seed_number: int, mode: int) -> void:
 			locked = 3
 			locked_from = c
 		_link(c, locked > 0)
+	_separate_services()
+
+
+# Services that shouldn't follow themselves: a Shop never leads straight into another Shop, nor a
+# Blacksmith into a Blacksmith or a Shrine into a Shrine. Repeats are re-rolled to a kind none of
+# the node's neighbours have. A separate generator keeps links, fights and saved runs' paths intact.
+const NO_REPEAT := ["Shop", "Blacksmith", "Shrine"]
+
+
+func _separate_services() -> void:
+	var picker := RandomNumberGenerator.new()
+	picker.seed = hash([seed_value, "services"])
+	for c in COLUMNS - 1:
+		for j in columns[c + 1].size():
+			var child: Dictionary = columns[c + 1][j]
+			if child.kind not in NO_REPEAT:
+				continue
+			var near := []
+			for parent: Dictionary in columns[c]:
+				if j in parent.links:
+					near.append(parent.kind)
+			if child.kind not in near:
+				continue
+			if c + 2 < COLUMNS:
+				for k: int in child.links:
+					near.append(columns[c + 2][k].kind)
+			var options := SERVICES.filter(func(kind: String) -> bool: return kind not in NO_REPEAT or kind not in near)
+			child.kind = options[picker.randi_range(0, options.size() - 1)]
+
+
+# Linked pairs of the same no-repeat service, as [column, index, next index]; empty on a good map.
+func repeated_services() -> Array:
+	var found := []
+	for c in COLUMNS - 1:
+		for i in columns[c].size():
+			var kind: String = columns[c][i].kind
+			for j: int in columns[c][i].links:
+				if kind in NO_REPEAT and columns[c + 1][j].kind == kind:
+					found.append([c, i, j])
+	return found
 
 
 # Each node links to its nearest node in the next column; a node nothing reaches gets a link from
