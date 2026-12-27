@@ -330,6 +330,42 @@ func _begin_ending() -> void:
 	var won := battle.result == "victory"
 	ending = {"result": battle.result, "t": 0.0, "settle": -1.0, "landed": false,
 		"enemies": last_alive.duplicate() if won else battle.living()}
+	ending.shown = shown_enemies(ending.enemies)
+
+
+# Enemies drawn in the enemy column, in slot order: the living, plus the encounter's original
+# enemies after they fall (greyed out in their slot so nothing shifts). Fallen summons and splits
+# leave, as they come and go. `standing` lists who counts as alive (the fight's last living during
+# the ending).
+func shown_enemies(standing := []) -> Array:
+	if not ending.is_empty() and ending.has("shown"):
+		return ending.shown
+	var alive: Array = standing if not standing.is_empty() or not ending.is_empty() else battle.living()
+	var shown := []
+	for k in battle.enemies.size():
+		var enemy: Dictionary = battle.enemies[k]
+		if _index_of(alive, enemy) >= 0 or (k < battle.pack_size and battle.pack_size > 1):
+			shown.append(enemy)
+	return shown
+
+
+static func _index_of(list: Array, enemy: Dictionary) -> int:
+	for i in list.size():
+		if is_same(list[i], enemy):
+			return i
+	return -1
+
+
+# Where the `focus`-th of `count` living enemies is drawn. Battle signals count living enemies;
+# fallen ones keep their slots, so map through whichever living list the signal counted.
+func living_rect(focus: int, count: int) -> Rect2:
+	var shown := shown_enemies()
+	for alive: Array in [battle.living(), last_alive]:
+		if alive.size() == count and focus >= 0 and focus < count:
+			var slot := _index_of(shown, alive[focus])
+			if slot >= 0:
+				return enemy_rect(slot, shown.size())
+	return enemy_rect(focus, count)
 
 
 # Phase of the end-of-fight sequence and progress through it: settle, flash, drop, hold, done.
@@ -368,13 +404,29 @@ func beaten_pose(phase: Array) -> String:
 
 
 # Defeated look for portraits without defeated art: dimmed, with knocked-out eyes.
-func _knocked_out(rect: Rect2) -> void:
+# A fallen enemy keeps its slot: its defeated portrait greyed out, an empty HP bar and "Defeated" in
+# place of its move. No intent, cast bar, badges or click target.
+func _draw_fallen(enemy: Dictionary, rect: Rect2, multiple: bool) -> void:
+	var definition: Array = Data.ENEMIES[enemy.id]
+	var s := rect.size.x
+	var y := rect.position.y - 18
+	art.text(definition[0], Vector2(rect.position.x + s * 0.5, y + 4), 10 if multiple else 14, Color(Art.MUTED, 0.6), true, true)
+	art.portrait(rect, definition[5], definition[0], Color(Art.BORDER, 0.5), "defeat", true)
+	if not art.has_pose(definition[5], "defeat"):
+		_knocked_out(rect, true)
+	_bar(Rect2(rect.position.x, y + s + 26, s, 9), 0.0, Color("#ff3057"))
+	art.text("0 / %d HP" % enemy.max_hp, Vector2(rect.position.x + s * 0.5, y + s + 51), 11, Color(Art.MUTED, 0.7), true, false, true)
+	art.text("Defeated", Vector2(rect.position.x + s * 0.5, y + s + 72), 10 if multiple else 12, Color(Art.MUTED, 0.8), true, true)
+
+
+func _knocked_out(rect: Rect2, grey := false) -> void:
 	art.box(rect.grow(-3), Color(0.05, 0.03, 0.1, 0.55), 11)
 	var size := rect.size.x * 0.09
 	for side in [-1.0, 1.0]:
 		var eye := rect.get_center() + Vector2(side * rect.size.x * 0.17, -rect.size.y * 0.08)
-		draw_line(eye - Vector2(size, size), eye + Vector2(size, size), Color("#ff5a6e"), 3.0, true)
-		draw_line(eye + Vector2(-size, size), eye + Vector2(size, -size), Color("#ff5a6e"), 3.0, true)
+		var mark := Color("#9a9aa6") if grey else Color("#ff5a6e")
+		draw_line(eye - Vector2(size, size), eye + Vector2(size, size), mark, 3.0, true)
+		draw_line(eye + Vector2(-size, size), eye + Vector2(size, -size), mark, 3.0, true)
 
 
 func _beaten_flash(rect: Rect2, phase: Array, beaten: bool) -> void:
@@ -1693,7 +1745,7 @@ func _draw_battle() -> void:
 	var class_name_text := "WIZARD" if battle.active == 0 else "WARRIOR"
 	var changing := battle.switch_progress > 0.0
 	_hud_panel(Rect2(212, 140, 344, hud_column_bottom(hero.abilities.size(), battle.party.size()) - 140))
-	_hud_panel(enemy_panel_rect(battle.living().size() if ending.is_empty() else ending.enemies.size(), battle.bonus))
+	_hud_panel(enemy_panel_rect(shown_enemies().size(), battle.bonus))
 	_hud_panel(BOTTOM_PANEL)
 	if battle.message_time > 0.0 or (battle.chain_time > 0 and battle.last_chain > 1):
 		_hud_panel(attack_name_rect().grow_individual(0, 4, 0, 6))
@@ -1798,14 +1850,19 @@ func _draw_battle() -> void:
 	_draw_field(glyphs)
 	var phase: Array = ending_phase()
 	var alive: Array = battle.living() if ending.is_empty() else ending.enemies
-	for i in alive.size():
-		var enemy: Dictionary = alive[i]
+	var shown := shown_enemies()
+	for slot in shown.size():
+		var enemy: Dictionary = shown[slot]
 		var definition: Array = Data.ENEMIES[enemy.id]
-		var multiple := alive.size() > 2
-		var rect := enemy_rect(i, alive.size())
+		var multiple := shown.size() > 2
+		var rect := enemy_rect(slot, shown.size())
 		var x := rect.position.x
 		var y := rect.position.y - 18
 		var s := rect.size.x
+		var i := _index_of(alive, enemy)
+		if i < 0:
+			_draw_fallen(enemy, rect, multiple)
+			continue
 		var selected := battle.target == i
 		art.text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, Art.INK if selected else Art.MUTED, true, true)
 		var pose := _pose(enemy.hp, enemy.hurt > battle.time)
@@ -1825,9 +1882,9 @@ func _draw_battle() -> void:
 		_bar(Rect2(x, y + s + 59, s, 8), charge, Color("#ffbd4f"))
 		art.text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, Art.MUTED, true)
 		if ending.is_empty() and enemy.hp > 0:
-			_draw_intent(battle.enemy_intent(enemy), intent_rect(i, alive.size()), multiple)
+			_draw_intent(battle.enemy_intent(enemy), intent_rect(slot, shown.size()), multiple)
 		if targeting >= 0 and ending.is_empty():
-			_target_badge(target_badge_rect(i, alive.size()), i + 1)
+			_target_badge(target_badge_rect(slot, shown.size()), i + 1)
 		toolbar.append([rect.grow(6), click_enemy.bind(i)])
 	_draw_lasting(alive)
 	for fx: Dictionary in move_effects:
@@ -1929,7 +1986,7 @@ func _on_weapon_struck(weapon: int, focus: int, count: int, damage: int) -> void
 	var rects := weapon_meter_rects(Battle.weapons(battle.party[battle.active]).size())
 	var from: Vector2 = rects[weapon].get_center() if weapon < rects.size() else HERO_CENTER
 	var entry: Dictionary = Battle.weapons(battle.party[battle.active])[weapon]
-	weapon_hits.append({"weapon": weapon, "from": from, "to": enemy_rect(focus, count).get_center(), "damage": damage, "color": Data.RARITY_COLORS[Data.EQUIPMENT[entry.id].rarity], "t": 0.0})
+	weapon_hits.append({"weapon": weapon, "from": from, "to": living_rect(focus, count).get_center(), "damage": damage, "color": Data.RARITY_COLORS[Data.EQUIPMENT[entry.id].rarity], "t": 0.0})
 
 
 # A weapon strike: a spinning blade flies to the enemy, then a cross slash and the damage number.
@@ -2193,11 +2250,11 @@ func _on_ability_used(id: String, focus: int, count: int) -> void:
 	var points := []
 	for i in count:
 		if AbilityFx.base(id) in AbilityFx.ALL_TARGETS or i == focus:
-			points.append(enemy_rect(i, count).get_center())
+			points.append(living_rect(i, count).get_center())
 	if AbilityFx.base(id) == "rainbow-blast":
 		points.clear()
 		for i in count:
-			points.append(enemy_rect(i, count).get_center())
+			points.append(living_rect(i, count).get_center())
 	var row_y := BOARD_POS.y + (battle.board.cursor.y - battle.board.rise) * TILE
 	effects.append(AbilityFx.make(id, HERO_CENTER, points, row_y, FIELD))
 
@@ -2209,7 +2266,7 @@ func _on_garbage_revealed(cell: Vector2i, kind: String) -> void:
 func _on_enemy_moved(focus: int, count: int, enemy_id: String, move: String) -> void:
 	var enemy: Dictionary = battle.living()[focus]
 	var column_x := BOARD_POS.x + (clampi(enemy.get("marker", 0), 0, Board.COLS - 1) + 0.5) * TILE
-	move_effects.append(EnemyFx.make(enemy_id, move, enemy_rect(focus, count).get_center(), HERO_CENTER, FIELD, column_x))
+	move_effects.append(EnemyFx.make(enemy_id, move, living_rect(focus, count).get_center(), HERO_CENTER, FIELD, column_x))
 
 
 func _age_effects(dt: float) -> void:
@@ -2288,8 +2345,12 @@ func _draw_enemy_badges(rect: Rect2, enemy: Dictionary, small: bool) -> void:
 func _draw_lasting(alive: Array) -> void:
 	var t := 0.0 if reduce_motion else duration
 	var centers := []
-	for i in alive.size():
-		centers.append(enemy_rect(i, alive.size()).get_center())
+	var shown := shown_enemies()
+	var rects := []
+	for enemy: Dictionary in alive:
+		var slot := _index_of(shown, enemy)
+		rects.append(enemy_rect(slot, shown.size()) if slot >= 0 else Rect2())
+		centers.append(rects[-1].get_center())
 	for entry: Array in lasting_looks():
 		EnemyFx.draw_lasting(self, entry[0], t, HERO_CENTER, FIELD, centers, entry[1], reduce_motion)
 	for i in alive.size():
@@ -2297,7 +2358,7 @@ func _draw_lasting(alive: Array) -> void:
 		for element: int in alive[i].barrier:
 			colors.append(Art.COLORS[element])
 		for look: String in enemy_looks(alive[i], battle.time):
-			EnemyFx.draw_enemy_state(self, look, enemy_rect(i, alive.size()), t + i, colors, reduce_motion)
+			EnemyFx.draw_enemy_state(self, look, rects[i], t + i, colors, reduce_motion)
 
 
 func _on_garbage_landed(_id: int, cells: int) -> void:
