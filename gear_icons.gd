@@ -226,7 +226,7 @@ static func _base(cv: CanvasItem, base: String, o: Vector2, u: float, main: Colo
 			for x in [42.0, 58.0]:
 				_line(cv, o, u, Vector2(x - 4, 42), Vector2(x + 4, 46), Color("#2a1f14"), 2.5)
 				_line(cv, o, u, Vector2(x - 4, 46), Vector2(x + 4, 42), Color("#2a1f14"), 2.5)
-			_poly(cv, o, u, [[32, 30], [50, 12], [68, 30], [60, 22], [50, 20], [40, 22]], Color("#2a1f14"))
+			_poly(cv, o, u, [[32, 30], [50, 12], [68, 30], [60, 25], [50, 21], [40, 25]], Color("#2a1f14"))
 		"shield":
 			_poly(cv, o, u, [[24, 20], [76, 20], [76, 50], [66, 70], [50, 84], [34, 70], [24, 50]], main)
 			_line(cv, o, u, Vector2(24, 20), Vector2(76, 20), main.lightened(0.2), 3.0)

@@ -11,6 +11,7 @@ const EnemyFx = preload("res://enemy_fx.gd")
 const GearIcons = preload("res://gear_icons.gd")
 const PotionIcons = preload("res://potion_icons.gd")
 const BossEmblems = preload("res://boss_emblems.gd")
+const ShopArt = preload("res://shop_art.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -1113,6 +1114,9 @@ func _background() -> void:
 		return
 	if scene == "service" and not paused and service_backdrop(node.get("kind", "")) != "":
 		_shrine_background()
+		return
+	if scene == "service" and not paused and node.get("kind", "") == "Shop":
+		_shop_background()
 		return
 	var screen := _screen_rect()
 	draw_polygon(PackedVector2Array([screen.position, Vector2(screen.end.x, screen.position.y), screen.end, Vector2(screen.position.x, screen.end.y)]),
@@ -2963,7 +2967,185 @@ func _shrine_background() -> void:
 		PackedColorArray([Color(dark, 0.0), Color(dark, 0.0), Color(dark, 0.5), Color(dark, 0.5)]))
 
 
+# The shop is an SNES-style store: stock sits on two shelves of three, each with a hanging price
+# tag, and a dialog box on the counter describes the hovered or focused item.
+const SHOP_DIALOG := Rect2(250, 626, 780, 118)
+const SHOP_LEAVE_Y := 772.0
+const SHOP_ICON := 72.0
+const PARCHMENT := Color("#e9d8a6")
+const TAG_INK := Color("#2a1a10")
+
+
+static func shop_slot_rect(i: int) -> Rect2:
+	var top: float = ShopArt.SHELF_TOPS[floori(i / 3.0)]
+	return Rect2(ShopArt.SLOT_X[i % 3] - 120.0, top - 100.0, 240.0, 172.0)
+
+
+static func shop_tag_rect(i: int) -> Rect2:
+	var slot := shop_slot_rect(i)
+	return Rect2(slot.get_center().x - 86.0, slot.position.y + 124.0, 172.0, 46.0)
+
+
+func _shop_texture() -> CanvasTexture:
+	if not backdrops.has("shop-art"):
+		var texture := CanvasTexture.new()
+		texture.diffuse_texture = ImageTexture.create_from_image(ShopArt.image())
+		texture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		backdrops["shop-art"] = texture
+	return backdrops["shop-art"]
+
+
+func _shop_background() -> void:
+	var screen := _screen_rect()
+	draw_rect(screen, ShopArt.WOOD[1])
+	draw_texture_rect(_shop_texture(), Rect2(ShopArt.ORIGIN, Vector2(ShopArt.W, ShopArt.H) * ShopArt.PIXEL), false)
+
+
+# Price, affordability and why an item can't be bought ("" when it can).
+func _shop_offer(id: String) -> Array:
+	if Data.POTIONS.has(id):
+		if route.gold < Data.POTION_PRICE:
+			return [Data.POTION_PRICE, "Not enough gold"]
+		return [Data.POTION_PRICE, "Potion bag is full" if route.potions.size() >= Data.MAX_POTIONS else ""]
+	var price: int = Data.EQUIPMENT[id].price
+	if route.gold < price:
+		return [price, "Not enough gold"]
+	return [price, "No one in the party can use this" if _eligible(id).is_empty() else ""]
+
+
+# The stock index under the mouse, else the keyboard-focused one; -1 for none.
+func shop_inspected() -> int:
+	if service.has("assign"):
+		return -1
+	for i in service.stock.size():
+		if shop_slot_rect(i).has_point(mouse_point):
+			return i
+	if card_focus >= 0 and card_focus < compare_cards.size():
+		for i in service.stock.size():
+			if shop_slot_rect(i) == compare_cards[card_focus][0]:
+				return i
+	return -1
+
+
+# Gear on the shelves joins the comparison popup, V details and arrow-key focus like reward cards.
+func _shop_cards() -> void:
+	if service.has("assign"):
+		return
+	for i in service.stock.size():
+		if not Data.POTIONS.has(service.stock[i]):
+			compare_cards.append([shop_slot_rect(i), service.stock[i]])
+
+
+func _draw_shop() -> void:
+	art.text("Shop", Vector2(640, 70), 38, Color("#ffd55f"), true, true)
+	var header := "%d Gold   /   Potions: %s" % [route.gold, "" if not route.potions.is_empty() else "none"]
+	var header_w := art.width_of(header, 16) + route.potions.size() * 30.0
+	art.box(Rect2(640 - header_w * 0.5 - 16, 102, header_w + 32, 34), Color(0.05, 0.03, 0.02, 0.85), 6, ShopArt.WOOD[5], 2)
+	art.text(header, Vector2(640 - header_w * 0.5, 125), 16, Art.INK)
+	for k in route.potions.size():
+		PotionIcons.draw(art.canvas, route.potions[k], Rect2(640 - header_w * 0.5 + art.width_of(header, 16) + 4 + k * 30, 106, 26, 26))
+	var assigning: bool = service.has("assign")
+	_shop_cards()
+	var inspected := shop_inspected()
+	for i in service.stock.size():
+		var id: String = service.stock[i]
+		var offer := _shop_offer(id)
+		_shop_item(i, id, offer[0], offer[1] == "", i == inspected)
+		if offer[1] == "" and not assigning:
+			toolbar.append([shop_slot_rect(i), _buy.bind(i)])
+	_shop_dialog(inspected)
+	if assigning:
+		var id: String = service.stock[service.assign]
+		draw_rect(_screen_rect(), Color(0, 0, 0, 0.45))
+		_snes_box(Rect2(410, 262, 460, 256))
+		art.text("Who should equip %s?" % Data.EQUIPMENT[id].name, Vector2(640, 306), 18, Art.INK, true, true)
+		_center_button(340, "Wizard", _buy.bind(service.assign, 0), true)
+		_center_button(396, "Warrior", _buy.bind(service.assign, 1), true)
+		_center_button(452, "Cancel", func() -> void: service.erase("assign"))
+
+
+func _shop_item(i: int, id: String, price: int, ok: bool, focused: bool) -> void:
+	var slot := shop_slot_rect(i)
+	var cx := slot.get_center().x
+	var top := slot.position.y + 100.0
+	var potion := Data.POTIONS.has(id)
+	var rarity: String = Data.POTIONS[id][1] if potion else Data.EQUIPMENT[id].rarity
+	var tint: Color = Data.RARITY_COLORS[rarity]
+	var lift := 0.0
+	if focused:
+		lift = -6.0 if reduce_motion else -6.0 - 3.0 * absf(sin(duration * 4.0))
+		for ring in 4:
+			draw_circle(Vector2(cx, top - 40), 30.0 + ring * 7.0, Color(tint, 0.07), true, -1, true)
+	draw_rect(Rect2(cx - 26, top - 3, 52, 3), Color(0, 0, 0, 0.35))
+	var icon := Rect2(cx - SHOP_ICON * 0.5, top - SHOP_ICON - 2 + lift, SHOP_ICON, SHOP_ICON)
+	if potion:
+		PotionIcons.draw(art.canvas, id, icon, not ok)
+	else:
+		GearIcons.draw(art.canvas, id, icon, not ok)
+	if focused:
+		# A bouncing SNES-style pointer above the item.
+		var tip := Vector2(cx, icon.position.y - 4)
+		draw_primitive(PackedVector2Array([tip + Vector2(0, 3), tip + Vector2(-14, -14), tip + Vector2(14, -14)]), PackedColorArray([ShopArt.WOOD[0]]), PackedVector2Array())
+		draw_primitive(PackedVector2Array([tip, tip + Vector2(-10, -12), tip + Vector2(10, -12)]), PackedColorArray([Color("#ffd55f")]), PackedVector2Array())
+	# The tag hangs from the shelf's front edge on two strings.
+	var tag := shop_tag_rect(i)
+	for sx: float in [tag.position.x + 26, tag.end.x - 26]:
+		draw_line(Vector2(sx, top + 14), Vector2(sx, tag.position.y + 2), Color("#d8c89a"), 2.0)
+	art.box(tag.grow(1), ShopArt.WOOD[0], 4)
+	art.box(tag, PARCHMENT.lightened(0.12) if focused else PARCHMENT, 3, tint if focused else Color("#8a6a3a"), 2)
+	draw_rect(Rect2(tag.position + Vector2(8, 8), Vector2(8, 8)), tint)
+	draw_rect(Rect2(tag.position + Vector2(8, 8), Vector2(8, 8)), ShopArt.WOOD[0], false, 1.0)
+	var title: String = Data.POTIONS[id][0] if potion else Data.EQUIPMENT[id].name
+	art.text(title, Vector2(tag.get_center().x + 6, tag.position.y + 19), 13 if title.length() <= 18 else 11, TAG_INK, true, true)
+	art.text("%d G" % price, Vector2(tag.get_center().x + 6, tag.position.y + 39), 15, Color("#6b3d00") if ok else Color("#a02020"), true, true)
+
+
+# An SNES-style dialog window: deep blue gradient with a light double border.
+func _snes_box(rect: Rect2) -> void:
+	draw_rect(rect.grow(4), ShopArt.WOOD[0])
+	draw_polygon(PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]),
+		PackedColorArray([Color("#2c3f9e"), Color("#2c3f9e"), Color("#0f1848"), Color("#0f1848")]))
+	draw_rect(rect, Color("#f0f0f8"), false, 3.0)
+	draw_rect(rect.grow(-5), Color("#8a9ad8"), false, 1.0)
+
+
+func _shop_dialog(i: int) -> void:
+	var rect := SHOP_DIALOG
+	_snes_box(rect)
+	var left := rect.position.x + 24
+	if i < 0:
+		var greeting: String = service.text if not service.text.is_empty() else "Welcome, traveler! Have a look at my wares."
+		art.text(greeting, Vector2(left, rect.position.y + 38), 18, Color("#ffd55f") if not service.text.is_empty() else Art.INK, false, true)
+		art.text("Click an item to buy it.   ← → browse   Enter buy", Vector2(left, rect.position.y + 68), 14, Color("#c8d0f0"))
+	else:
+		var id: String = service.stock[i]
+		var potion := Data.POTIONS.has(id)
+		var offer := _shop_offer(id)
+		var rarity: String = Data.POTIONS[id][1] if potion else Data.EQUIPMENT[id].rarity
+		var title: String = Data.POTIONS[id][0] if potion else Data.EQUIPMENT[id].name
+		art.text(title, Vector2(left, rect.position.y + 30), 18, Data.RARITY_COLORS[rarity], false, true)
+		var kind := "%s Potion" % rarity.capitalize()
+		if not potion:
+			var definition: Dictionary = Data.EQUIPMENT[id]
+			kind = "%s %s%s" % [rarity.capitalize(), Data.SLOT_NAMES[definition.slot], "" if definition.only == "" else " / " + definition.only.capitalize()]
+		art.text(kind, Vector2(left + art.width_of(title, 18, true) + 14, rect.position.y + 30), 13, Color("#c8d0f0"))
+		var price := "%d G" % offer[0]
+		art.text(price, Vector2(rect.end.x - 24 - art.width_of(price, 18, true), rect.position.y + 30), 18, Color("#ffd55f"), false, true)
+		if offer[1] != "":
+			art.text(offer[1], Vector2(rect.end.x - 24 - art.width_of(offer[1], 13), rect.position.y + 52), 13, Color("#ff7a6a"))
+		var text: String = Data.POTIONS[id][2] if potion else Data.EQUIPMENT[id].text
+		var lines := art.wrap(text, rect.size.x - 250, 14)
+		for k in mini(lines.size(), 3):
+			art.text(lines[k], Vector2(left, rect.position.y + 56 + k * 19), 14, Art.INK)
+	if not compare_cards.is_empty():
+		art.text("Hover + V: stat details", Vector2(rect.end.x - 24 - art.width_of("Hover + V: stat details", 12), rect.end.y - 12), 12, Color("#a8b0d8"))
+
+
 func _draw_service() -> void:
+	if node.kind == "Shop":
+		_draw_shop()
+		_center_button(SHOP_LEAVE_Y, "Continue route", _advance_route, false, not service.has("assign"))
+		return
 	var cx := 640.0
 	if node.kind == "Shrine":
 		cx = SHRINE_CX
@@ -2981,35 +3163,6 @@ func _draw_service() -> void:
 			art.portrait(Rect2(574, 260, 132, 132), "warrior", "Warrior", Art.ACCENT)
 			art.text("A Warrior offers to join the party. He starts at level 1.", Vector2(640, 430), 18, Art.INK, true)
 			_center_button(470, "Recruit Warrior", _recruit, true, route.party.size() < 2)
-		"Shop":
-			if service.has("assign"):
-				var id: String = service.stock[service.assign]
-				art.text("Who should equip %s?" % Data.EQUIPMENT[id].name, Vector2(640, 300), 20, Art.INK, true)
-				_center_button(340, "Wizard", _buy.bind(service.assign, 0), true)
-				_center_button(396, "Warrior", _buy.bind(service.assign, 1), true)
-				_center_button(452, "Cancel", func() -> void: service.erase("assign"))
-			else:
-				for i in service.stock.size():
-					var id: String = service.stock[i]
-					var rect := Rect2(95 + i * 185, 250, 175, 250)
-					if Data.POTIONS.has(id):
-						var potion: Array = Data.POTIONS[id]
-						var ok: bool = route.gold >= Data.POTION_PRICE and route.potions.size() < Data.MAX_POTIONS
-						art.box(rect, Art.PANEL, 10, Data.RARITY_COLORS[potion[1]] if ok else Art.BORDER)
-						art.text(potion[0], rect.position + Vector2(87, 26), 15, Data.RARITY_COLORS[potion[1]], true, true)
-						PotionIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(87 - ITEM_ICON * 0.5, 40), Vector2.ONE * ITEM_ICON), not ok)
-						var lines := art.wrap(potion[2], rect.size.x - 20, 12)
-						for k in lines.size():
-							art.text(lines[k], rect.position + Vector2(87, 60 + ITEM_ICON + k * 17), 12, Art.INK, true)
-						art.text("%d G" % Data.POTION_PRICE, rect.position + Vector2(87, 238), 13, Color("#ffc65b"), true, true)
-						if ok:
-							toolbar.append([rect, _buy.bind(i)])
-					else:
-						var price: int = Data.EQUIPMENT[id].price
-						compare_cards.append([rect, id])
-						_item_card(rect, id, _buy.bind(i), "%d G" % price, route.gold >= price and not _eligible(id).is_empty())
-				if not compare_cards.is_empty():
-					art.text("Hover + V: stat details", Vector2(640, 525), 12, Art.MUTED, true)
 		"Blacksmith":
 			if service.has("result"):
 				var result: String = service.result
