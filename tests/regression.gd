@@ -770,6 +770,63 @@ func _map_hover() -> void:
 	check(game.map_hover.get(Vector2i(Route.COLUMNS - 1, 0), 0.0) == 1.0, "Hovering the reachable boss emblem grows it")
 
 
+func _snes_shop() -> void:
+	var Game = load("res://game.gd")
+	var ShopArt = load("res://shop_art.gd")
+	var picture: Image = ShopArt.image()
+	var colors := {}
+	for y in range(0, picture.get_height(), 2):
+		for x in range(0, picture.get_width(), 2):
+			colors[picture.get_pixel(x, y)] = true
+	check(picture.get_size() == Vector2i(ShopArt.W, ShopArt.H) and colors.size() <= 48, "The shop is low-res pixel art with a small palette: %s colours" % colors.size())
+	var drawn := Rect2(ShopArt.ORIGIN, Vector2(ShopArt.W, ShopArt.H) * ShopArt.PIXEL)
+	check(drawn.encloses(Rect2(Vector2.ZERO, Game.VIEW)) and is_equal_approx(drawn.position.x / ShopArt.PIXEL, roundf(drawn.position.x / ShopArt.PIXEL)), "The store art covers the view at a whole-pixel scale")
+	var layout := []
+	var leave := Rect2(640 - 112, Game.SHOP_LEAVE_Y, 224, 43)
+	for i in 6:
+		var slot: Rect2 = Game.shop_slot_rect(i)
+		var tag: Rect2 = Game.shop_tag_rect(i)
+		var shelf: float = ShopArt.SHELF_TOPS[floori(i / 3.0)]
+		if not slot.encloses(tag) or tag.position.y <= shelf or slot.position.y + 100.0 != shelf or slot.intersects(Game.SHOP_DIALOG) or not Rect2(Vector2.ZERO, Game.VIEW).encloses(slot):
+			layout.append([i, slot, tag])
+		for j in i:
+			if slot.intersects(Game.shop_slot_rect(j)):
+				layout.append([i, "overlaps", j])
+	check(layout.is_empty() and not Game.SHOP_DIALOG.intersects(leave) and Game.SHOP_DIALOG.position.y > ShopArt.COUNTER_TOP, "Items sit on two shelves of three with tags below, clear of the counter dialog and Leave: %s" % [layout])
+	var game = Game.new()
+	made_games.append(game)
+	game.route = Route.new(11, 3)
+	game.route.recruit()
+	game.route.gold = 60
+	game.node = {"kind": "Shop", "region": 0, "pack": []}
+	game._open_service()
+	var stock: Array = game.service.stock
+	var potion: int = stock.size() - 1
+	check(Data.POTIONS.has(stock[potion]), "The shop's last shelf spot holds the potion")
+	game._shop_cards()
+	check(game.compare_cards.size() == potion and game.compare_cards[0][0] == Game.shop_slot_rect(0), "Shelf gear gets the comparison popup and V details like reward cards")
+	game.mouse_point = Game.shop_slot_rect(1).get_center()
+	check(game.shop_inspected() == 1 and game.compare_target() == 1, "Hovering a shelf item inspects it and opens its comparison")
+	game.mouse_point = Game.shop_tag_rect(potion).get_center()
+	check(game.shop_inspected() == potion, "Hovering a price tag inspects that item, potions included")
+	game.mouse_point = Vector2(-50, -50)
+	check(game.shop_inspected() == -1, "Nothing is inspected without hover or focus")
+	_press(game, KEY_RIGHT)
+	_press(game, KEY_RIGHT)
+	check(game.shop_inspected() == 1 and game.compare_target() == 1, "Arrow keys move focus along the shelves")
+	check(game._shop_offer(stock[potion]) == [Data.POTION_PRICE, ""], "An affordable potion can be bought")
+	game.route.gold = 0
+	check(game._shop_offer(stock[0])[1] == "Not enough gold", "Unaffordable items say why")
+	game.route.gold = 500
+	for i in Data.MAX_POTIONS:
+		game.route.add_potion(stock[potion])
+	check(game._shop_offer(stock[potion])[1] == "Potion bag is full", "A full potion bag blocks potion purchases")
+	game.compare_cards.clear()
+	game.service.assign = 0
+	game._shop_cards()
+	check(game.compare_cards.is_empty() and game.shop_inspected() == -1, "Choosing who equips an item pauses the shelves")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2762,6 +2819,7 @@ func _physics() -> void:
 	_title_screen()
 	_boss_emblems()
 	_map_hover()
+	_snes_shop()
 	_shrine_backdrop()
 	_victory_lineup()
 	_stat_details()
