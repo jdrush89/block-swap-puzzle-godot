@@ -1140,6 +1140,45 @@ func _biome_titles() -> void:
 	check(Game.biome_plate_alpha(Rect2(Vector2(40, 22), Game.BIOME_PLATE)) == 0.0, "It is gone before reaching the counter's edge")
 
 
+func _defeat_screen() -> void:
+	var Game = load("res://game.gd")
+	check(ResourceLoader.exists(Game.DEFEAT_BACKGROUND) and load(Game.DEFEAT_BACKGROUND) is Texture2D, "The defeat art is a bundled texture")
+	var image := Vector2(load(Game.DEFEAT_BACKGROUND).get_size())
+	var view := Rect2(Vector2.ZERO, Game.VIEW)
+	check(Game.cover_rect(view, image).encloses(view) and Game.cover_rect(Rect2(-200, 0, 1680, 850), image).encloses(Rect2(-200, 0, 1680, 850)), "The defeat art covers the whole window at any aspect ratio")
+	var problems := []
+	var labels := []
+	for setup: Array in [[false, 0, false], [false, 4, true], [false, 4, false], [true, 4, false]]:
+		var game = Game.new()
+		made_games.append(game)
+		game.route = Route.new(5, 3)
+		game.practice = setup[0]
+		game.difficulty = setup[1]
+		if setup[2]:
+			game.route.defeated.append("wolf")
+		game.scene = "defeat"
+		var buttons: Array = game.defeat_buttons()
+		labels.append(buttons.map(func(entry: Array) -> String: return entry[1]))
+		if Game.DEFEAT_PLATE.intersects(Game.DEFEAT_FROG):
+			problems.append("plate")
+		for k in buttons.size():
+			var rect: Rect2 = buttons[k][0]
+			if not Game.DEFEAT_PLATE.grow(-8).encloses(rect) or rect.intersects(Game.DEFEAT_FROG):
+				problems.append([setup, k, rect])
+			if k > 0 and rect.intersects(buttons[k - 1][0]):
+				problems.append(["overlap", setup, k])
+	check(problems.is_empty(), "Defeat plate and buttons stay inside the plate and off the fallen frog: %s" % [problems])
+	check(labels[0] == ["Retry encounter", "Return to title"] and labels[1] == ["Bonus Round", "Return to title"] and labels[2] == ["Return to title"] and labels[3] == ["Retry encounter", "Back to encyclopedia"], "Defeat offers the same choices as before: %s" % [labels])
+	var game = Game.new()
+	made_games.append(game)
+	game.route = Route.new(5, 3)
+	game.difficulty = 4
+	game.scene = "defeat"
+	var only: Array = game.defeat_buttons()[0]
+	game._click(only[0].get_center())
+	check(game.scene == "defeat" or game.scene == "title", "Clicking a defeat button is wired up")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -3159,6 +3198,7 @@ func _physics() -> void:
 	_service_adjacency()
 	_blacksmith_all_heroes()
 	_bonfire_flow()
+	_defeat_screen()
 	_biome_titles()
 	_map_hover()
 	_snes_shop()

@@ -1222,6 +1222,9 @@ func _background() -> void:
 	if scene == "battle" and battle != null:
 		_battle_background()
 		return
+	if scene == "defeat" and not paused:
+		_defeat_background()
+		return
 	if scene == "service" and not paused and service_backdrop(node.get("kind", "")) != "":
 		_shrine_background()
 		return
@@ -1280,6 +1283,10 @@ func _draw() -> void:
 # Start screen: the heroes' art fills the window. The title sits on a plate over the smoky sky and
 # the menu in a panel on the left, over the cave, so both heroes' faces stay clear.
 const TITLE_BACKGROUND := "res://assets/backgrounds/title.png"
+const DEFEAT_BACKGROUND := "res://assets/backgrounds/defeat.png"
+# The fallen frog in the defeat art, in view coordinates; the defeat plate and buttons keep above it.
+const DEFEAT_FROG := Rect2(200, 385, 1000, 300)
+const DEFEAT_PLATE := Rect2(340, 22, 600, 300)
 const TITLE_PLATE := Rect2(360, 34, 560, 108)
 const TITLE_MENU := Rect2(26, 172, 344, 470)
 const TITLE_PROMPT := Rect2(470, 172, 340, 52)
@@ -1307,6 +1314,45 @@ func _title_background() -> void:
 		PackedColorArray([Color(dark, 0.6), Color(dark, 0.6), Color(dark, 0.0), Color(dark, 0.0)]))
 	draw_polygon(PackedVector2Array([Vector2(left, 760), Vector2(screen.end.x, 760), Vector2(screen.end.x, screen.end.y), Vector2(left, screen.end.y)]),
 		PackedColorArray([Color(dark, 0.0), Color(dark, 0.0), Color(dark, 0.55), Color(dark, 0.55)]))
+
+
+func _defeat_background() -> void:
+	var screen := _screen_rect()
+	var texture := _backdrop(DEFEAT_BACKGROUND)
+	draw_texture_rect(texture, cover_rect(screen, Vector2(texture.get_size())), false)
+	var dark := Color(0.02, 0.01, 0.05)
+	draw_polygon(PackedVector2Array([screen.position, Vector2(screen.end.x, screen.position.y), Vector2(screen.end.x, 360), Vector2(screen.position.x, 360)]),
+		PackedColorArray([Color(dark, 0.55), Color(dark, 0.55), Color(dark, 0.0), Color(dark, 0.0)]))
+
+
+# The defeat screen's buttons, side by side along the bottom of the plate: [rect, label, action, strong].
+func defeat_buttons() -> Array:
+	var entries := []
+	if practice or difficulty < Data.RETRY_DIFFICULTY:
+		entries.append(["Retry encounter", _retry, true])
+	if not practice and route != null and not route.defeated.is_empty():
+		entries.append(["Bonus Round", _start_bonus, false])
+	entries.append(["Back to encyclopedia" if practice else "Return to title", _advance_route if practice else _title, entries.is_empty()])
+	var width := 180.0
+	var gap := 14.0
+	var left := DEFEAT_PLATE.get_center().x - (entries.size() * width + (entries.size() - 1) * gap) * 0.5
+	var buttons := []
+	for k in entries.size():
+		buttons.append([Rect2(left + k * (width + gap), DEFEAT_PLATE.end.y - 62, width, 43)] + entries[k])
+	return buttons
+
+
+func _draw_defeat(definition: Array) -> void:
+	var accent := Color("#fc6681")
+	var plate := DEFEAT_PLATE
+	art.box(plate, Color(0.04, 0.02, 0.07, 0.84), 14, Color(accent, 0.75), 2)
+	art.box(plate.grow(-6), Color(0, 0, 0, 0), 10, Color(accent, 0.25), 1)
+	_outlined("Defeat", Vector2(plate.get_center().x, plate.position.y + 70), 56, accent, true)
+	var portrait := Rect2(plate.get_center().x - 48, plate.position.y + 92, 96, 96)
+	art.portrait(portrait, definition[5], definition[0], accent, "victory")
+	art.text("Slain by %s" % definition[0], Vector2(plate.get_center().x, portrait.end.y + 26), 18, Art.INK, true, true)
+	for button: Array in defeat_buttons():
+		_button(button[0], button[1], button[2], button[3])
 
 
 # Text with a dark outline so it reads over the busy art.
@@ -4038,6 +4084,9 @@ func _draw_result() -> void:
 		return
 	var won := scene == "victory"
 	var definition: Array = Data.ENEMIES[result_info.enemy if won and result_info.has("enemy") else battle.enemies.back().id]
+	if not won:
+		_draw_defeat(definition)
+		return
 	var accent := Art.ACCENT if won else Color("#fc6681")
 	art.text("Victory!" if won else "Defeat", Vector2(640, 175), 64, accent, true, true)
 	var lineup: Array = result_info.get("enemies", []) if won else []
@@ -4073,12 +4122,6 @@ func _draw_result() -> void:
 			_draw_step()
 		else:
 			_center_button(562, "Back to encyclopedia" if practice else "Continue", _advance_route, true)
-	else:
-		if practice or difficulty < Data.RETRY_DIFFICULTY:
-			_center_button(442, "Retry encounter", _retry, true)
-		if not practice and not route.defeated.is_empty():
-			_center_button(498, "Bonus Round", _start_bonus)
-		_center_button(554, "Back to encyclopedia" if practice else "Return to title", _advance_route if practice else _title)
 
 
 const UI_CARD := Color("#1b1829")
