@@ -908,6 +908,41 @@ func _shop_potions() -> void:
 	check(game.shop_focus >= 0 and game.shop_focus < shelves, "Left moves focus back to the shelves")
 
 
+func _fallen_enemies() -> void:
+	var Game = load("res://game.gd")
+	var game = _targeting_game(["golem", "golem", "golem"])
+	var battle: Battle = game.battle
+	var first: Array = battle.enemies.duplicate()
+	battle.enemies[1].hp = 0
+	var shown: Array = game.shown_enemies()
+	check(shown.size() == 3 and range(3).all(func(k: int) -> bool: return is_same(shown[k], first[k])), "A fallen enemy keeps its slot in a multi-enemy fight")
+	check(game.living_rect(0, 2) == Game.enemy_rect(0, 3) and game.living_rect(1, 2) == Game.enemy_rect(2, 3), "Effects on the living land on their unshifted slots")
+	game.battle.resources[0] = [9, 9, 9, 9, 9, 9]
+	_press(game, KEY_1)
+	var before := _hps(game)
+	_press(game, KEY_2)
+	var after := _hps(game)
+	check(after[2] < before[2] and after[1] == 0 and after[0] == before[0], "Target numbers skip the fallen: 2 picks the third golem")
+	game.choose_target(2)
+	check(_hps(game) == after, "A fallen enemy can't be targeted")
+	# Summons and splits leave when they fall; the encounter's own enemies stay.
+	battle._spawn("fly")
+	check(game.shown_enemies().size() == 4, "A living summon takes the next slot")
+	battle.enemies[3].hp = 0
+	check(game.shown_enemies().size() == 3, "A fallen summon leaves the enemy column")
+	var solo = _targeting_game(["golem"])
+	solo.battle._spawn("fly")
+	solo.battle.enemies[1].hp = 0
+	check(solo.shown_enemies().size() == 1, "A lone enemy's fallen summon leaves")
+	# The end-of-fight sequence keeps every slot, with only the last standing drawn as beaten.
+	battle.enemies[2].hp = 0
+	battle.enemies[0].hp = 0
+	game.last_alive = [battle.enemies[0]]
+	battle.result = "victory"
+	game._begin_ending()
+	check(game.ending.shown.size() == 3 and game.ending.enemies.size() == 1 and is_same(game.ending.enemies[0], first[0]), "Victory keeps all three slots and beats the last standing")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2884,6 +2919,7 @@ func _physics() -> void:
 	_garbage_no_match()
 	_full_meter_glow()
 	_ability_targeting()
+	_fallen_enemies()
 	_fast_raise()
 	_chainable_swap()
 	_xp_curve()
