@@ -98,6 +98,8 @@ var label_layout := {}
 var map_target := 0.0
 # Reachable map node chosen with Up/Down (index into route.available()), or -1 for none.
 var map_focus := -1
+# Shop keyboard focus: a stock index, then stock.size() + belt slot; -1 for none.
+var shop_focus := -1
 # Eased 0..1 hover amount per map node, keyed by Vector2i(column, index).
 var map_hover := {}
 const HOVER_GROW := 0.2
@@ -706,6 +708,7 @@ func _open_service() -> void:
 	match node.kind:
 		"Shop":
 			service.stock = route.shop_stock()
+			shop_focus = -1
 		"Shrine":
 			service.type = route.roll_shrine()
 		"Event":
@@ -881,6 +884,9 @@ func _key(event: InputEventKey) -> void:
 		return
 	if paused:
 		_pause_key(key)
+		return
+	if scene == "service" and node.get("kind", "") == "Shop" and not event.echo:
+		_shop_key(key)
 		return
 	if scene in ["service", "victory"] and not event.echo and _card_key(key):
 		return
@@ -3006,30 +3012,156 @@ func _shop_offer(id: String) -> Array:
 	if Data.POTIONS.has(id):
 		if route.gold < Data.POTION_PRICE:
 			return [Data.POTION_PRICE, "Not enough gold"]
-		return [Data.POTION_PRICE, "Potion bag is full" if route.potions.size() >= Data.MAX_POTIONS else ""]
+		return [Data.POTION_PRICE, "Belt full: discard a potion first" if route.potions.size() >= Data.MAX_POTIONS else ""]
 	var price: int = Data.EQUIPMENT[id].price
 	if route.gold < price:
 		return [price, "Not enough gold"]
 	return [price, "No one in the party can use this" if _eligible(id).is_empty() else ""]
 
 
+# The potion belt hangs on the wall left of the shelves: the run's potions plus party HP.
+const BELT_PANEL := Rect2(14, 404, 204, 222)
+
+
+static func belt_slot_rect(k: int) -> Rect2:
+	return Rect2(BELT_PANEL.position.x + 14 + k * 62, BELT_PANEL.position.y + 36, 54, 54)
+
+
+static func belt_button_rect(drink: bool) -> Rect2:
+	return Rect2(BELT_PANEL.position.x + (10.0 if drink else 106.0), BELT_PANEL.position.y + 100, 88, 32)
+
+
+# A "who?" dialog (equip or drink) is open over the shop.
+func shop_modal() -> bool:
+	return service.has("assign") or service.has("drink")
+
+
 # The stock index under the mouse, else the keyboard-focused one; -1 for none.
 func shop_inspected() -> int:
-	if service.has("assign"):
+	if shop_modal():
 		return -1
 	for i in service.stock.size():
 		if shop_slot_rect(i).has_point(mouse_point):
 			return i
-	if card_focus >= 0 and card_focus < compare_cards.size():
-		for i in service.stock.size():
-			if shop_slot_rect(i) == compare_cards[card_focus][0]:
-				return i
-	return -1
+	for k in route.potions.size():
+		if belt_slot_rect(k).has_point(mouse_point):
+			return -1
+	return shop_focus if shop_focus >= 0 and shop_focus < service.stock.size() else -1
+
+
+# The belt slot under the mouse, else the keyboard-focused or clicked one; -1 for none.
+func belt_inspected() -> int:
+	if shop_modal():
+		return -1
+	for k in route.potions.size():
+		if belt_slot_rect(k).has_point(mouse_point):
+			return k
+	return belt_active()
+
+
+# The belt slot whose Drink/Discard buttons show: keyboard focus wins over the last click.
+func belt_active() -> int:
+	var focused: int = shop_focus - service.stock.size()
+	if shop_focus >= service.stock.size() and focused < route.potions.size():
+		return focused
+	var picked: int = service.get("belt", -1)
+	return picked if picked < route.potions.size() else -1
+
+
+# Why a belt potion can't be drunk here ("" when it can).
+func drink_problem(slot: int) -> String:
+	if not Data.POTIONS[route.potions[slot]][3].has("heal"):
+		return "Only health potions can be drunk outside battle"
+	for i in route.party.size():
+		if route.can_drink(i):
+			return ""
+	return "The party is already at full HP"
+
+
+func _drink(slot: int, hero_index := -1) -> void:
+	if slot < 0 or slot >= route.potions.size() or drink_problem(slot) != "":
+		return
+	var drinkers := []
+	for i in route.party.size():
+		if route.can_drink(i):
+			drinkers.append(i)
+	if hero_index < 0 and drinkers.size() > 1:
+		service.drink = slot
+		return
+	var hero: int = drinkers[0] if hero_index < 0 else hero_index
+	var id: String = route.potions[slot]
+	var healed := route.drink_potion(slot, hero)
+	if healed < 0:
+		return
+	service.erase("drink")
+	service.erase("belt")
+	service.text = "%s drank a %s: +%d HP." % [_hero_name(hero), Data.POTIONS[id][0], healed]
+	_clamp_shop_focus()
+
+
+func _discard(slot: int) -> void:
+	if slot < 0 or slot >= route.potions.size():
+		return
+	var id: String = route.potions[slot]
+	route.discard_potion(slot)
+	service.erase("belt")
+	service.text = "Discarded a %s." % Data.POTIONS[id][0]
+	_clamp_shop_focus()
+
+
+func _clamp_shop_focus() -> void:
+	if shop_focus >= service.stock.size() + route.potions.size():
+		shop_focus = service.stock.size() + route.potions.size() - 1
+	_sync_card_focus()
+
+
+# Keeps the comparison popup's card focus on the focused shelf gear (potions have no comparison).
+func _sync_card_focus() -> void:
+	card_focus = -1
+	if shop_focus >= 0 and shop_focus < service.stock.size() and not Data.POTIONS.has(service.stock[shop_focus]):
+		card_focus = 0
+		for i in shop_focus:
+			if not Data.POTIONS.has(service.stock[i]):
+				card_focus += 1
+
+
+# Shop keys: ← → move along the shelves then the belt, Enter buys or drinks, X discards, and in a
+# "who?" dialog 1 / 2 pick the hero and C cancels.
+func _shop_key(key: int) -> bool:
+	if shop_modal():
+		var pick: int = {KEY_1: 0, KEY_KP_1: 0, KEY_2: 1, KEY_KP_2: 1}.get(key, -1)
+		if pick >= 0 and pick < route.party.size():
+			if service.has("assign"):
+				_buy(service.assign, pick)
+			else:
+				_drink(service.drink, pick)
+		elif key in [KEY_C, KEY_BACKSPACE]:
+			service.erase("assign")
+			service.erase("drink")
+		return true
+	var total: int = service.stock.size() + route.potions.size()
+	if key in [KEY_LEFT, KEY_A, KEY_RIGHT, KEY_D] and total > 0:
+		var step := -1 if key in [KEY_LEFT, KEY_A] else 1
+		shop_focus = posmod(shop_focus + step, total) if shop_focus >= 0 else (0 if step > 0 else total - 1)
+		service.erase("belt")
+		_sync_card_focus()
+		return true
+	if key in [KEY_ENTER, KEY_SPACE] and shop_focus >= 0:
+		if shop_focus < service.stock.size():
+			_buy(shop_focus)
+			_clamp_shop_focus()
+		else:
+			_drink(shop_focus - service.stock.size())
+		return true
+	if key in [KEY_X, KEY_DELETE] and belt_active() >= 0:
+		_discard(belt_active())
+		return true
+	return false
 
 
 # Gear on the shelves joins the comparison popup, V details and arrow-key focus like reward cards.
 func _shop_cards() -> void:
-	if service.has("assign"):
+	if shop_modal():
 		return
 	for i in service.stock.size():
 		if not Data.POTIONS.has(service.stock[i]):
@@ -3038,30 +3170,71 @@ func _shop_cards() -> void:
 
 func _draw_shop() -> void:
 	art.text("Shop", Vector2(640, 70), 38, Color("#ffd55f"), true, true)
-	var header := "%d Gold   /   Potions: %s" % [route.gold, "" if not route.potions.is_empty() else "none"]
-	var header_w := art.width_of(header, 16) + route.potions.size() * 30.0
-	art.box(Rect2(640 - header_w * 0.5 - 16, 102, header_w + 32, 34), Color(0.05, 0.03, 0.02, 0.85), 6, ShopArt.WOOD[5], 2)
-	art.text(header, Vector2(640 - header_w * 0.5, 125), 16, Art.INK)
-	for k in route.potions.size():
-		PotionIcons.draw(art.canvas, route.potions[k], Rect2(640 - header_w * 0.5 + art.width_of(header, 16) + 4 + k * 30, 106, 26, 26))
-	var assigning: bool = service.has("assign")
+	var header := "%d Gold" % route.gold
+	var header_w := art.width_of(header, 16, true)
+	art.box(Rect2(640 - header_w * 0.5 - 22, 102, header_w + 44, 34), Color(0.05, 0.03, 0.02, 0.85), 6, ShopArt.WOOD[5], 2)
+	art.text(header, Vector2(640, 125), 16, Color("#ffd55f"), true, true)
+	var modal := shop_modal()
 	_shop_cards()
 	var inspected := shop_inspected()
 	for i in service.stock.size():
 		var id: String = service.stock[i]
 		var offer := _shop_offer(id)
 		_shop_item(i, id, offer[0], offer[1] == "", i == inspected)
-		if offer[1] == "" and not assigning:
+		if offer[1] == "" and not modal:
 			toolbar.append([shop_slot_rect(i), _buy.bind(i)])
-	_shop_dialog(inspected)
-	if assigning:
-		var id: String = service.stock[service.assign]
+	_draw_belt(modal)
+	_shop_dialog(inspected, belt_inspected())
+	if modal:
 		draw_rect(_screen_rect(), Color(0, 0, 0, 0.45))
-		_snes_box(Rect2(410, 262, 460, 256))
-		art.text("Who should equip %s?" % Data.EQUIPMENT[id].name, Vector2(640, 306), 18, Art.INK, true, true)
-		_center_button(340, "Wizard", _buy.bind(service.assign, 0), true)
-		_center_button(396, "Warrior", _buy.bind(service.assign, 1), true)
-		_center_button(452, "Cancel", func() -> void: service.erase("assign"))
+		_snes_box(Rect2(410, 262, 460, 276))
+		if service.has("assign"):
+			var id: String = service.stock[service.assign]
+			art.text("Who should equip %s?" % Data.EQUIPMENT[id].name, Vector2(640, 306), 18, Art.INK, true, true)
+			_center_button(340, "1  Wizard", _buy.bind(service.assign, 0), true)
+			_center_button(396, "2  Warrior", _buy.bind(service.assign, 1), true)
+		else:
+			var potion: String = route.potions[service.drink]
+			art.text("Who drinks the %s?" % Data.POTIONS[potion][0], Vector2(640, 306), 18, Art.INK, true, true)
+			for i in route.party.size():
+				var hero: Dictionary = route.party[i]
+				_center_button(340 + i * 56, "%d  %s   %d / %d HP" % [i + 1, _hero_name(i), hero.hp, hero.max_hp], _drink.bind(service.drink, i), true, route.can_drink(i))
+		_center_button(452, "Cancel", func() -> void: service.erase("assign"); service.erase("drink"))
+		art.text("1 / 2 choose     C cancel", Vector2(640, 522), 13, Color("#c8d0f0"), true)
+
+
+func _draw_belt(modal: bool) -> void:
+	var panel := BELT_PANEL
+	art.box(panel.grow(3), ShopArt.WOOD[0], 6)
+	art.box(panel, Color(0.10, 0.06, 0.03, 0.92), 5, ShopArt.WOOD[5], 2)
+	var full := route.potions.size() >= Data.MAX_POTIONS
+	art.text("Potion Belt", Vector2(panel.position.x + 12, panel.position.y + 24), 15, Color("#ffd55f"), false, true)
+	var count := "%d / %d" % [route.potions.size(), Data.MAX_POTIONS]
+	art.text(count, Vector2(panel.end.x - 12 - art.width_of(count, 14, true), panel.position.y + 24), 14, Color("#ff7a6a") if full else Art.INK, false, true)
+	var hovered := belt_inspected()
+	var active := belt_active()
+	for k in Data.MAX_POTIONS:
+		var slot := belt_slot_rect(k)
+		var lit := k < route.potions.size() and (k == hovered or k == active)
+		art.box(slot, Color(0.02, 0.015, 0.01, 0.9), 6, Color("#ffd55f") if lit else ShopArt.WOOD[3], 2 if lit else 1)
+		if k < route.potions.size():
+			PotionIcons.draw(art.canvas, route.potions[k], slot.grow(-5))
+			if not modal:
+				toolbar.append([slot, func() -> void: service.belt = k; shop_focus = -1; _sync_card_focus()])
+	if route.potions.is_empty():
+		art.text("Empty", Vector2(panel.get_center().x, panel.position.y + 116), 13, Art.MUTED, true)
+	elif active >= 0:
+		_button(belt_button_rect(true), "Drink", _drink.bind(active), true, not modal and drink_problem(active) == "")
+		_button(belt_button_rect(false), "Discard", _discard.bind(active), false, not modal)
+	else:
+		art.text("Click a potion", Vector2(panel.get_center().x, panel.position.y + 121), 13, Art.MUTED, true)
+	for i in route.party.size():
+		var hero: Dictionary = route.party[i]
+		var y := panel.position.y + 156 + i * 30
+		art.text(_hero_name(i), Vector2(panel.position.x + 12, y), 13, Art.INK, false, true)
+		var hp := "%d / %d" % [hero.hp, hero.max_hp]
+		art.text(hp, Vector2(panel.end.x - 12 - art.width_of(hp, 12, true), y), 12, Art.INK, false, true)
+		_bar(Rect2(panel.position.x + 12, y + 5, panel.size.x - 24, 8), float(hero.hp) / maxf(1.0, hero.max_hp), Color("#5ad06a"))
 
 
 func _shop_item(i: int, id: String, price: int, ok: bool, focused: bool) -> void:
@@ -3109,11 +3282,21 @@ func _snes_box(rect: Rect2) -> void:
 	draw_rect(rect.grow(-5), Color("#8a9ad8"), false, 1.0)
 
 
-func _shop_dialog(i: int) -> void:
+func _shop_dialog(i: int, belt := -1) -> void:
 	var rect := SHOP_DIALOG
 	_snes_box(rect)
 	var left := rect.position.x + 24
-	if i < 0:
+	if i < 0 and belt >= 0:
+		var id: String = route.potions[belt]
+		var potion: Array = Data.POTIONS[id]
+		art.text(potion[0], Vector2(left, rect.position.y + 30), 18, Data.RARITY_COLORS[potion[1]], false, true)
+		art.text("On your belt", Vector2(left + art.width_of(potion[0], 18, true) + 14, rect.position.y + 30), 13, Color("#c8d0f0"))
+		art.text(potion[2], Vector2(left, rect.position.y + 56), 14, Art.INK)
+		var problem := drink_problem(belt)
+		if problem != "":
+			art.text(problem, Vector2(rect.end.x - 24 - art.width_of(problem, 13), rect.position.y + 30), 13, Color("#ff7a6a"))
+		art.text(("Enter drink     " if problem == "" else "") + "X discard", Vector2(left, rect.position.y + 84), 14, Color("#c8d0f0"))
+	elif i < 0:
 		var greeting: String = service.text if not service.text.is_empty() else "Welcome, traveler! Have a look at my wares."
 		art.text(greeting, Vector2(left, rect.position.y + 38), 18, Color("#ffd55f") if not service.text.is_empty() else Art.INK, false, true)
 		art.text("Click an item to buy it.   ← → browse   Enter buy", Vector2(left, rect.position.y + 68), 14, Color("#c8d0f0"))
@@ -3144,7 +3327,7 @@ func _shop_dialog(i: int) -> void:
 func _draw_service() -> void:
 	if node.kind == "Shop":
 		_draw_shop()
-		_center_button(SHOP_LEAVE_Y, "Continue route", _advance_route, false, not service.has("assign"))
+		_center_button(SHOP_LEAVE_Y, "Continue route", _advance_route, false, not shop_modal())
 		return
 	var cx := 640.0
 	if node.kind == "Shrine":

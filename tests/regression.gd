@@ -820,11 +820,92 @@ func _snes_shop() -> void:
 	game.route.gold = 500
 	for i in Data.MAX_POTIONS:
 		game.route.add_potion(stock[potion])
-	check(game._shop_offer(stock[potion])[1] == "Potion bag is full", "A full potion bag blocks potion purchases")
+	check(game._shop_offer(stock[potion])[1] == "Belt full: discard a potion first", "A full potion belt blocks potion purchases")
 	game.compare_cards.clear()
 	game.service.assign = 0
 	game._shop_cards()
 	check(game.compare_cards.is_empty() and game.shop_inspected() == -1, "Choosing who equips an item pauses the shelves")
+
+
+func _shop_potions() -> void:
+	var Game = load("res://game.gd")
+	var game = Game.new()
+	made_games.append(game)
+	game.route = Route.new(11, 3)
+	game.route.recruit()
+	game.route.gold = 500
+	game.node = {"kind": "Shop", "region": 0, "pack": []}
+	game._open_service()
+	var route: Route = game.route
+	var stock: Array = game.service.stock
+	var potion_spot: int = stock.size() - 1
+	var shelf_potion: String = stock[potion_spot]
+	for id: String in ["time_potion", "health_potion", "armor_potion"]:
+		route.add_potion(id)
+	check(game._shop_offer(shelf_potion)[1] != "", "A full belt blocks buying a potion")
+	game._buy(potion_spot)
+	check(route.potions.size() == 3 and game.service.stock.size() == stock.size(), "Buying with a full belt does nothing")
+	# Mouse: click a belt potion, then Discard.
+	var layout_ok := true
+	for k in Data.MAX_POTIONS:
+		var slot: Rect2 = Game.belt_slot_rect(k)
+		layout_ok = layout_ok and Game.BELT_PANEL.encloses(slot) and not slot.intersects(Game.belt_button_rect(true))
+		for i in stock.size():
+			layout_ok = layout_ok and not Game.BELT_PANEL.intersects(Game.shop_slot_rect(i))
+	check(layout_ok and Game.BELT_PANEL.encloses(Game.belt_button_rect(true)) and Game.BELT_PANEL.encloses(Game.belt_button_rect(false)) and not Game.BELT_PANEL.intersects(Game.SHOP_DIALOG), "The belt panel holds its slots and buttons, clear of the shelves and counter dialog")
+	game.mouse_point = Game.belt_slot_rect(0).get_center()
+	check(game.belt_inspected() == 0 and game.shop_inspected() == -1, "Hovering a belt potion inspects it rather than the shelf")
+	game.service.belt = 0
+	check(game.belt_active() == 0 and game.drink_problem(0) == "Only health potions can be drunk outside battle", "Only health potions can be drunk in the shop")
+	game._discard(0)
+	check(route.potions == ["health_potion", "armor_potion"] and game.belt_active() == -1, "Discarding frees a belt slot: %s" % [route.potions])
+	check(game._shop_offer(shelf_potion)[1] == "", "With room on the belt, the shelf potion can be bought")
+	game._buy(potion_spot)
+	check(route.potions.size() == 3 and route.potions[2] == shelf_potion, "The bought potion goes on the belt")
+	# Drinking: full HP can't drink; one hurt hero drinks at once; two hurt heroes get asked.
+	for hero: Dictionary in route.party:
+		hero.hp = hero.max_hp
+	check(game.drink_problem(0) == "The party is already at full HP", "A healthy party can't drink")
+	game._drink(0)
+	check(route.potions.size() == 3, "Drinking at full HP does nothing")
+	route.party[1].hp = route.party[1].max_hp - 25
+	var before: int = route.party[1].hp
+	game._drink(0)
+	check(route.party[1].hp == before + 10 and route.potions.size() == 2 and not game.service.has("drink"), "The only hurt hero drinks a Health Potion straight away: %d -> %d" % [before, route.party[1].hp])
+	check("+10 HP" in game.service.text, "The shopkeeper reports the healing: %s" % game.service.text)
+	route.add_potion("greater_health_potion")
+	route.party[0].hp = 5
+	route.party[1].hp = route.party[1].max_hp - 3
+	game._drink(2)
+	check(game.service.get("drink", -1) == 2 and game.shop_modal() and game.shop_inspected() == -1, "With two hurt heroes the shop asks who drinks")
+	_press(game, KEY_C)
+	check(not game.shop_modal() and route.potions.size() == 3, "C cancels the who-drinks dialog")
+	game._drink(2)
+	_press(game, KEY_1)
+	check(route.party[0].hp == 25 and route.potions.size() == 2 and not game.shop_modal(), "Pressing 1 has the Wizard drink: hp %d" % route.party[0].hp)
+	var dead := Route.new(4, 3)
+	dead.add_potion("health_potion")
+	dead.party[0].hp = 0
+	check(dead.drink_potion(0, 0) == -1 and dead.potions.size() == 1, "A downed hero can't drink between fights")
+	# Keyboard: arrows run along the shelves then onto the belt; Enter drinks, X discards.
+	route.party[0].hp = 5
+	game.shop_focus = -1
+	game.service.erase("belt")
+	game.mouse_point = Vector2(-50, -50)
+	var shelves: int = game.service.stock.size()
+	for i in shelves + 1:
+		_press(game, KEY_RIGHT)
+	check(game.shop_focus == shelves and game.belt_active() == 0 and game.card_focus == -1, "Arrow keys move past the shelves onto the belt")
+	var first: String = route.potions[0]
+	_press(game, KEY_X)
+	check(route.potions.size() == 1 and first not in route.potions, "X discards the focused belt potion")
+	check(game.shop_focus == shelves, "Focus stays on the belt after discarding")
+	var hp: int = route.party[0].hp
+	if Data.POTIONS[route.potions[0]][3].has("heal"):
+		_press(game, KEY_ENTER)
+		check(route.party[0].hp > hp and route.potions.is_empty(), "Enter drinks the focused health potion")
+	_press(game, KEY_LEFT)
+	check(game.shop_focus >= 0 and game.shop_focus < shelves, "Left moves focus back to the shelves")
 
 
 func _esc_pause() -> void:
@@ -2820,6 +2901,7 @@ func _physics() -> void:
 	_boss_emblems()
 	_map_hover()
 	_snes_shop()
+	_shop_potions()
 	_shrine_backdrop()
 	_victory_lineup()
 	_stat_details()
