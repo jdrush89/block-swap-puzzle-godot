@@ -12,6 +12,7 @@ const GearIcons = preload("res://gear_icons.gd")
 const PotionIcons = preload("res://potion_icons.gd")
 const BossEmblems = preload("res://boss_emblems.gd")
 const ShopArt = preload("res://shop_art.gd")
+const BonfireArt = preload("res://bonfire_art.gd")
 const VIEW := Vector2(1280, 850)
 const BOARD_POS := Vector2(584, 157)
 const TILE := 45.0
@@ -985,6 +986,9 @@ func _key(event: InputEventKey) -> void:
 	if paused:
 		_pause_key(key)
 		return
+	if scene == "service" and node.get("kind", "") == "Bonfire" and not event.echo:
+		_bonfire_key(key)
+		return
 	if scene == "service" and node.get("kind", "") == "Shop" and not event.echo:
 		_shop_key(key)
 		return
@@ -1223,6 +1227,9 @@ func _background() -> void:
 		return
 	if scene == "service" and not paused and node.get("kind", "") == "Shop":
 		_shop_background()
+		return
+	if scene == "service" and not paused and node.get("kind", "") == "Bonfire":
+		_bonfire_background()
 		return
 	var screen := _screen_rect()
 	draw_polygon(PackedVector2Array([screen.position, Vector2(screen.end.x, screen.position.y), screen.end, Vector2(screen.position.x, screen.end.y)]),
@@ -3433,7 +3440,256 @@ func _shop_dialog(i: int, belt := -1) -> void:
 		art.text("Hover + V: stat details", Vector2(rect.end.x - 24 - art.width_of("Hover + V: stat details", 12), rect.end.y - 12), 12, Color("#a8b0d8"))
 
 
+# Bonfire: choose Rest or Train; Train picks a hero (skipped with one), then an ability, then confirms.
+# Rest also confirms. Every step after the first has Back; Leave is always at the bottom.
+const BONFIRE_CHOICES := [Rect2(350, 168, 280, 330), Rect2(650, 168, 280, 330)]
+const BONFIRE_MOVE := Vector2(180, 128)
+const BONFIRE_DESC := Rect2(290, 456, 700, 72)
+const BONFIRE_PANEL := Rect2(290, 168, 700, 340)
+const BONFIRE_CONFIRM := Rect2(418, 540, 210, 42)
+const BONFIRE_BACK := Rect2(652, 540, 210, 42)
+const BONFIRE_BACK_ONLY := Rect2(535, 540, 210, 42)
+const BONFIRE_LEAVE_Y := 772.0
+
+
+static func bonfire_move_rect(k: int, count: int) -> Rect2:
+	var per_row := mini(count, 4)
+	var row := floori(k / 4.0)
+	var in_row := mini(per_row, count - row * 4)
+	var width := in_row * BONFIRE_MOVE.x + (in_row - 1) * 14.0
+	return Rect2(Vector2(640 - width * 0.5 + (k % 4) * (BONFIRE_MOVE.x + 14.0), 168 + row * 142.0), BONFIRE_MOVE)
+
+
+func _bonfire_texture() -> CanvasTexture:
+	if not backdrops.has("bonfire-art"):
+		var texture := CanvasTexture.new()
+		texture.diffuse_texture = ImageTexture.create_from_image(BonfireArt.image())
+		texture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		backdrops["bonfire-art"] = texture
+	return backdrops["bonfire-art"]
+
+
+func _bonfire_background() -> void:
+	var screen := _screen_rect()
+	draw_rect(screen, BonfireArt.SKY[0])
+	draw_texture_rect(_bonfire_texture(), Rect2(BonfireArt.ORIGIN, Vector2(BonfireArt.W, BonfireArt.H) * BonfireArt.PIXEL), false)
+	var px := float(BonfireArt.PIXEL)
+	for cell: Array in BonfireArt.flame(0.0 if reduce_motion else duration):
+		draw_rect(Rect2(BonfireArt.FIRE_BASE + Vector2(cell[0] * px - px * 0.5, cell[1] * px), Vector2(px, px)), BonfireArt.FLAME[cell[2]])
+
+
+func bonfire_step() -> String:
+	return service.get("step", "choose")
+
+
+func _bonfire_go(step: String, extra := {}) -> void:
+	service.step = step
+	service.focus = -1
+	for key: String in extra:
+		service[key] = extra[key]
+
+
+func _bonfire_train() -> void:
+	if route.party.size() == 1:
+		_bonfire_go("move", {"hero": 0})
+	else:
+		_bonfire_go("hero")
+
+
+func _bonfire_back() -> void:
+	match bonfire_step():
+		"rest", "hero":
+			_bonfire_go("choose")
+		"move":
+			if route.party.size() == 1:
+				_bonfire_go("choose")
+			else:
+				_bonfire_go("hero")
+		"confirm":
+			_bonfire_go("move")
+
+
+func _bonfire_upgrade() -> void:
+	_upgrade(service.hero, service.ability)
+
+
+func _can_train() -> bool:
+	for i in route.party.size():
+		if not route.upgrade_options(i).is_empty():
+			return true
+	return false
+
+
+# What the current step offers, in focus order: [rect, action, enabled].
+func bonfire_options() -> Array:
+	match bonfire_step():
+		"choose":
+			return [[BONFIRE_CHOICES[0], _bonfire_go.bind("rest"), true], [BONFIRE_CHOICES[1], _bonfire_train, _can_train()]]
+		"rest":
+			return [[BONFIRE_CONFIRM, _rest, true], [BONFIRE_BACK, _bonfire_back, true]]
+		"hero":
+			var list := []
+			for i in route.party.size():
+				list.append([BONFIRE_CHOICES[i], _bonfire_go.bind("move", {"hero": i}), not route.upgrade_options(i).is_empty()])
+			list.append([BONFIRE_BACK_ONLY, _bonfire_back, true])
+			return list
+		"move":
+			var moves := route.upgrade_options(service.hero)
+			var list := []
+			for k in moves.size():
+				list.append([bonfire_move_rect(k, moves.size()), _bonfire_go.bind("confirm", {"ability": moves[k]}), true])
+			list.append([BONFIRE_BACK_ONLY, _bonfire_back, true])
+			return list
+		"confirm":
+			return [[BONFIRE_CONFIRM, _bonfire_upgrade, true], [BONFIRE_BACK, _bonfire_back, true]]
+	return []
+
+
+# The option under the mouse, else the keyboard-focused one; -1 for none.
+func bonfire_lit() -> int:
+	var options := bonfire_options()
+	for k in options.size():
+		if options[k][0].has_point(mouse_point) and options[k][2]:
+			return k
+	var focus: int = service.get("focus", -1)
+	return focus if focus < options.size() else -1
+
+
+func _bonfire_key(key: int) -> void:
+	var options := bonfire_options()
+	var enabled := []
+	for k in options.size():
+		if options[k][2]:
+			enabled.append(k)
+	if key in [KEY_LEFT, KEY_A, KEY_UP, KEY_W, KEY_RIGHT, KEY_D, KEY_DOWN, KEY_S] and not enabled.is_empty():
+		var step := -1 if key in [KEY_LEFT, KEY_A, KEY_UP, KEY_W] else 1
+		var at := enabled.find(service.get("focus", -1))
+		service.focus = enabled[posmod(at + step, enabled.size()) if at >= 0 else (0 if step > 0 else enabled.size() - 1)]
+	elif key in [KEY_ENTER, KEY_SPACE]:
+		var focus: int = service.get("focus", -1)
+		if focus >= 0 and focus < options.size() and options[focus][2]:
+			options[focus][1].call()
+	elif key in [KEY_BACKSPACE, KEY_C] and bonfire_step() != "choose":
+		_bonfire_back()
+
+
+func _draw_bonfire() -> void:
+	art.box(Rect2(500, 34, 280, 64), Color(0.03, 0.02, 0.06, 0.8), 10, Color("#c46a22"), 2)
+	art.text("Bonfire", Vector2(640, 80), 38, Color("#ffb04a"), true, true)
+	var options := bonfire_options()
+	var lit := bonfire_lit()
+	var heading: String = {"choose": "Rest by the fire, or train to improve an ability.", "rest": "Rest and recover?", "hero": "Who trains tonight?",
+		"move": "Which %s does the %s train?" % ["spell" if service.get("hero", 0) == 0 else "skill", _hero_name(service.get("hero", 0))], "confirm": "Train this ability?"}[bonfire_step()]
+	var heading_w := art.width_of(heading, 17, true) + 40
+	art.box(Rect2(640 - heading_w * 0.5, 112, heading_w, 36), Color(0.03, 0.02, 0.06, 0.82), 8)
+	art.text(heading, Vector2(640, 137), 17, Art.INK, true, true)
+	match bonfire_step():
+		"choose":
+			_bonfire_card(BONFIRE_CHOICES[0], lit == 0, true)
+			art.glyph("fire", BONFIRE_CHOICES[0].position + Vector2(140, 74), 34, Color("#ff9a3a"))
+			art.text("Rest", BONFIRE_CHOICES[0].position + Vector2(140, 142), 26, Color("#ffd55f"), true, true)
+			art.text("Heal 30% of max HP", BONFIRE_CHOICES[0].position + Vector2(140, 172), 15, Art.INK, true)
+			_bonfire_party_hp(BONFIRE_CHOICES[0].position + Vector2(24, 214), true)
+			var can := _can_train()
+			_bonfire_card(BONFIRE_CHOICES[1], lit == 1, can)
+			art.glyph("spark", BONFIRE_CHOICES[1].position + Vector2(140, 74), 34, Color("#8ab0ff") if can else Art.MUTED)
+			art.text("Train", BONFIRE_CHOICES[1].position + Vector2(140, 142), 26, Color("#ffd55f") if can else Art.MUTED, true, true)
+			art.text("Upgrade one ability", BONFIRE_CHOICES[1].position + Vector2(140, 172), 15, Art.INK, true)
+			var count := 0
+			for i in route.party.size():
+				count += route.upgrade_options(i).size()
+			art.text("%d can improve" % count if can else "Nothing left to improve", BONFIRE_CHOICES[1].position + Vector2(140, 226), 14, Color("#c8d0f0") if can else Art.MUTED, true)
+		"rest":
+			_bonfire_card(BONFIRE_PANEL, false, true)
+			art.glyph("fire", BONFIRE_PANEL.position + Vector2(350, 70), 30, Color("#ff9a3a"))
+			art.text("Each hero recovers 30% of their max HP.", BONFIRE_PANEL.position + Vector2(350, 140), 17, Art.INK, true)
+			_bonfire_party_hp(BONFIRE_PANEL.position + Vector2(190, 186), true, 320.0)
+		"hero":
+			for i in route.party.size():
+				var rect: Rect2 = BONFIRE_CHOICES[i]
+				var count := route.upgrade_options(i).size()
+				_bonfire_card(rect, lit == i, count > 0)
+				art.portrait(Rect2(rect.position + Vector2(76, 30), Vector2(128, 128)), "frog-wizard" if i == 0 else "warrior", _hero_name(i), Color("#ffd55f") if lit == i else Art.BORDER)
+				art.text(_hero_name(i), rect.position + Vector2(140, 196), 24, Color("#ffd55f") if count > 0 else Art.MUTED, true, true)
+				art.text("Level %d" % route.party[i].level, rect.position + Vector2(140, 222), 14, Color("#c8d0f0"), true)
+				art.text("%d %s can improve" % [count, "spells" if i == 0 else "skills"] if count > 0 else "Nothing left to improve", rect.position + Vector2(140, 262), 14, Art.INK if count > 0 else Art.MUTED, true)
+		"move":
+			var hero: int = service.hero
+			var moves := route.upgrade_options(hero)
+			for k in moves.size():
+				var rect := bonfire_move_rect(k, moves.size())
+				_bonfire_card(rect, lit == k, true)
+				AbilityFx.ready_icon(self, moves[k], rect.position + Vector2(rect.size.x * 0.5, 44), 26, duration + k * 0.37, true, reduce_motion)
+				art.text(_ability_title(moves[k]), rect.position + Vector2(rect.size.x * 0.5, 94), 15, Color("#ffd55f") if lit == k else Art.INK, true, true)
+				art.text("→ %s" % _ability_title(_next_ability(hero, moves[k])), rect.position + Vector2(rect.size.x * 0.5, 114), 12, Color("#c8d0f0"), true)
+			_snes_box(BONFIRE_DESC)
+			if lit >= 0 and lit < moves.size():
+				var next := _next_ability(hero, moves[lit])
+				art.text("%s:" % _ability_title(next), BONFIRE_DESC.position + Vector2(18, 26), 14, Color("#ffd55f"), false, true)
+				var lines := art.wrap(_ability_text(hero, next), BONFIRE_DESC.size.x - 36, 13)
+				for k in mini(lines.size(), 2):
+					art.text(lines[k], BONFIRE_DESC.position + Vector2(18, 46 + k * 17), 13, Art.INK)
+			else:
+				art.text("Point at an ability to see what training it does.", BONFIRE_DESC.position + Vector2(18, 42), 14, Color("#c8d0f0"))
+		"confirm":
+			var hero: int = service.hero
+			var id: String = service.ability
+			var next := _next_ability(hero, id)
+			_bonfire_card(BONFIRE_PANEL, false, true)
+			for k in 2:
+				var shown: String = id if k == 0 else next
+				var top := BONFIRE_PANEL.position + Vector2(0, 22 + k * 156)
+				AbilityFx.ready_icon(self, shown, top + Vector2(70, 52), 32, duration + k * 0.5, true, reduce_motion)
+				art.text(("Now:  " if k == 0 else "Trained:  ") + _ability_title(shown), top + Vector2(126, 32), 18, Color("#ffd55f") if k == 1 else Art.INK, false, true)
+				var lines := art.wrap(_ability_text(hero, shown), BONFIRE_PANEL.size.x - 160, 13)
+				for j in mini(lines.size(), 5):
+					art.text(lines[j], top + Vector2(126, 56 + j * 18), 13, Art.INK if k == 1 else Color("#c8d0f0"))
+			art.line(BONFIRE_PANEL.position + Vector2(24, 170), BONFIRE_PANEL.position + Vector2(BONFIRE_PANEL.size.x - 24, 170), Color("#8a9ad8"), 1)
+	for k in options.size():
+		var option: Array = options[k]
+		var rect: Rect2 = option[0]
+		if rect in [BONFIRE_CONFIRM, BONFIRE_BACK, BONFIRE_BACK_ONLY]:
+			var label := "Back" if rect != BONFIRE_CONFIRM else ("Rest" if bonfire_step() == "rest" else "Train")
+			_button(rect, label, option[1], rect == BONFIRE_CONFIRM, true, lit == k)
+		elif option[2]:
+			toolbar.append([rect, option[1]])
+	var hint := "← → choose     Enter select" + ("" if bonfire_step() == "choose" else "     Backspace back")
+	var hint_w := art.width_of(hint, 13) + 32
+	art.box(Rect2(640 - hint_w * 0.5, 592, hint_w, 26), Color(0.03, 0.02, 0.06, 0.85), 8)
+	art.text(hint, Vector2(640, 610), 13, Color("#d8d0e8"), true)
+
+
+func _next_ability(hero_index: int, id: String) -> String:
+	return Data.SPELLS[id][2] if hero_index == 0 else Data.SKILLS[id][2]
+
+
+func _bonfire_card(rect: Rect2, lit: bool, enabled: bool) -> void:
+	_snes_box(rect)
+	if lit:
+		draw_rect(rect.grow(3), Color("#ffd55f"), false, 3.0)
+	if not enabled:
+		draw_rect(rect, Color(0, 0, 0, 0.45))
+
+
+# Party HP, and what resting would bring it to.
+func _bonfire_party_hp(origin: Vector2, preview: bool, width := 232.0) -> void:
+	for i in route.party.size():
+		var hero: Dictionary = route.party[i]
+		var after: int = mini(hero.max_hp, hero.hp + floori(hero.max_hp * 0.3))
+		var y := origin.y + i * 44
+		art.text(_hero_name(i), Vector2(origin.x, y), 14, Art.INK, false, true)
+		var label := "%d → %d / %d HP" % [hero.hp, after, hero.max_hp] if preview and after > hero.hp else "%d / %d HP" % [hero.hp, hero.max_hp]
+		art.text(label, Vector2(origin.x + width - art.width_of(label, 13, true), y), 13, Color("#8af08a") if after > hero.hp else Art.INK, false, true)
+		_bar(Rect2(origin.x, y + 8, width, 10), float(after) / maxf(1.0, hero.max_hp), Color("#3a8a4a"))
+		if hero.hp > 0:
+			draw_rect(Rect2(origin.x + 1, y + 9, (width - 2) * float(hero.hp) / maxf(1.0, hero.max_hp), 8), Color("#5ad06a"))
+
+
 func _draw_service() -> void:
+	if node.kind == "Bonfire":
+		_draw_bonfire()
+		_center_button(BONFIRE_LEAVE_Y, "Leave", _advance_route)
+		return
 	if node.kind == "Shop":
 		_draw_shop()
 		_center_button(SHOP_LEAVE_Y, "Continue route", _advance_route, false, not shop_modal())
@@ -3486,18 +3742,6 @@ func _draw_service() -> void:
 					GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(5, 4), Vector2.ONE * (rect.size.y - 8)), route.gold < cost)
 					if entry[2] is String:
 						art.text("worn", Vector2(rect.end.x - 12 - art.width_of("worn", 11), rect.position.y + 23), 11, Art.MUTED)
-		"Bonfire":
-			art.text("Rest to heal 30% of max HP, or train to upgrade one ability.", Vector2(640, 254), 16, Art.INK, true)
-			_center_button(280, "Rest and heal party", _rest, true)
-			var row := 0
-			for hero_index in route.party.size():
-				for id: String in route.upgrade_options(hero_index):
-					var next: String = Data.SPELLS[id][2] if hero_index == 0 else Data.SKILLS[id][2]
-					var rect := Rect2(250 + (row % 2) * 395, 345 + floori(row / 2.0) * 46, 385, 40)
-					_button(rect, "Upgrade %s  ->  %s" % [_ability_title(id), _ability_title(next)], _upgrade.bind(hero_index, id))
-					if rect.has_point(mouse_point):
-						art.text(_ability_text(hero_index, next), Vector2(640, 700), 13, Art.MUTED, true)
-					row += 1
 		"Shrine":
 			var shrine: Array = Data.SHRINES[service.type]
 			art.text(shrine[0], Vector2(cx, 300), 28, Color("#ffd55f"), true, true)
