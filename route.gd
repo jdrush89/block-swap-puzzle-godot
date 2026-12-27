@@ -424,6 +424,39 @@ func add_potion(id: String) -> bool:
 	return true
 
 
+func discard_potion(slot: int) -> bool:
+	if slot < 0 or slot >= potions.size():
+		return false
+	potions.remove_at(slot)
+	return true
+
+
+# Heroes who can drink a health potion outside battle: alive and hurt.
+func can_drink(hero_index: int) -> bool:
+	var hero: Dictionary = party[hero_index]
+	return hero.hp > 0 and hero.hp < hero.max_hp
+
+
+# Drinks a health potion between fights, healing like it does in battle (including gear that heals on
+# potion use). Returns the HP restored, or -1 when it can't be drunk.
+func drink_potion(slot: int, hero_index: int) -> int:
+	if slot < 0 or slot >= potions.size() or hero_index < 0 or hero_index >= party.size() or not can_drink(hero_index):
+		return -1
+	var effect: Dictionary = Data.POTIONS[potions[slot]][3]
+	if not effect.has("heal"):
+		return -1
+	var hero: Dictionary = party[hero_index]
+	var amount: int = effect.heal
+	for entry: Dictionary in Battle.equipped(hero):
+		for passive: Dictionary in Data.EQUIPMENT[entry.id].passives:
+			if passive.trigger == "potion_use":
+				amount += int(passive.amount)
+	var before: int = hero.hp
+	hero.hp = mini(hero.max_hp, hero.hp + amount)
+	potions.remove_at(slot)
+	return hero.hp - before
+
+
 func give(hero_index: int, id: String) -> void:
 	Battle.equip(party[hero_index], id)
 
