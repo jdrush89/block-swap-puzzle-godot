@@ -97,6 +97,9 @@ var taken := [0, 0]
 var suited := [{}, {}]
 var shrunk := -1 # the hero who drank a Shrink Potion: half Strength, double Dexterity while it lasts
 var burn_ticks := 0 # status ticks since burning last hurt (Boots of Firewalking skip two in three)
+var disease := 0 # Disease stacks on the party: each costs 1 HP every DISEASE_SECONDS until Cleansed
+var disease_time := 0.0
+var kills := 0 # enemies that died this fight (the Book of the Dead's surge)
 
 
 static func character(index: int, mode: int) -> Dictionary:
@@ -317,6 +320,13 @@ func _init(pack: Array, combat_party: Array, mode: int, seed_value: int, elite_s
 	for effect: Dictionary in options.get("events", []):
 		if effect.type == "start_burn":
 			_debuff("Burning", float(effect.value))
+	board.spawn_marks = options.get("marks", {}).duplicate()
+	var skulls := 0.0
+	for hero: Dictionary in party:
+		disease += int(gear_value(hero, "disease"))
+		skulls = maxf(skulls, gear_value(hero, "skull_blocks"))
+	if skulls > 0.0:
+		board.spawn_marks.skull = skulls / 100.0
 
 
 func stat(index: int, hero_index := -1) -> int:
@@ -337,7 +347,14 @@ func stat(index: int, hero_index := -1) -> int:
 			value = floori(value / 2.0)
 		elif index == 2:
 			value *= 2
+	if kills > 0 and who < party.size() and gear_value(party[who], "death_surge") > 0.0:
+		value = roundi(value * (1.0 + Data.DEATH_SURGE * kills))
 	return value
+
+
+# The Great Skull Helm's wearer deals double damage while Skull Fury lasts.
+func skull_fury() -> bool:
+	return has_effect("Skull Fury") and active < party.size() and gear_value(party[active], "skull_blocks") > 0.0
 
 
 func level(color: int) -> int:
@@ -361,6 +378,10 @@ func gear_notes() -> Array:
 		notes.append("Sacrifice: Strength +%d" % (steps * int(gear_value(party[active], "sacrifice_strength"))))
 	if steps > 0 and active == 0 and gear_value(party[0], "sacrifice_elements") > 0.0:
 		notes.append("Sacrifice: elements +%d" % (steps * int(gear_value(party[0], "sacrifice_elements"))))
+	if disease > 0:
+		notes.append("Disease %d: -%d HP every %ds" % [disease, disease, int(Data.DISEASE_SECONDS)])
+	if kills > 0 and gear_value(party[active], "death_surge") > 0.0:
+		notes.append("Book of the Dead: stats +%d%%" % roundi(Data.DEATH_SURGE * kills * 100.0))
 	for base: String in suited[active]:
 		notes.append("Power Suit: %s" % Data.SPELLS.get(suited[active][base], Data.SKILLS.get(suited[active][base], [base]))[0])
 	return notes
@@ -562,6 +583,9 @@ func _on_clear(groups: Array, counts: Array, depth: int) -> void:
 		effects.erase("Searing burn")
 		if cleanse_heal and has_effect("Cleanse"):
 			_heal(counts[1])
+	if board.cleared_marks.get("skull", 0) > 0 and party.any(func(hero: Dictionary) -> bool: return gear_value(hero, "skull_blocks") > 0.0):
+		_status("Skull Fury", Data.SKULL_FURY)
+		_tell("Skull Fury: double damage!")
 	if counts[4] > 0 and has_effect("Leaf Shield"):
 		effects["Leaf Shield"] += leaf_extend
 	bind = maxi(0, bind - groups.size())
@@ -797,6 +821,8 @@ func strike(enemy: Dictionary, amount: int, element := -1, direct := true) -> vo
 	if enemy.hp <= 0 or amount <= 0:
 		return
 	amount = floori(amount * damage_mult)
+	if skull_fury():
+		amount *= 2
 	if element == 0 and enemy.id in ["fire_lizard", "dragon"]:
 		amount = floori(amount * 0.5)
 	if element in enemy.barrier:
@@ -808,6 +834,8 @@ func strike(enemy: Dictionary, amount: int, element := -1, direct := true) -> vo
 		return
 	var before: int = enemy.hp
 	enemy.hp = maxi(0, enemy.hp - amount)
+	if before > 0 and enemy.hp == 0:
+		kills += 1
 	enemy.hurt = time + 0.35
 	if direct and enemy.get("thorns", 0) > 0:
 		_player_damage(enemy.thorns)
@@ -1430,6 +1458,7 @@ func _cast_spell(id: String) -> void:
 			bind = 0
 			cleanse_heal = upgraded
 			_status("Cleanse", 25.0 + level(1) - 3)
+			disease = 0
 		"lightning-ball":
 			var damage := 5 + level(3) - 3
 			for other: Dictionary in alive:
@@ -1689,6 +1718,11 @@ func advance(fast: bool, switching: bool) -> void:
 				_player_damage(1, true)
 	else:
 		pressure = 0.0
+	if disease > 0 and not has_effect("Cleanse"):
+		disease_time += STEP
+		if disease_time >= Data.DISEASE_SECONDS:
+			disease_time -= Data.DISEASE_SECONDS
+			_player_damage(disease, true)
 	status_tick -= STEP
 	if status_tick <= 0.0:
 		status_tick += 3.0

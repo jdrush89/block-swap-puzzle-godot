@@ -70,7 +70,7 @@ const LASTING := {
 	"Armor potion": "guard", "Leap": "afterimage", "Quickening": "arrows", "Burning": "burn",
 	"Searing burn": "burn", "Venom": "venom", "Garbage burn": "smoulder", "Crushed": "crushed",
 	"Haste": "haste", "Pixie dust": "haste", "Stunned": "dazed", "Sealed": "sealed",
-	"Invincible": "barrier", "Repeat": "sparks", "Shrunk": "afterimage",
+	"Invincible": "barrier", "Repeat": "sparks", "Shrunk": "afterimage", "Skull Fury": "enraged",
 }
 const LOOKS := ["leaves", "bubbles", "orb", "embers", "clocks", "sparks", "blades", "guard", "afterimage",
 	"arrows", "burn", "venom", "smoulder", "crushed", "haste", "bound", "webbed",

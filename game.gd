@@ -290,6 +290,8 @@ func _start_battle(id: String, preview_seed := -1) -> void:
 	retry_party = route.party.duplicate(true)
 	retry_potions = route.potions.duplicate()
 	var options := {"potions": route.potions, "shrine": route.shrine_bonus(), "events": route.events}
+	if not practice and route.flags.get("cursed_blocks", false):
+		options.marks = {"curse": Data.CURSED_BLOCKS}
 	battle = Battle.new(pack, route.party, difficulty, seed_number, scale, options)
 	battle_region = enemy_region(id) if practice or not node.has("region") else int(node.region)
 	if not practice and node.get("plant", false):
@@ -934,7 +936,54 @@ func _resolve_event(choice: int, paid: Variant) -> void:
 	for id: String in out.items:
 		if id != "":
 			service.give.append(id)
+	if out.get("obelisk", false):
+		service.done = false
+		service.obelisk = {"hero": -1, "forgot": "", "log": []}
+		_obelisk_next()
 	_give_next()
+
+
+# The Obelisk walks each hero through forgetting one ability, then upgrading a different one.
+func _obelisk_next() -> void:
+	var ob: Dictionary = service.obelisk
+	ob.forgot = ""
+	ob.hero += 1
+	while ob.hero < route.party.size() and route.obelisk_forgets(ob.hero).is_empty() and route.obelisk_upgrades(ob.hero, "").is_empty():
+		ob.log.append("The %s has nothing the obelisk wants." % _hero_name(ob.hero))
+		ob.hero += 1
+	if ob.hero >= route.party.size():
+		service.outcome.text += " " + " ".join(ob.log)
+		service.erase("obelisk")
+		service.done = true
+		return
+	ob.forgetting = not route.obelisk_forgets(ob.hero).is_empty()
+
+
+func _obelisk_forget(id: String) -> void:
+	service.obelisk.forgot = id
+	service.obelisk.forgetting = false
+
+
+func _obelisk_back() -> void:
+	service.obelisk.forgot = ""
+	service.obelisk.forgetting = true
+
+
+func _obelisk_upgrade(id: String) -> void:
+	var ob: Dictionary = service.obelisk
+	var who := _hero_name(ob.hero)
+	var parts := []
+	if ob.forgot != "":
+		parts.append("forgot %s" % ability_name(ob.forgot))
+	if id != "":
+		parts.append("upgraded %s" % ability_name(id))
+	route.obelisk(ob.hero, ob.forgot, id)
+	ob.log.append("The %s %s." % [who, " and ".join(parts)])
+	_obelisk_next()
+
+
+static func ability_name(id: String) -> String:
+	return Data.SPELLS[id][0] if Data.SPELLS.has(id) else (Data.SKILLS[id][0] if Data.SKILLS.has(id) else id)
 
 
 # Event items go straight to the one hero who can use them, or ask who takes them.
@@ -989,9 +1038,14 @@ func event_choice_open(choice: int) -> bool:
 	return event_choice_block(choice) == "" and not service.has("outcome") and service.get("give", []).is_empty()
 
 
+# Leaving a service waits for its business: an unsettled event, a forged item, a cursed shrine.
+func service_blocked() -> bool:
+	return (node.kind == "Event" and not event_settled()) or service.has("result") or service.has("assign") or (node.kind == "Shrine" and route.shrine_cursed())
+
+
 # The event can be left: its outcome is settled, nothing is waiting to be handed out or fought.
 func event_settled() -> bool:
-	return service.get("done", false) and service.get("give", []).is_empty() and not service.has("pick")
+	return service.get("done", false) and service.get("give", []).is_empty() and not service.has("pick") and not service.has("obelisk")
 
 
 # The buttons on the event panel, top to bottom: [rect, label, action, strong, enabled, note].
@@ -1014,6 +1068,24 @@ func event_buttons() -> Array:
 		entries.append(["Back", func() -> void: service.erase("pick")])
 		for k in entries.size():
 			list.append([Rect2(440, top + 30 + k * 50, 400, 42), entries[k][0], entries[k][1], k == 0, true, ""])
+		return list
+	if service.has("obelisk"):
+		var ob: Dictionary = service.obelisk
+		var entries := []
+		if ob.forgetting:
+			for id: String in route.obelisk_forgets(ob.hero):
+				entries.append([ability_name(id), _obelisk_forget.bind(id), id])
+		else:
+			var ups: Array = route.obelisk_upgrades(ob.hero, ob.forgot)
+			for id: String in ups:
+				entries.append(["%s  →  %s" % [ability_name(id), ability_name(Battle._upgrade_of(id))], _obelisk_upgrade.bind(id), id])
+			if ups.is_empty():
+				entries.append(["Nothing left to upgrade: confirm", _obelisk_upgrade.bind(""), ""])
+			if not route.obelisk_forgets(ob.hero).is_empty():
+				entries.append(["Back", _obelisk_back, ""])
+		for k in entries.size():
+			var rect := Rect2(330 + (k % 2) * 320, top + 30 + (k / 2) * 46, 300, 40)
+			list.append([rect, ("        " if entries[k][2] != "" else "") + entries[k][0], entries[k][1], k == 0, true, "", entries[k][2]])
 		return list
 	if not service.get("give", []).is_empty():
 		for k in route.party.size():
@@ -1057,6 +1129,10 @@ func _draw_event() -> void:
 	var top := event_body_top()
 	if service.has("pick"):
 		art.text("Which potion will you give?" if service.pick.kind == "potion" else "Which weapon will you give?", Vector2(640, top + 12), 17, Color("#ffc65b"), true, true)
+	elif service.has("obelisk"):
+		var ob: Dictionary = service.obelisk
+		var ask := "The %s: choose an ability to forget" % _hero_name(ob.hero) if ob.forgetting else "The %s: choose an ability to upgrade%s" % [_hero_name(ob.hero), " (forgetting %s)" % ability_name(ob.forgot) if ob.forgot != "" else ""]
+		art.text(ask, Vector2(640, top + 12), 17, Color("#ffc65b"), true, true)
 	elif not service.give.is_empty():
 		var id: String = service.give[0]
 		art.text("Who takes the %s?" % Data.EQUIPMENT[id].name, Vector2(640, top + 12), 17, Color("#ffc65b"), true, true)
@@ -1074,6 +1150,8 @@ func _draw_event() -> void:
 		var entry: Array = buttons[k]
 		var rect: Rect2 = entry[0]
 		_button(rect, entry[1], entry[2], entry[3], entry[4], k == event_focus)
+		if entry.size() > 6 and entry[6] != "":
+			AbilityFx.ready_icon(self, entry[6], rect.position + Vector2(24, rect.size.y * 0.5), 14, duration + k * 0.37, true, reduce_motion)
 		if service.has("pick") and k < buttons.size() - 1:
 			var icon := Rect2(rect.position + Vector2(8, 5), Vector2(32, 32))
 			if service.pick.kind == "potion":
@@ -1082,7 +1160,7 @@ func _draw_event() -> void:
 				GearIcons.draw(art.canvas, route.weapon_choices()[k][2], icon)
 		if entry[5] != "":
 			art.text(entry[5], Vector2(640, rect.end.y + 17), 13, Art.MUTED if entry[4] else Color("#fc6681", 0.8), true)
-	if not buttons.is_empty() and not service.has("outcome") or service.has("pick") or not service.give.is_empty():
+	if not buttons.is_empty() and not service.has("outcome") or service.has("pick") or service.has("obelisk") or not service.give.is_empty():
 		art.text("1-%d choose" % buttons.size(), Vector2(640, panel.end.y - 12), 11, Art.MUTED, true)
 
 
@@ -2963,7 +3041,7 @@ func _draw_board(glyphs: Array) -> void:
 				var ink := Color("#f9f8ff") if y < Board.PLAYABLE else Color("#62626e")
 				art.glyph(glyphs[block.color] if mark != "sand" else "~", raw.get_center(), 14, ink)
 				if not mark.is_empty() and mark != "sand":
-					var mark_color := Color("#1c1424") if mark != "ignite" else Color("#b73321")
+					var mark_color := Color("#b73321") if mark == "ignite" else (Color("#8a7458") if mark == "skull" else Color("#1c1424"))
 					art.box(Rect2(rect.end.x - 13, rect.position.y + 1, 12, 13), mark_color, 3)
 					art.text(str(ceili(block.fuse)) if mark == "bomb" else mark.substr(0, 1).to_upper(), Vector2(rect.end.x - 7, rect.position.y + 11), 9, Art.INK, true, true)
 	for shard: Dictionary in shards:
@@ -3311,6 +3389,12 @@ static func stat_detail_lines(id: String) -> Array:
 				lines.append(["Experience bonus", "+%d%% experience from fights" % n])
 			"fight_gold":
 				lines.append(["Gold bonus", "+%d gold from each fight" % n])
+			"death_surge":
+				lines.append(["Book of the Dead", "+%d%% to all of the wearer's stats for each enemy that dies this fight" % n])
+			"disease":
+				lines.append(["Disease: -1 HP per stack every %ds" % int(Data.DISEASE_SECONDS), "The wearer starts each fight with %d Disease. Cleanse cures it" % n])
+			"skull_blocks":
+				lines.append(["Skull blocks", "%d%% of new blocks carry a skull. Matching one doubles the wearer's damage for %ds" % [n, int(Data.SKULL_FURY)]])
 			"gold_find":
 				lines.append(["Gold find", "+%d%% gold from each fight" % n])
 			"burn_slow":
@@ -4103,13 +4187,15 @@ func _draw_service() -> void:
 					if entry[2] is String:
 						art.text("worn", Vector2(rect.end.x - 12 - art.width_of("worn", 11), rect.position.y + 23), 11, Art.MUTED)
 		"Shrine":
-			var shrine: Array = Data.SHRINES[service.type]
-			art.text(shrine[0], Vector2(cx, 300), 28, Color("#ffd55f"), true, true)
-			art.text(shrine[1], Vector2(cx, 340), 18, Art.INK, true)
-			_center_button(380, "Receive the blessing", _blessing, true, true, cx)
+			var cursed := route.shrine_cursed()
+			art.text(route.shrine_name(service.type), Vector2(cx, 300), 28, Color("#fc6681") if cursed else Color("#ffd55f"), true, true)
+			art.text(route.shrine_text(service.type), Vector2(cx, 340), 18, Art.INK, true)
+			if cursed:
+				art.text("Your prayer binds you: the curse must be accepted.", Vector2(cx, 366), 14, Art.MUTED, true)
+			_center_button(390 if cursed else 380, "Accept the curse" if cursed else "Receive the blessing", _blessing, true, true, cx)
 		"Event":
 			_draw_event()
-	var blocked: bool = (node.kind == "Event" and not event_settled()) or service.has("result") or service.has("assign")
+	var blocked := service_blocked()
 	_center_button(650, "Leave" if node.kind in ["Bonfire", "Shrine", "Ally"] else "Continue route", _advance_route, false, not blocked, cx)
 
 
@@ -4632,7 +4718,8 @@ func _stat_blocks(hero_index: int) -> Array:
 			art.text(names[color], r.position + Vector2(54, 29), 15, Art.INK, false, true)
 			art.text(str(value), Vector2(r.end.x - 16 - art.width_of(str(value), 24, true), r.position.y + 33), 24, tint if hero_index == 0 else Art.COLORS[color], false, true, true)])
 	for entry: Dictionary in route.shrines:
-		blocks.append(_note("%s  ·  %d fights left" % [Data.SHRINES[entry.type][0], entry.fights], Color("#fbbf24")))
+		var curse: bool = entry.get("mult", 1.0) < 0.0
+		blocks.append(_note("%s%s  ·  %d fights left" % ["Cursed " if curse else "", Data.SHRINES[entry.type][0], entry.fights], Color("#fc6681") if curse else Color("#fbbf24")))
 	for entry: Dictionary in route.events:
 		blocks.append(_note("Event: %s  ·  %d fight left" % [Data.event_effect_text(entry), entry.fights], Color("#fc6681")))
 	return blocks
