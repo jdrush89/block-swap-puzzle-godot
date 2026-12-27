@@ -908,6 +908,82 @@ func _shop_potions() -> void:
 	check(game.shop_focus >= 0 and game.shop_focus < shelves, "Left moves focus back to the shelves")
 
 
+func _bonfire_flow() -> void:
+	var Game = load("res://game.gd")
+	var BonfireArt = load("res://bonfire_art.gd")
+	var picture: Image = BonfireArt.image()
+	var drawn := Rect2(BonfireArt.ORIGIN, Vector2(BonfireArt.W, BonfireArt.H) * BonfireArt.PIXEL)
+	check(drawn.encloses(Rect2(Vector2.ZERO, Game.VIEW)) and picture.get_size() == Vector2i(BonfireArt.W, BonfireArt.H), "The camp art covers the view at a whole-pixel scale")
+	check(BonfireArt.flame(0.0) == BonfireArt.flame(0.0) and BonfireArt.flame(0.0) != BonfireArt.flame(0.4), "The fire flickers over time and holds still for Reduce motion")
+	var leave := Rect2(640 - 112, Game.BONFIRE_LEAVE_Y, 224, 43)
+	var clear: bool = not Game.BONFIRE_DESC.intersects(leave) and not Game.BONFIRE_PANEL.intersects(leave) and not Game.BONFIRE_BACK.intersects(leave)
+	for k in 8:
+		clear = clear and not Game.bonfire_move_rect(k, 8).intersects(Game.BONFIRE_DESC) and not Game.bonfire_move_rect(k, 8).intersects(leave)
+	check(clear, "Bonfire boxes, the description and Back stay clear of Leave")
+	var game = Game.new()
+	made_games.append(game)
+	game.route = Route.new(11, 3)
+	game.route.recruit()
+	game.node = {"kind": "Bonfire", "region": 0, "pack": []}
+	game._open_service()
+	var route: Route = game.route
+	route.party[0].hp = 10
+	check(game.bonfire_step() == "choose" and game.bonfire_options().size() == 2, "The bonfire opens on Rest or Train")
+	# Keyboard: Right then Enter picks Train; Backspace steps back at every level.
+	game.mouse_point = Vector2(-50, -50)
+	_press(game, KEY_RIGHT)
+	_press(game, KEY_RIGHT)
+	_press(game, KEY_ENTER)
+	check(game.bonfire_step() == "hero", "Train with two heroes asks who trains")
+	_press(game, KEY_BACKSPACE)
+	check(game.bonfire_step() == "choose", "Back from the hero choice returns to Rest or Train")
+	game._bonfire_train()
+	_press(game, KEY_RIGHT)
+	_press(game, KEY_ENTER)
+	check(game.bonfire_step() == "move" and game.service.hero == 0, "Picking the Wizard lists his spells")
+	var moves: Array = route.upgrade_options(0)
+	var first: String = moves[0]
+	game.mouse_point = Game.bonfire_move_rect(0, moves.size()).get_center()
+	check(game.bonfire_lit() == 0, "Hovering an ability box highlights it")
+	game.bonfire_options()[0][1].call()
+	check(game.bonfire_step() == "confirm" and game.service.ability == first and route.party[0].abilities.has(first), "Choosing an ability asks to confirm before training")
+	_press(game, KEY_C)
+	check(game.bonfire_step() == "move", "Back from the confirmation returns to the abilities")
+	_press(game, KEY_BACKSPACE)
+	check(game.bonfire_step() == "hero", "Back from the abilities returns to the heroes")
+	game._bonfire_go("confirm", {"hero": 0, "ability": first})
+	game.mouse_point = Vector2(-50, -50)
+	game.service.focus = 0
+	var next: String = Data.SPELLS[first][2]
+	_press(game, KEY_ENTER)
+	check(route.party[0].abilities.has(next) and not route.party[0].abilities.has(first), "Confirming trains the ability: %s -> %s" % [first, next])
+	# Rest is confirmed too, and heals 30%.
+	var resting = Game.new()
+	made_games.append(resting)
+	resting.route = Route.new(12, 3)
+	resting.node = {"kind": "Bonfire", "region": 0, "pack": []}
+	resting._open_service()
+	resting.route.party[0].hp = 10
+	var max_hp: int = resting.route.party[0].max_hp
+	resting.bonfire_options()[0][1].call()
+	check(resting.bonfire_step() == "rest" and resting.route.party[0].hp == 10, "Rest asks to confirm before healing")
+	resting.bonfire_options()[1][1].call()
+	check(resting.bonfire_step() == "choose", "Back from Rest returns to the choice")
+	resting._bonfire_go("rest")
+	resting.bonfire_options()[0][1].call()
+	check(resting.route.party[0].hp == mini(max_hp, 10 + floori(max_hp * 0.3)), "Confirming Rest heals 30%% of max HP")
+	# One hero skips the hero choice, and Back skips it too.
+	var solo = Game.new()
+	made_games.append(solo)
+	solo.route = Route.new(13, 3)
+	solo.node = {"kind": "Bonfire", "region": 0, "pack": []}
+	solo._open_service()
+	solo._bonfire_train()
+	check(solo.bonfire_step() == "move" and solo.service.hero == 0, "A lone Wizard goes straight to his spells")
+	solo._bonfire_back()
+	check(solo.bonfire_step() == "choose", "Back from a lone hero's abilities returns to Rest or Train")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -2899,6 +2975,7 @@ func _physics() -> void:
 	_map_ground()
 	_title_screen()
 	_boss_emblems()
+	_bonfire_flow()
 	_map_hover()
 	_snes_shop()
 	_shop_potions()
