@@ -104,8 +104,8 @@ const EQUIPMENT := {
 		"text": "Once per fight, prevent death and restore 10% max HP.",
 		"passives": [{"trigger": "would_die", "effect": "heal", "amount": 10, "once": true}]},
 	"breastplate-of-mana-burning": {"name": "Breastplate of Mana Burning", "slot": "chest", "rarity": "rare", "price": 200, "only": "wizard", "stats": {"mana_burn": 1}, "text": "Mana constantly drains. Spells require half mana.", "passives": []},
-	"staff-of-dreams-and-nightmares": {"name": "Staff of Dreams and Nightmares", "slot": "2h_weapon", "rarity": "heroic", "price": 300, "only": "wizard", "strike": [8, 4], "stats": {},
-		"text": "2 damage on combos of 5 or more. Sun or Moon matches grant mana of all colors. Weapon meter: 4 damage every 8 blocks cleared.",
+	"staff-of-dreams-and-nightmares": {"name": "Staff of Dreams and Nightmares", "slot": "2h_weapon", "rarity": "heroic", "price": 300, "only": "wizard", "strike": [10, 2], "stats": {},
+		"text": "2 damage on combos of 5 or more. Sun or Moon matches grant mana of all colors. Weapon meter: 2 damage every 10 blocks cleared.",
 		"passives": [{"trigger": "combo_score", "threshold": 5, "effect": "damage", "amount": 2}, {"trigger": "sun_moon_match", "effect": "all_mana", "amount": 1}]},
 	# Items from the enemy/item design chart.
 	"ring-of-repeat": {"name": "Ring of Repeat", "slot": "ring", "rarity": "rare", "price": 130, "only": "", "stats": {}, "passives": [],
@@ -144,8 +144,8 @@ const EQUIPMENT := {
 		"text": "Provides 3 defense."},
 	"power-suit": {"name": "Power Suit", "slot": "chest", "rarity": "heroic", "price": 280, "only": "", "stats": {"power_suit": 1}, "passives": [],
 		"text": "Each fight, one random spell or skill you know is upgraded to its level 2 version for that fight."},
-	"staff-of-the-moon": {"name": "Staff of the Moon", "slot": "2h_weapon", "rarity": "heroic", "price": 320, "only": "wizard", "strike": [8, 4], "stats": {},
-		"text": "2 damage on combos of 5 or more. Moon matches of 5 or more deal 10 extra damage. Weapon meter: 4 damage every 8 blocks cleared.",
+	"staff-of-the-moon": {"name": "Staff of the Moon", "slot": "2h_weapon", "rarity": "heroic", "price": 320, "only": "wizard", "strike": [10, 2], "stats": {},
+		"text": "2 damage on combos of 5 or more. Moon matches of 5 or more deal 10 extra damage. Weapon meter: 2 damage every 10 blocks cleared.",
 		"passives": [{"trigger": "combo_score", "threshold": 5, "effect": "damage", "amount": 2}, {"trigger": "element_combo", "threshold": 5, "color": 5, "effect": "damage", "amount": 10}]},
 }
 const STARTER_GEAR := ["gnarled-staff", "rusty-sword"]

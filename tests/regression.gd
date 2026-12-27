@@ -1472,14 +1472,14 @@ func _chart_items() -> void:
 
 	# Staff of the Moon.
 	battle = _item_battle(["staff-of-the-moon"])
-	check(Battle.weapons(battle.party[0]).size() == 1 and Data.EQUIPMENT["staff-of-the-moon"].strike == [8, 4], "Staff of the Moon has a heroic weapon meter: 4 damage every 8 blocks")
+	check(Battle.weapons(battle.party[0]).size() == 1 and Data.EQUIPMENT["staff-of-the-moon"].strike == [10, 2], "Staff of the Moon has a heroic weapon meter: 2 damage every 10 blocks")
 	battle.party[0].stats[1] = 0
 	hp = battle.enemies[0].hp
 	_wave(battle, [0, 0, 0, 0, 0, 5])
 	check(battle.enemies[0].hp == hp - 2 - 10, "A 5-block Moon match: 2 combo damage + 10 Moon damage")
 	hp = battle.enemies[0].hp
 	_wave(battle, [5, 0, 0, 0, 0, 0])
-	check(battle.enemies[0].hp == hp - 2 - 4, "A 5-block Fire match: 2 combo damage (and the 8-block meter fills for 4)")
+	check(battle.enemies[0].hp == hp - 2 - 2, "A 5-block Fire match: 2 combo damage (and the 10-block meter fills for 2)")
 
 
 func _crystal_bats() -> void:
@@ -2064,9 +2064,31 @@ func _weapon_meters() -> void:
 			var rb: int = rank[Data.EQUIPMENT[b].rarity]
 			var ia: Array = Data.EQUIPMENT[a].strike
 			var ib: Array = Data.EQUIPMENT[b].strike
-			if ra > rb and (ia[0] > ib[0] or ia[1] < ib[1]):
+			var oa: String = Data.EQUIPMENT[a].only
+			var ob: String = Data.EQUIPMENT[b].only
+			var same_hero := oa == "" or ob == "" or oa == ob
+			if same_hero and ra > rb and (ia[0] > ib[0] or ia[1] < ib[1]):
 				unfair.append([a, b])
-	check(unfair.is_empty(), "Higher rarity weapons need no more blocks and deal no less damage: %s" % [unfair])
+	check(unfair.is_empty(), "Higher rarity weapons need no more blocks and deal no less damage than the same hero's lower ones: %s" % [unfair])
+	# Staffs never out-strike a sword, axe or hammer per block: compared with the best tier of those at or below the staff's.
+	var strong_staffs := []
+	for staff: String in weapons:
+		if not staff.contains("staff"):
+			continue
+		var tier := -1
+		for other: String in weapons:
+			if not other.contains("staff") and not other.contains("wand") and rank[Data.EQUIPMENT[other].rarity] <= rank[Data.EQUIPMENT[staff].rarity]:
+				tier = maxi(tier, rank[Data.EQUIPMENT[other].rarity])
+		for other: String in weapons:
+			if other.contains("staff") or other.contains("wand") or rank[Data.EQUIPMENT[other].rarity] != tier:
+				continue
+			var s: Array = Data.EQUIPMENT[staff].strike
+			var o: Array = Data.EQUIPMENT[other].strike
+			if s[1] * o[0] > o[1] * s[0]:
+				strong_staffs.append([staff, other])
+	check(strong_staffs.is_empty(), "No staff out-strikes the swords, axes and hammers of its tier (or the best tier below) per block: %s" % [strong_staffs])
+	for staff: String in ["staff-of-dreams-and-nightmares", "staff-of-the-moon"]:
+		check(Data.EQUIPMENT[staff].strike == [10, 2] and Data.EQUIPMENT[staff].text.ends_with("2 damage every 10 blocks cleared."), "%s strikes for 2 every 10 blocks" % Data.EQUIPMENT[staff].name)
 	# Clearing blocks fills the meter, strikes the selected target and carries the remainder over.
 	# (The Dire Axe has no other passive, so enemy HP changes come from the meter alone.)
 	var axe_hero := Battle.character(1, 3)
