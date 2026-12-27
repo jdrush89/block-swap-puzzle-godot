@@ -191,6 +191,9 @@ func glyph(kind: String, p: Vector2, s: float, c := INK) -> void:
 				canvas.draw_circle(p, s * 0.16, c, true, -1, true)
 		"spark":
 			_poly(p, s, [Vector2(0, -0.84), Vector2(0.19, -0.23), Vector2(0.8, 0), Vector2(0.19, 0.2), Vector2(0, 0.84), Vector2(-0.19, 0.2), Vector2(-0.8, 0), Vector2(-0.19, -0.23)], c)
+		"anvil":
+			# Horn to the left, flat face, waist and a wide foot.
+			_poly(p, s, [Vector2(-0.88, -0.42), Vector2(0.78, -0.42), Vector2(0.78, -0.1), Vector2(0.3, 0.02), Vector2(0.22, 0.3), Vector2(0.55, 0.52), Vector2(0.55, 0.7), Vector2(-0.55, 0.7), Vector2(-0.55, 0.52), Vector2(-0.22, 0.3), Vector2(-0.3, 0.02), Vector2(-0.45, -0.08)], c)
 		"heart":
 			_poly(p, s, [Vector2(0, -0.37), Vector2(0.4, -0.62), Vector2(0.75, -0.33), Vector2(0.72, 0.08), Vector2(0, 0.71), Vector2(-0.72, 0.08), Vector2(-0.75, -0.33), Vector2(-0.4, -0.62)], c)
 		_:

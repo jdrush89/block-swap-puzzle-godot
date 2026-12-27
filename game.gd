@@ -33,7 +33,7 @@ const MAP_BLEND := 167.0
 const BOARD_FRAME := 14.0
 # Dark panels behind each HUD group keep text legible over the backdrop.
 const BOTTOM_PANEL := Rect2(14, 730, 1252, 104)
-const SERVICES := {"Fight": "sword", "Elite": "bolt", "Boss": "skull", "Ally": "+", "Shop": "$", "Blacksmith": "T", "Bonfire": "fire", "Shrine": "spark", "Event": "?"}
+const SERVICES := {"Fight": "sword", "Elite": "bolt", "Boss": "skull", "Ally": "+", "Shop": "$", "Blacksmith": "anvil", "Bonfire": "fire", "Shrine": "spark", "Event": "?"}
 
 var art: Art
 var scene := "title"
