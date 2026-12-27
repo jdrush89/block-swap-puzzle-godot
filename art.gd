@@ -197,10 +197,10 @@ func glyph(kind: String, p: Vector2, s: float, c := INK) -> void:
 			text(kind, p + Vector2(0, s * 0.48), maxi(9, int(s * 1.35)), c, true, true)
 
 
-func portrait(rect: Rect2, art_id: String, label: String, tint: Color, pose := "normal") -> void:
+func portrait(rect: Rect2, art_id: String, label: String, tint: Color, pose := "normal", grey := false) -> void:
 	box(rect, PANEL, 12, tint, 2)
 	var inner := rect.grow(-3)
-	var image := _texture(art_id, pose)
+	var image := _grey_texture(art_id, pose) if grey else _texture(art_id, pose)
 	if image != null:
 		var square := mini(image.get_width(), image.get_height())
 		var image_size := image.get_size()
@@ -217,6 +217,8 @@ func portrait(rect: Rect2, art_id: String, label: String, tint: Color, pose := "
 	elif art_id.begins_with("symbol:"):
 		var id := art_id.trim_prefix("symbol:")
 		var hue := Color(SYMBOL_TINTS.get(id, "#c9c9e0"))
+		if grey:
+			hue = Color(hue.get_luminance(), hue.get_luminance(), hue.get_luminance()).darkened(0.3)
 		var back := PANEL.lerp(hue.darkened(0.8), 0.6)
 		box(inner, back, 9)
 		canvas.draw_circle(inner.get_center(), inner.size.x * 0.42, Color(hue, 0.12), true, -1, true)
@@ -247,6 +249,23 @@ func portrait(rect: Rect2, art_id: String, label: String, tint: Color, pose := "
 
 func has_pose(id: String, pose: String) -> bool:
 	return not id.is_empty() and (ResourceLoader.exists("res://assets/portraits/%s-%s.jpg" % [id, pose]) or ResourceLoader.exists("res://assets/portraits/%s-%s-small.jpg" % [id, pose]))
+
+
+# A desaturated, dimmed copy of a portrait, for enemies that have fallen.
+func _grey_texture(id: String, pose: String) -> Texture2D:
+	var key := id + "/" + pose + "/grey"
+	if not textures.has(key):
+		var source := _texture(id, pose)
+		if source == null:
+			textures[key] = null
+		else:
+			var picture := source.get_image()
+			if picture.is_compressed():
+				picture.decompress()
+			picture.convert(Image.FORMAT_RGBA8)
+			picture.adjust_bcs(0.62, 0.9, 0.0)
+			textures[key] = ImageTexture.create_from_image(picture)
+	return textures[key]
 
 
 func _texture(id: String, pose: String) -> Texture2D:
