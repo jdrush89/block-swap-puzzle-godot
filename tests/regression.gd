@@ -1181,6 +1181,309 @@ func _defeat_screen() -> void:
 	check(game.scene == "defeat" or game.scene == "title", "Clicking a defeat button is wired up")
 
 
+# A run standing on an event node: column `c`, having walked `lanes` (one lane per earlier column).
+func _event_route(seed_value: int, c: int, lanes: Array) -> Route:
+	var route := Route.new(seed_value, 3)
+	route.recruit()
+	for k in c:
+		route.finish(lanes[k] if k < lanes.size() else route.available()[0])
+	return route
+
+
+func _event_game(route: Route, id: String, lane := 0):
+	var game = load("res://game.gd").new()
+	made_games.append(game)
+	game.art = load("res://art.gd").new(game)
+	game.route = route
+	game.lane = lane
+	game.node = {"kind": "Event", "region": Route.event_by_id(id).region, "pack": [], "lane": lane}
+	route.flags["event@%d:%d" % [route.column, lane]] = id
+	game._open_service()
+	return game
+
+
+func _event_pool() -> void:
+	var Game = load("res://game.gd")
+	check(Data.EVENTS.size() == 6 and not Data.EVENTS.any(func(event: Dictionary) -> bool: return event.id == "sweet-scent"), "The list's events are in, and the Carnivorous Plant replaced Sweet Scent")
+	var regions := {}
+	for event: Dictionary in Data.EVENTS:
+		regions[event.id] = event.region
+	check(regions == {"water-mirage": 1, "carnivorous-plant": 0, "strange-merchant": 2, "sandworms": 1, "desert-soldiers": 1, "volcano-bomb": 3}, "Each event sits in its biome: %s" % [regions])
+	# Water Mirage already matched the list: 200 gold and 25% weaker next fight, or +3 Water and -4 speed next fight.
+	var mirage: Dictionary = Route.event_by_id("water-mirage")
+	check(mirage.choices[0].gold == 200 and mirage.choices[0].effects[0] == {"type": "damage_reduction", "value": 0.75, "fights": 1}
+		and mirage.choices[1].element == [1, 3] and mirage.choices[1].effects[0] == {"type": "speed_reduction", "value": 4, "fights": 1}, "Water Mirage matches the event list")
+	# Picks come from the region's pool at random and never repeat within a run.
+	var picks := {}
+	var repeats := []
+	for seed_value in range(1, 60):
+		var route := Route.new(seed_value, 3)
+		route.column = 8
+		route.lane = 0
+		var seen := []
+		for lane in 3:
+			var event: Dictionary = route.event_for(1, lane)
+			picks[event.id] = true
+			if event.id in seen and route.event_pool(1, lane).size() > 0:
+				repeats.append([seed_value, event.id])
+			seen.append(event.id)
+			check(event.region in [1, -1], "A desert event is a desert one")
+	check(picks.has("sandworms") and picks.has("desert-soldiers") and picks.has("water-mirage"), "Every desert event comes up across runs: %s" % [picks.keys()])
+	check(repeats.is_empty(), "No event repeats within a run while others are left: %s" % [repeats.slice(0, 3)])
+	var route := Route.new(4, 3)
+	route.column = 9
+	route.lane = 0
+	var first: Dictionary = route.event_for(1, 2)
+	check(route.event_for(1, 2).id == first.id and route.seen_events.has(first.id), "A node keeps its event once met (so resuming meets the same one)")
+	# The plant needs a fork within two columns.
+	var straight := _event_route(3, 6, [])
+	var fork := straight.last_branch()
+	check(Route.event_by_id("carnivorous-plant").needs == "branch" and straight.event_possible(Route.event_by_id("carnivorous-plant")) == (fork >= 0 and straight.column - fork <= 2), "The plant appears only when the last fork is at most 2 columns back")
+	# Saves keep the event state.
+	var kept := _event_route(5, 5, [])
+	kept.tongues = 2
+	kept.flags.plant = true
+	kept.blocked = {"column": 5, "lane": 0}
+	Route.save_path = "user://regression-events.save"
+	check(kept.store() == OK, "Event state saves")
+	var back = Route.restore()
+	check(back != null and back.tongues == 2 and back.flags.plant and back.path == kept.path and back.blocked == kept.blocked and back.seen_events == kept.seen_events, "Event state survives a reload")
+	Route.erase_save()
+	Route.save_path = Route.SAVE
+
+
+func _event_plant() -> void:
+	# Find a run whose current column is right after a fork.
+	var route: Route = null
+	for seed_value in range(1, 80):
+		var candidate := _event_route(seed_value, 7, [])
+		var c := candidate.last_branch()
+		if c >= 0 and c < candidate.column and candidate.column - c <= 2:
+			route = candidate
+			break
+	check(route != null, "A run with a recent fork exists")
+	if route == null:
+		return
+	route.potions = ["health_potion", "time_potion"]
+	var game = _event_game(route, "carnivorous-plant", route.available()[0])
+	check(game.event_buttons().size() == 2 and game.event_buttons().all(func(b: Array) -> bool: return b[4]), "Both plant choices are open with a potion and a weapon")
+	_press(game, KEY_1)
+	check(game.service.has("pick") and game.service.pick.kind == "potion" and game.event_buttons().size() == 3, "Feeding asks which potion (with Back)")
+	_press(game, KEY_2)
+	check(route.potions == ["health_potion"] and route.flags.get("plant", false) and game.service.has("outcome"), "The chosen potion is fed and the plant remembers")
+	var gift: String = game.service.outcome.items[0]
+	check(Data.EQUIPMENT.has(gift) and (Battle.has_gear(route.party[0], gift) or Battle.has_gear(route.party[1], gift) or not game.service.give.is_empty() or route.party.any(func(h: Dictionary) -> bool: return h.inventory.any(func(e: Dictionary) -> bool: return e.id == gift))), "It burps out a piece of equipment for the party")
+	while not game.service.give.is_empty():
+		_press(game, KEY_1)
+	check(game.event_settled(), "Then the route continues")
+	# The grown plant ambushes a later Fight, deterministically, at 1.5x HP.
+	var ambush = load("res://game.gd").new()
+	made_games.append(ambush)
+	ambush.route = route
+	var hit := -1
+	for c in range(route.column, Route.COLUMNS - 1):
+		route.column = c
+		for index in route.columns[c].size():
+			if route.columns[c][index].kind == "Fight" and ambush.plant_ambush(route, index):
+				hit = index
+				break
+		if hit >= 0:
+			break
+	check(hit >= 0, "Some later fight is the plant's ambush")
+	route.lane = 0
+	route.flags.compass = true
+	ambush._select_node(hit)
+	check(ambush.battle != null and ambush.battle.enemies[0].id == "carnivorous_plant" and ambush.battle.enemies[0].max_hp == floori(Data.ENEMIES.carnivorous_plant[1] * Data.PLANT_SCALE) and not route.flags.has("plant"), "The fed plant comes back bigger, once")
+	# Cutting it: it eats the weapon and sends the party back to the fork.
+	var cut: Route = null
+	var at := -1
+	for seed_value in range(1, 80):
+		var candidate := _event_route(seed_value, 8, [])
+		var c := candidate.last_branch()
+		if c >= 0 and c < candidate.column and candidate.column - c <= 2:
+			cut = candidate
+			at = c
+			break
+	if cut == null:
+		check(false, "A run to cut the plant in")
+		return
+	var walked: Array = cut.path.duplicate()
+	var cutter = _event_game(cut, "carnivorous-plant", cut.available()[0])
+	_press(cutter, KEY_2)
+	if cutter.service.has("pick"):
+		_press(cutter, KEY_1)
+	check(cut.party[0].gear.weapon1 == null and cutter.service.outcome.get("backtrack", false) and not cutter.event_settled(), "The plant eats the Wizard's staff, and you must go back")
+	check(cut.column == at and not cut.available().has(walked[at]) and cut.available().size() >= 1 and cut.path == walked.slice(0, at), "Back at the fork, the path taken before is closed")
+	var other: int = cut.available()[0]
+	cut.finish(other)
+	check(cut.blocked.is_empty() and cut.path[at] == other, "Taking the other path clears the block")
+
+
+func _event_merchant() -> void:
+	var route := _event_route(6, 13, [])
+	route.gold = 200
+	var game = _event_game(route, "strange-merchant")
+	check(game.event_settled() and game.event_buttons().size() == 3, "The merchant can be left at any time")
+	_press(game, KEY_1)
+	_press(game, KEY_2)
+	if not game.service.give.is_empty():
+		_press(game, KEY_1)
+	_press(game, KEY_3)
+	var head := route.party.any(func(hero: Dictionary) -> bool: return hero.trinkets.any(func(entry: Dictionary) -> bool: return entry.id == "strange-shrunken-head"))
+	check(route.gold == 60 and route.potions.has("shrink_potion") and head and route.tongues == 3, "Shrink Potion 30 G, Shrunken Head 60 G, 3 Monster Tongues 50 G")
+	check(game.event_choice_block(0) == "Sold", "Each ware sells once")
+	var bearer: Dictionary = route.party[0] if route.party[0].trinkets.any(func(e: Dictionary) -> bool: return e.id == "strange-shrunken-head") else route.party[1]
+	check(Battle.gear_value(bearer, "luck") <= -5 and Battle.gear_value(bearer, "mana") >= 10, "The head gives -5 Luck and +10 Mana")
+	# Shrink Potion: half Strength, double Dexterity, for 5 minutes.
+	var battle := _item_battle([], ["golem"], 2)
+	battle.party[0].stats[1] = 7
+	battle.party[0].stats[2] = 5
+	var strength: int = battle.stat(1)
+	var dexterity: int = battle.stat(2)
+	battle.potions = ["shrink_potion"]
+	check(battle.use_potion(0) and battle.stat(1) == floori(strength / 2.0) and battle.stat(2) == dexterity * 2 and is_equal_approx(battle.effects.Shrunk - battle.time, 300.0), "Shrink halves Strength and doubles Dexterity for 5 minutes")
+	check(battle.stat(2, 1) == battle.party[1].stats[2] + int(Battle.gear_value(battle.party[1], "dexterity")), "Only the drinker shrinks")
+	var found := {}
+	for i in 300:
+		var rolled := route.roll_potion(30)
+		if rolled != "":
+			found[rolled] = true
+	check(not found.has("shrink_potion"), "Shrink Potions don't drop after fights")
+	# Tongues: the Blacksmith takes one instead of gold.
+	route.gold = 0
+	Battle.equip(route.party[0], "sturdy-helmet")
+	check(route.forge(0, "helmet") != "" and route.tongues == 2 and route.gold == 0, "Forging spends a tongue instead of gold")
+
+
+func _event_sandworms() -> void:
+	var passes := 0
+	var fails := 0
+	for seed_value in range(1, 40):
+		var route := _event_route(seed_value, 8, [])
+		route.potions.clear()
+		var out := route.resolve_event(Route.event_by_id("sandworms"), 0)
+		var save: Dictionary = out.save
+		var dexterity := 0
+		for hero: Dictionary in route.party:
+			dexterity = maxi(dexterity, Battle.total_stat(hero, 2))
+		check(save.bonus == floori(dexterity / 2.0) and save.total == save.roll + save.bonus and save.pass == (save.total >= 15) and save.roll >= 1 and save.roll <= 20, "Jump: d20 + Dexterity/2 vs 15")
+		if save.pass:
+			passes += 1
+			check(out.items == ["sandworm-scale"] and not out.has("fight"), "Success: a Sandworm Scale")
+		else:
+			fails += 1
+			check(out.fight == ["sand_worm", "sand_worm"], "Failure in the second biome: fight 2 Sand Worms")
+	check(passes > 0 and fails > 0, "Jumps both pass and fail (%d / %d)" % [passes, fails])
+	var still := _event_route(2, 19, []).resolve_event(Route.event_by_id("sandworms"), 1)
+	check(still.save.stat == 1 and (still.items == ["sandworm-reins"] if still.save.pass else still.fight.size() == 4), "Stay still: d20 + Strength/2; failing in the fourth biome means 4 worms")
+	check(Data.EQUIPMENT["sandworm-scale"].stats == {"mana": 5} and Data.EQUIPMENT["sandworm-reins"].stats == {"speed": 4}, "Scale +5 Mana, Reins +4 Speed")
+	# Thrust: a Giant Sand Worm, and winning gives an extra equipment pick.
+	var route := _event_route(9, 8, [])
+	var game = _event_game(route, "sandworms")
+	_press(game, KEY_3)
+	check(game.service.outcome.fight == ["giant_worm"] and not game.event_settled() and game.event_buttons()[0][1] == "Fight!", "Thrusting starts a Giant Sand Worm fight")
+	_press(game, KEY_ENTER)
+	check(game.scene == "battle" and game.battle.enemies[0].id == "giant_worm", "Fight! starts it")
+	for enemy: Dictionary in game.battle.enemies:
+		enemy.hp = 0
+	game.battle.result = "victory"
+	game._finish_battle()
+	var loot: int = game.steps.filter(func(step: Dictionary) -> bool: return step.kind == "loot").size()
+	check(loot == 2 + game.battle.chests or loot == 1 + game.battle.chests + 1, "The win offers an extra equipment pick (%d loot steps)" % loot)
+
+
+func _event_soldiers() -> void:
+	var sharpened := 0
+	var kept := 0
+	for seed_value in range(1, 30):
+		var route := _event_route(seed_value, 8, [])
+		var staff: Dictionary = route.party[0].gear.weapon1
+		var out := route.resolve_event(Route.event_by_id("desert-soldiers"), 0, [0, "weapon1"])
+		if route.party[0].gear.weapon1 != null:
+			sharpened += 1
+			check(staff.sharp == Data.SHARPEN and out.items.is_empty(), "Sharpened: the staff comes back with +2")
+		else:
+			kept += 1
+			check(out.items == ["boots-of-firewalking"], "Kept: Boots of Firewalking instead")
+		route.potions = ["health_potion"]
+		var gift := route.resolve_event(Route.event_by_id("desert-soldiers"), 1, 0)
+		check(route.potions.is_empty() and gift.items.size() == 1 and gift.items[0] in ["compass", "divining-rod"], "A potion buys a Compass or a Divining Rod")
+	check(sharpened > 0 and kept > 0, "The soldiers both sharpen and keep weapons (%d / %d)" % [sharpened, kept])
+	# Sharpened weapons strike harder.
+	var battle := _item_battle([], ["golem"])
+	battle.party[0].gear.weapon1.sharp = Data.SHARPEN
+	var hp: int = battle.enemies[0].hp
+	battle._weapon_meters(battle.party[0], Data.EQUIPMENT["gnarled-staff"].strike[0])
+	check(hp - battle.enemies[0].hp >= Data.EQUIPMENT["gnarled-staff"].strike[1] + Data.SHARPEN, "A sharpened staff's meter hits for +2")
+	# Boots of Firewalking: burning hurts once per 9s instead of every 3s.
+	for boots: bool in [false, true]:
+		var burned := _item_battle(["boots-of-firewalking"] if boots else [], ["golem"])
+		for enemy: Dictionary in burned.enemies:
+			enemy.charge = -9999.0
+		burned._status("Burning", 60.0)
+		var before: int = burned.party[0].hp
+		for i in roundi(18.5 / Battle.STEP):
+			burned.advance(false, false)
+		var lost: int = before - burned.party[0].hp
+		check(lost == (2 if boots else 6), "%s, 18s of burning costs %d HP" % ["With Firewalking" if boots else "Without", lost])
+	# Divining Rod: +10% gold.
+	var plain := _item_battle([], ["golem"])
+	var rod := _item_battle(["divining-rod"], ["golem"])
+	check(rod.gold == roundi(plain.gold * 1.1), "The Divining Rod adds 10%% gold (%d vs %d)" % [rod.gold, plain.gold])
+	# Compass: one move ignores the paths, then it is spent.
+	var route := _event_route(3, 6, [])
+	Battle.equip(route.party[0], "compass")
+	var linked: Array = route.available()
+	route.flags.compass = true
+	check(route.available().size() == route.columns[route.column].size(), "A raised Compass opens every node in the next column")
+	var far := -1
+	for index in route.columns[route.column].size():
+		if not linked.has(index):
+			far = index
+	route.finish(far if far >= 0 else 0)
+	check(not route.has_compass() and not route.flags.has("compass") and route.lane == (far if far >= 0 else 0), "Travelling with it spends the Compass")
+
+
+func _event_bomb() -> void:
+	var Game = load("res://game.gd")
+	var route := _event_route(4, 19, [])
+	route.resolve_event(Route.event_by_id("volcano-bomb"), 0)
+	var game = Game.new()
+	made_games.append(game)
+	game.route = route
+	game.node = {"kind": "Fight", "region": 3, "pack": ["flameo"], "enemy": "flameo"}
+	game._start_battle("flameo")
+	check(game.battle.enemies.map(func(e: Dictionary) -> String: return e.id) == ["flameo", "bomb"], "The taunted Bomb joins the next fight")
+	route.finish_fight(["flameo", "bomb"])
+	check(route.events.is_empty(), "Only the next fight")
+	route.resolve_event(Route.event_by_id("volcano-bomb"), 1)
+	game._start_battle("flameo")
+	check(game.battle.has_effect("Burning") and is_equal_approx(game.battle.effects.Burning, 9.0) and game.battle.enemies.size() == 1, "Letting it blow: the next fight starts Burning for 3 ticks")
+	check(Data.event_effect_text(route.events[0]) == "start Burning" and Data.event_effect_text({"type": "extra_enemy", "id": "bomb"}) == "Bomb joins the fight", "The effects read clearly in the pause menu")
+
+
+func _event_layout() -> void:
+	# Every event's panel: buttons and notes inside the panel, above Continue route, one key each.
+	var problems := []
+	for event: Dictionary in Data.EVENTS:
+		var route := _event_route(7, 13, [])
+		route.potions = ["health_potion", "time_potion"]
+		route.gold = 999
+		var game = _event_game(route, event.id)
+		var buttons: Array = game.event_buttons()
+		var continue_rect := Rect2(640 - 112, 650, 224, 43)
+		for b: Array in buttons:
+			var rect: Rect2 = b[0]
+			if not game.EVENT_PANEL.encloses(rect.grow_individual(0, 0, 0, 20)) or rect.intersects(continue_rect):
+				problems.append([event.id, b[1]])
+			for line: String in game.art.wrap(b[5], 900, 13):
+				if game.art.width_of(line, 13) > game.EVENT_PANEL.size.x - 20:
+					problems.append([event.id, "note too wide", b[1]])
+		if buttons.size() != event.choices.size():
+			problems.append([event.id, "buttons"])
+	check(problems.is_empty(), "Event choices fit their panel above Continue: %s" % [problems])
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -1979,23 +2282,8 @@ func _chart_enemies() -> void:
 	check(battle.living().size() == Data.MAX_ENEMIES, "Flies stop arriving when 6 enemies are out: %d" % battle.living().size())
 	battle.strike(plant, 999)
 	check(battle.living().is_empty() and battle.flies_alive() == 0, "The flies scatter when the plant dies")
-	var scent: Dictionary = {}
-	for event: Dictionary in Data.EVENTS:
-		if event.id == "sweet-scent":
-			scent = event
-	check(not scent.is_empty() and scent.region == 0 and scent.choices[0].get("fight") == "carnivorous_plant", "The Forest's Sweet Scent event leads to the plant")
-	var game = load("res://game.gd").new()
-	game.route = Route.new(11, 3)
-	game.difficulty = 3
-	game.lane = 0
-	game.route.column = 12
-	game.node = {"lane": 0, "region": 0, "kind": "Event", "offset": 0.0, "enemy": "", "pack": [], "links": []}
-	game.service = {"done": false, "text": "", "event": scent}
-	game.scene = "service"
-	game._event_choice(0)
-	check(game.scene == "battle" and game.battle.enemies.size() == 1 and game.battle.enemies[0].id == "carnivorous_plant", "Following the scent starts the plant fight")
-	check(game.battle.enemies[0].max_hp == Data.ENEMIES.carnivorous_plant[1], "It is scaled like an elite (full HP from column 12)")
-	game.free()
+	var plant_event: Dictionary = Route.event_by_id("carnivorous-plant")
+	check(Route.event_by_id("sweet-scent").is_empty() and plant_event.region == 0, "The Forest's Carnivorous Plant event replaces Sweet Scent")
 	var pooled := {}
 	for seed_value in 80:
 		var route := Route.new(seed_value, 3)
@@ -2661,7 +2949,7 @@ func _potion_icons() -> void:
 	for id: String in Data.POTIONS:
 		var effect: Dictionary = Data.POTIONS[id][3]
 		var kind: String = Icons.kind(id)
-		var expected := "health" if effect.has("heal") else ("mana" if effect.has("mana") else ("time" if effect.has("slow") else "armor"))
+		var expected := "health" if effect.has("heal") else ("mana" if effect.has("mana") else ("time" if effect.has("slow") else ("shrink" if effect.has("shrink") else "armor")))
 		if kind != expected or not id.contains(kind) or not Icons.KINDS.has(kind):
 			wrong.append(id)
 		looks[[kind, Icons.shape(id)]] = id
@@ -3011,7 +3299,7 @@ func _gear_icons() -> void:
 			invalid.append(id)
 		else:
 			looks[str(spec)] = id
-	check(Data.EQUIPMENT.size() == 49 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 49 items has a drawn icon %s" % [invalid])
+	check(Data.EQUIPMENT.size() == 55 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 55 items has a drawn icon %s" % [invalid])
 	check(looks.size() == Data.EQUIPMENT.size(), "No two items share the same icon")
 
 
@@ -3201,6 +3489,13 @@ func _physics() -> void:
 	_blacksmith_all_heroes()
 	_bonfire_flow()
 	_defeat_screen()
+	_event_pool()
+	_event_plant()
+	_event_merchant()
+	_event_sandworms()
+	_event_soldiers()
+	_event_bomb()
+	_event_layout()
 	_biome_titles()
 	_map_hover()
 	_snes_shop()

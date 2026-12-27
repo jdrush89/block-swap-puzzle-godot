@@ -55,11 +55,17 @@ const ICONS := {
 	"tower-shield": ["tower", "rivets", "#8d96b0"],
 	"power-suit": ["chest", "core", "#4a5a7a"],
 	"staff-of-the-moon": ["staff", "moon", "#5a6ac8"],
+	"strange-shrunken-head": ["head", "eye", "#6a8a5a"],
+	"sandworm-scale": ["scale", "ridges", "#d8b46a"],
+	"sandworm-reins": ["reins", "bridle", "#a0703a"],
+	"boots-of-firewalking": ["boot", "flame", "#5a3a2a"],
+	"compass": ["compass", "needle", "#c9a050"],
+	"divining-rod": ["rod", "fork", "#8a6a44"],
 }
-const BASES := ["staff", "sword", "helmet", "boot", "chest", "tabard", "foot", "wand", "ring", "relic", "necklace", "crown", "axe", "hammer", "pin", "wings", "slipper", "head", "shield", "buckler", "tower"]
+const BASES := ["staff", "sword", "helmet", "boot", "chest", "tabard", "foot", "wand", "ring", "relic", "necklace", "crown", "axe", "hammer", "pin", "wings", "slipper", "head", "shield", "buckler", "tower", "scale", "reins", "compass", "rod"]
 const DETAILS := ["knot", "rust", "plain", "wing", "lines", "heart", "star", "clover", "flame", "sun", "drop", "thorns", "frog",
 	"sparkle", "sprout", "flask", "leaf", "brace", "cross", "spikes", "gems", "three", "bolt", "rainbow", "stars", "mana_flame", "sun_moon",
-	"loop", "twin", "halo", "saw", "seven", "blood", "tree", "coin", "stitches", "dent", "planks", "rivets", "core", "moon"]
+	"loop", "twin", "halo", "saw", "seven", "blood", "tree", "coin", "stitches", "dent", "planks", "rivets", "core", "moon", "eye", "ridges", "bridle", "needle", "fork"]
 static var tiles := {}
 const RAINBOW := ["#ff304c", "#ffce00", "#13c94c", "#128af9", "#be63ee"]
 
@@ -227,6 +233,21 @@ static func _base(cv: CanvasItem, base: String, o: Vector2, u: float, main: Colo
 				_line(cv, o, u, Vector2(x - 4, 42), Vector2(x + 4, 46), Color("#2a1f14"), 2.5)
 				_line(cv, o, u, Vector2(x - 4, 46), Vector2(x + 4, 42), Color("#2a1f14"), 2.5)
 			_poly(cv, o, u, [[32, 30], [50, 12], [68, 30], [60, 25], [50, 21], [40, 25]], Color("#2a1f14"))
+		"scale":
+			_poly(cv, o, u, [[50, 14], [76, 34], [70, 66], [50, 86], [30, 66], [24, 34]], main)
+			_poly(cv, o, u, [[50, 22], [66, 36], [50, 74], [34, 36]], main.lightened(0.18))
+		"reins":
+			cv.draw_arc(o + Vector2(50, 56) * u, 30.0 * u, PI * 1.05, PI * 1.95, 24, main, 5.0 * u, true)
+			_line(cv, o, u, Vector2(22, 62), Vector2(30, 84), main, 5.0)
+			_line(cv, o, u, Vector2(78, 62), Vector2(70, 84), main, 5.0)
+		"compass":
+			_dot(cv, o, u, Vector2(50, 54), 30.0, main)
+			_dot(cv, o, u, Vector2(50, 54), 24.0, Color("#f4ead0"))
+			_dot(cv, o, u, Vector2(50, 20), 6.0, main)
+		"rod":
+			_line(cv, o, u, Vector2(50, 86), Vector2(50, 46), main, 7.0)
+			_line(cv, o, u, Vector2(50, 48), Vector2(30, 16), main, 6.0)
+			_line(cv, o, u, Vector2(50, 48), Vector2(70, 16), main, 6.0)
 		"shield":
 			_poly(cv, o, u, [[24, 20], [76, 20], [76, 50], [66, 70], [50, 84], [34, 70], [24, 50]], main)
 			_line(cv, o, u, Vector2(24, 20), Vector2(76, 20), main.lightened(0.2), 3.0)
@@ -404,6 +425,23 @@ static func _detail(cv: CanvasItem, detail: String, base: String, o: Vector2, u:
 			_dot(cv, o, u, Vector2(50, 46), 7.0, Color("#9af4ff"))
 			for y in [62.0, 70.0]:
 				_line(cv, o, u, Vector2(36, y), Vector2(64, y), Color("#3ae0ff"), 2.0)
+		"eye":
+			_dot(cv, o, u, Vector2(50, 56), 7.0, Color("#be63ee", 0.4))
+			_dot(cv, o, u, Vector2(50, 56), 4.0, Color("#f0c8ff"))
+		"ridges":
+			for y in [34.0, 46.0, 58.0]:
+				_line(cv, o, u, Vector2(40, y), Vector2(60, y), main.darkened(0.35), 2.5)
+		"bridle":
+			_dot(cv, o, u, Vector2(22, 60), 6.0, Color("#c9cfdc"))
+			_dot(cv, o, u, Vector2(78, 60), 6.0, Color("#c9cfdc"))
+			_line(cv, o, u, Vector2(32, 36), Vector2(68, 36), Color("#c9cfdc"), 3.0)
+		"needle":
+			_poly(cv, o, u, [[50, 32], [56, 54], [50, 76], [44, 54]], Color("#2a1f14"))
+			_poly(cv, o, u, [[50, 32], [56, 54], [44, 54]], Color("#e5384f"))
+			_dot(cv, o, u, Vector2(50, 54), 3.0, Color("#f0c84a"))
+		"fork":
+			for p: Vector2 in [Vector2(30, 16), Vector2(70, 16)]:
+				_star(cv, o, u, p, 6.0, Color("#7ad4ff"), 4)
 		"moon":
 			_dot(cv, o, u, Vector2(58, 18), 11.0, Color("#be63ee"))
 			_dot(cv, o, u, Vector2(64, 14), 9.5, Color("#1e1838"))

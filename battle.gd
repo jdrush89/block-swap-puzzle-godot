@@ -95,6 +95,8 @@ var lucky_matches := [0, 0]
 var taken := [0, 0]
 # Power Suit: per hero, base ability id -> its level 2 version for this fight.
 var suited := [{}, {}]
+var shrunk := -1 # the hero who drank a Shrink Potion: half Strength, double Dexterity while it lasts
+var burn_ticks := 0 # status ticks since burning last hurt (Boots of Firewalking skip two in three)
 
 
 static func character(index: int, mode: int) -> Dictionary:
@@ -308,6 +310,13 @@ func _init(pack: Array, combat_party: Array, mode: int, seed_value: int, elite_s
 		xp += Data.ENEMIES[id][3]
 		gold += Data.ENEMIES[id][4]
 		difficulty_total += Data.difficulty(id)
+	var finds := 0.0
+	for hero: Dictionary in party:
+		finds += gear_value(hero, "gold_find")
+	gold = roundi(gold * (1.0 + finds / 100.0))
+	for effect: Dictionary in options.get("events", []):
+		if effect.type == "start_burn":
+			_debuff("Burning", float(effect.value))
 
 
 func stat(index: int, hero_index := -1) -> int:
@@ -322,7 +331,13 @@ func stat(index: int, hero_index := -1) -> int:
 			extra[5] += fight_luck[who]
 		if index == 1:
 			extra[1] += sacrifice(who) * int(gear_value(party[who], "sacrifice_strength"))
-	return total_stat(party[who], index, extra)
+	var value := total_stat(party[who], index, extra)
+	if who == shrunk and has_effect("Shrunk"):
+		if index == 1:
+			value = floori(value / 2.0)
+		elif index == 2:
+			value *= 2
+	return value
 
 
 func level(color: int) -> int:
@@ -628,6 +643,7 @@ func _weapon_meters(hero: Dictionary, total: int) -> void:
 	for k in list.size():
 		var entry: Dictionary = list[k]
 		var info: Array = Data.EQUIPMENT[entry.id].strike
+		var damage: int = info[1] + entry.get("sharp", 0)
 		entry.meter = entry.get("meter", 0) + total
 		while entry.meter >= info[0]:
 			var alive := living()
@@ -635,8 +651,8 @@ func _weapon_meters(hero: Dictionary, total: int) -> void:
 				break
 			entry.meter -= info[0]
 			var focus := weapon_target(alive)
-			weapon_struck.emit(k, focus, alive.size(), info[1])
-			strike(alive[focus], info[1])
+			weapon_struck.emit(k, focus, alive.size(), damage)
+			strike(alive[focus], damage)
 
 
 func weapon_target(alive: Array) -> int:
@@ -1504,6 +1520,9 @@ func use_potion(slot: int) -> bool:
 	elif effect.has("armor"):
 		potion_armor = effect.armor
 		_status("Armor potion", effect.duration)
+	elif effect.has("shrink"):
+		shrunk = active
+		_status("Shrunk", effect.shrink)
 	_tell(Data.POTIONS[potions[slot]][0])
 	potions.remove_at(slot)
 	for entry: Dictionary in equipped(hero):
@@ -1677,7 +1696,12 @@ func advance(fast: bool, switching: bool) -> void:
 			var poison := board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind == "poison")
 			var burning := has_effect("Burning") or has_effect("Searing burn") or garbage_ignited()
 			var fire := board.garbage.values().any(func(piece: Dictionary) -> bool: return piece.kind in ["fire", "confusion"])
-			_player_damage((1 if poison else 0) + (1 if burning or fire else 0) + (bind_damage if bind > 0 else 0) + board.mark_count("ignite"), true)
+			var burn := 1 if burning or fire else 0
+			# Boots of Firewalking: burning hurts on every third tick, 1 damage per 9s.
+			if burn > 0 and active < party.size() and gear_value(party[active], "burn_slow") > 0.0:
+				burn_ticks += 1
+				burn = 1 if burn_ticks % Data.BURN_SLOW_TICKS == 0 else 0
+			_player_damage((1 if poison else 0) + burn + (bind_damage if bind > 0 else 0) + board.mark_count("ignite"), true)
 		if party.size() > 0 and has_gear(party[0], "breastplate-of-mana-burning"):
 			for i in 6:
 				resources[0][i] = maxi(0, resources[0][i] - 1)

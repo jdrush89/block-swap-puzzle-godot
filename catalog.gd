@@ -144,6 +144,19 @@ const EQUIPMENT := {
 		"text": "Provides 3 defense."},
 	"power-suit": {"name": "Power Suit", "slot": "chest", "rarity": "heroic", "price": 280, "only": "", "stats": {"power_suit": 1}, "passives": [],
 		"text": "Each fight, one random spell or skill you know is upgraded to its level 2 version for that fight."},
+	# Event items: never sold, dropped or forged (price 0 keeps them out of every pool).
+	"strange-shrunken-head": {"name": "Strange Shrunken Head", "slot": "trinket", "rarity": "uncommon", "price": 0, "only": "", "stats": {"luck": -5, "mana": 10}, "passives": [],
+		"text": "-5 Luck, +10 Mana."},
+	"sandworm-scale": {"name": "Sandworm Scale", "slot": "trinket", "rarity": "uncommon", "price": 0, "only": "", "stats": {"mana": 5}, "passives": [],
+		"text": "+5 Mana."},
+	"sandworm-reins": {"name": "Sandworm Reins", "slot": "trinket", "rarity": "uncommon", "price": 0, "only": "", "stats": {"speed": 4}, "passives": [],
+		"text": "+4 Speed."},
+	"boots-of-firewalking": {"name": "Boots of Firewalking", "slot": "boots", "rarity": "rare", "price": 0, "only": "", "stats": {"burn_slow": 3}, "passives": [],
+		"text": "Burning hurts a third as often: 1 damage every 9s instead of every 3s."},
+	"compass": {"name": "Compass", "slot": "trinket", "rarity": "rare", "price": 0, "only": "", "stats": {}, "passives": [],
+		"text": "On the map, use it once to travel to any node in the next column, ignoring paths. It is spent when used."},
+	"divining-rod": {"name": "Divining Rod", "slot": "trinket", "rarity": "rare", "price": 0, "only": "", "stats": {"gold_find": 10}, "passives": [],
+		"text": "+10% gold from fights."},
 	"staff-of-the-moon": {"name": "Staff of the Moon", "slot": "2h_weapon", "rarity": "heroic", "price": 320, "only": "wizard", "strike": [10, 2], "stats": {},
 		"text": "2 damage on combos of 5 or more. Moon matches of 5 or more deal 10 extra damage. Weapon meter: 2 damage every 10 blocks cleared.",
 		"passives": [{"trigger": "combo_score", "threshold": 5, "effect": "damage", "amount": 2}, {"trigger": "element_combo", "threshold": 5, "color": 5, "effect": "damage", "amount": 10}]},
@@ -168,7 +181,28 @@ const POTIONS := {
 	"heroic_mana_potion": ["Heroic Mana Potion", "heroic", "+10 to all mana for the next 2 matches", {"mana": 10, "matches": 2, "all": true}],
 	"heroic_time_potion": ["Heroic Time Potion", "heroic", "Stops board and enemies for 60s", {"slow": 100, "duration": 60.0}],
 	"heroic_armor_potion": ["Heroic Armor Potion", "heroic", "30 armor for 120s", {"armor": 30, "duration": 120.0}],
+	"shrink_potion": ["Shrink Potion", "rare", "Halves Strength and doubles Dexterity for 5 minutes", {"shrink": 300.0}],
 }
+# Potions only events hand out: never found after fights or stocked in shops.
+const EVENT_POTIONS := ["shrink_potion"]
+const SHARPEN := 2 # the desert soldiers' sharpening: extra weapon meter damage
+const BURN_SLOW_TICKS := 3 # Boots of Firewalking: burning hurts on every third status tick
+const PLANT_AMBUSH := 0.35 # chance per later Fight that the fed Carnivorous Plant ambushes you
+const PLANT_SCALE := 1.5 # the grown plant's HP multiplier
+
+
+# Map and pause note for an event effect that lasts some fights.
+static func event_effect_text(entry: Dictionary) -> String:
+	match entry.get("type", ""):
+		"damage_reduction":
+			return "%d%% less damage" % roundi((1.0 - entry.value) * 100.0)
+		"speed_reduction":
+			return "-%d speed" % entry.value
+		"extra_enemy":
+			return "%s joins the fight" % ENEMIES[entry.id][0]
+		"start_burn":
+			return "start Burning"
+	return entry.get("type", "")
 
 # Shrine record: name, description, weight, stat bonuses indexed like STAT_KEYS.
 const SHRINES := {
@@ -190,11 +224,46 @@ const EVENTS := [
 			{"label": "Ignore it", "text": "You harvest water from a cactus. Gain +3 Water element level, but lose 4 speed next fight.",
 				"element": [1, 3], "effects": [{"type": "speed_reduction", "value": 4, "fights": 1}]},
 		]},
-	{"id": "sweet-scent", "name": "Sweet Scent", "region": 0,
-		"text": "A sickly-sweet smell drifts from a clearing full of buzzing flies.",
+	{"id": "carnivorous-plant", "name": "Carnivorous Plant", "region": 0, "needs": "branch",
+		"text": "A large carnivorous plant blocks your path.",
 		"choices": [
-			{"label": "Follow the scent", "text": "A Carnivorous Plant rears up from the clearing! Fight it as an elite.", "fight": "carnivorous_plant"},
-			{"label": "Keep to the path", "text": "You hurry past and find a dropped coin purse. Gain 40 gold.", "gold": 40},
+			{"id": "feed", "label": "Feed it a potion", "cost": "potion",
+				"text": "It swells and burps out a random piece of equipment, then lets you pass. You may meet it again later, bigger."},
+			{"id": "cut", "label": "Try to cut it down", "cost": "weapon",
+				"text": "It eats a weapon. You must backtrack to the last fork and take a different path."},
+		]},
+	{"id": "strange-merchant", "name": "Strange Merchant", "region": 2, "shop": true,
+		"text": "A strange merchant has set up shop in the dark of the cave.",
+		"choices": [
+			{"id": "shrink", "label": "Shrink Potion", "price": 30, "potion": "shrink_potion", "text": "Halves Strength and doubles Dexterity for 5 minutes."},
+			{"id": "head", "label": "Strange Shrunken Head", "price": 60, "item": "strange-shrunken-head", "text": "Trinket: -5 Luck, +10 Mana."},
+			{"id": "tongues", "label": "3 Monster Tongues", "price": 50, "tongues": 3, "text": "A rare resource. The Blacksmith takes one in place of gold."},
+		]},
+	{"id": "sandworms", "name": "Sandworms Underfoot", "region": 1,
+		"text": "You feel vibrations in the sand.",
+		"choices": [
+			{"id": "jump", "label": "Jump", "save": [2, 15], "pass_item": "sandworm-scale", "fight": "sand_worm",
+				"text": "d20 + Dexterity/2 vs 15. Pass: Sandworm Scale (+5 Mana). Fail: fight sandworms."},
+			{"id": "still", "label": "Stay still", "save": [1, 15], "pass_item": "sandworm-reins", "fight": "sand_worm",
+				"text": "d20 + Strength/2 vs 15. Pass: Sandworm Reins (+4 Speed). Fail: fight sandworms."},
+			{"id": "thrust", "label": "Thrust your weapon into the sand", "fight": "giant_worm", "reward": "loot",
+				"text": "Fight a Giant Sand Worm. Win an extra piece of equipment."},
+		]},
+	{"id": "desert-soldiers", "name": "Soldiers in the Desert", "region": 1,
+		"text": "You come across a group of soldiers in the desert. They beckon for you to give them something.",
+		"choices": [
+			{"id": "weapon", "label": "Give them a weapon", "cost": "weapon",
+				"text": "They either sharpen it (+2 weapon meter damage) or keep it and give you Boots of Firewalking."},
+			{"id": "potion", "label": "Give them a potion", "cost": "potion",
+				"text": "They give you either a Compass or a Divining Rod."},
+		]},
+	{"id": "volcano-bomb", "name": "Bomb at the Volcano", "region": 3,
+		"text": "You see a Bomb waddling toward the mouth of the volcano.",
+		"choices": [
+			{"id": "taunt", "label": "Taunt it away from the volcano", "effects": [{"type": "extra_enemy", "id": "bomb", "fights": 1}],
+				"text": "It chases you instead: a Bomb joins your next fight."},
+			{"id": "explode", "label": "Let it explode in the volcano", "effects": [{"type": "start_burn", "value": 9, "fights": 1}],
+				"text": "The eruption showers you in embers: everyone starts the next fight with Burn 3."},
 		]},
 ]
 
