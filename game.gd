@@ -330,6 +330,42 @@ func _begin_ending() -> void:
 	var won := battle.result == "victory"
 	ending = {"result": battle.result, "t": 0.0, "settle": -1.0, "landed": false,
 		"enemies": last_alive.duplicate() if won else battle.living()}
+	ending.shown = shown_enemies(ending.enemies)
+
+
+# Enemies drawn in the enemy column, in slot order: the living, plus the encounter's original
+# enemies after they fall (greyed out in their slot so nothing shifts). Fallen summons and splits
+# leave, as they come and go. `standing` lists who counts as alive (the fight's last living during
+# the ending).
+func shown_enemies(standing := []) -> Array:
+	if not ending.is_empty() and ending.has("shown"):
+		return ending.shown
+	var alive: Array = standing if not standing.is_empty() or not ending.is_empty() else battle.living()
+	var shown := []
+	for k in battle.enemies.size():
+		var enemy: Dictionary = battle.enemies[k]
+		if _index_of(alive, enemy) >= 0 or (k < battle.pack_size and battle.pack_size > 1):
+			shown.append(enemy)
+	return shown
+
+
+static func _index_of(list: Array, enemy: Dictionary) -> int:
+	for i in list.size():
+		if is_same(list[i], enemy):
+			return i
+	return -1
+
+
+# Where the `focus`-th of `count` living enemies is drawn. Battle signals count living enemies;
+# fallen ones keep their slots, so map through whichever living list the signal counted.
+func living_rect(focus: int, count: int) -> Rect2:
+	var shown := shown_enemies()
+	for alive: Array in [battle.living(), last_alive]:
+		if alive.size() == count and focus >= 0 and focus < count:
+			var slot := _index_of(shown, alive[focus])
+			if slot >= 0:
+				return enemy_rect(slot, shown.size())
+	return enemy_rect(focus, count)
 
 
 # Phase of the end-of-fight sequence and progress through it: settle, flash, drop, hold, done.
@@ -368,13 +404,29 @@ func beaten_pose(phase: Array) -> String:
 
 
 # Defeated look for portraits without defeated art: dimmed, with knocked-out eyes.
-func _knocked_out(rect: Rect2) -> void:
+# A fallen enemy keeps its slot: its defeated portrait greyed out, an empty HP bar and "Defeated" in
+# place of its move. No intent, cast bar, badges or click target.
+func _draw_fallen(enemy: Dictionary, rect: Rect2, multiple: bool) -> void:
+	var definition: Array = Data.ENEMIES[enemy.id]
+	var s := rect.size.x
+	var y := rect.position.y - 18
+	art.text(definition[0], Vector2(rect.position.x + s * 0.5, y + 4), 10 if multiple else 14, Color(Art.MUTED, 0.6), true, true)
+	art.portrait(rect, definition[5], definition[0], Color(Art.BORDER, 0.5), "defeat", true)
+	if not art.has_pose(definition[5], "defeat"):
+		_knocked_out(rect, true)
+	_bar(Rect2(rect.position.x, y + s + 26, s, 9), 0.0, Color("#ff3057"))
+	art.text("0 / %d HP" % enemy.max_hp, Vector2(rect.position.x + s * 0.5, y + s + 51), 11, Color(Art.MUTED, 0.7), true, false, true)
+	art.text("Defeated", Vector2(rect.position.x + s * 0.5, y + s + 72), 10 if multiple else 12, Color(Art.MUTED, 0.8), true, true)
+
+
+func _knocked_out(rect: Rect2, grey := false) -> void:
 	art.box(rect.grow(-3), Color(0.05, 0.03, 0.1, 0.55), 11)
 	var size := rect.size.x * 0.09
 	for side in [-1.0, 1.0]:
 		var eye := rect.get_center() + Vector2(side * rect.size.x * 0.17, -rect.size.y * 0.08)
-		draw_line(eye - Vector2(size, size), eye + Vector2(size, size), Color("#ff5a6e"), 3.0, true)
-		draw_line(eye + Vector2(-size, size), eye + Vector2(size, -size), Color("#ff5a6e"), 3.0, true)
+		var mark := Color("#9a9aa6") if grey else Color("#ff5a6e")
+		draw_line(eye - Vector2(size, size), eye + Vector2(size, size), mark, 3.0, true)
+		draw_line(eye + Vector2(-size, size), eye + Vector2(size, -size), mark, 3.0, true)
 
 
 func _beaten_flash(rect: Rect2, phase: Array, beaten: bool) -> void:
@@ -735,6 +787,54 @@ func _buy(index: int, hero_index := -1) -> void:
 	service.erase("assign")
 	service.stock.remove_at(index)
 	service.text = "Purchased %s." % (Data.POTIONS[id][0] if Data.POTIONS.has(id) else Data.EQUIPMENT[id].name)
+
+
+# Blacksmith: every forgeable piece a hero has, equipped (gear and trinkets) or in the inventory,
+# as [source, id] where source is what Route.forge takes.
+static func forge_sources(hero: Dictionary) -> Array:
+	var sources := []
+	for slot: String in Battle.SLOTS:
+		if hero.gear[slot] != null:
+			sources.append([slot, hero.gear[slot].id])
+	for i in hero.trinkets.size():
+		sources.append(["trinket%d" % i, hero.trinkets[i].id])
+	for i in hero.inventory.size():
+		sources.append([i, hero.inventory[i].id])
+	return sources.filter(func(entry: Array) -> bool: return Data.FORGE_COSTS.has(Data.EQUIPMENT[entry[1]].rarity))
+
+
+const FORGE_ROWS := 8
+const FORGE_TOP := 276.0
+const FORGE_PITCH := 42.0
+
+
+# Each hero gets a column of their own, so one hero's gear can't push another's off the list.
+static func forge_column(hero_index: int, heroes: int) -> Rect2:
+	var x := 447.0 if heroes == 1 else 250.0 + hero_index * 395.0
+	return Rect2(x, FORGE_TOP, 385, 26 + FORGE_ROWS * FORGE_PITCH)
+
+
+func forge_pages(hero_index: int) -> int:
+	return maxi(1, ceili(forge_sources(route.party[hero_index]).size() / float(FORGE_ROWS)))
+
+
+func _forge_page(hero_index: int, step: int) -> void:
+	var pages: Dictionary = service.get("pages", {})
+	pages[hero_index] = posmod(pages.get(hero_index, 0) + step, forge_pages(hero_index))
+	service.pages = pages
+
+
+# The forge buttons on screen: [rect, hero, source, id] for each hero's current page.
+func forge_rows() -> Array:
+	var rows := []
+	for hero_index in route.party.size():
+		var column := forge_column(hero_index, route.party.size())
+		var sources := forge_sources(route.party[hero_index])
+		var page: int = mini(service.get("pages", {}).get(hero_index, 0), forge_pages(hero_index) - 1)
+		for k in range(page * FORGE_ROWS, mini(sources.size(), (page + 1) * FORGE_ROWS)):
+			var rect := Rect2(column.position.x, column.position.y + 26 + (k - page * FORGE_ROWS) * FORGE_PITCH, column.size.x, FORGE_PITCH - 6)
+			rows.append([rect, hero_index, sources[k][0], sources[k][1]])
+	return rows
 
 
 func _forge(hero_index: int, source: Variant) -> void:
@@ -1645,7 +1745,7 @@ func _draw_battle() -> void:
 	var class_name_text := "WIZARD" if battle.active == 0 else "WARRIOR"
 	var changing := battle.switch_progress > 0.0
 	_hud_panel(Rect2(212, 140, 344, hud_column_bottom(hero.abilities.size(), battle.party.size()) - 140))
-	_hud_panel(enemy_panel_rect(battle.living().size() if ending.is_empty() else ending.enemies.size(), battle.bonus))
+	_hud_panel(enemy_panel_rect(shown_enemies().size(), battle.bonus))
 	_hud_panel(BOTTOM_PANEL)
 	if battle.message_time > 0.0 or (battle.chain_time > 0 and battle.last_chain > 1):
 		_hud_panel(attack_name_rect().grow_individual(0, 4, 0, 6))
@@ -1750,14 +1850,19 @@ func _draw_battle() -> void:
 	_draw_field(glyphs)
 	var phase: Array = ending_phase()
 	var alive: Array = battle.living() if ending.is_empty() else ending.enemies
-	for i in alive.size():
-		var enemy: Dictionary = alive[i]
+	var shown := shown_enemies()
+	for slot in shown.size():
+		var enemy: Dictionary = shown[slot]
 		var definition: Array = Data.ENEMIES[enemy.id]
-		var multiple := alive.size() > 2
-		var rect := enemy_rect(i, alive.size())
+		var multiple := shown.size() > 2
+		var rect := enemy_rect(slot, shown.size())
 		var x := rect.position.x
 		var y := rect.position.y - 18
 		var s := rect.size.x
+		var i := _index_of(alive, enemy)
+		if i < 0:
+			_draw_fallen(enemy, rect, multiple)
+			continue
 		var selected := battle.target == i
 		art.text(definition[0], Vector2(x + s * 0.5, y + 4), 10 if multiple else 14, Art.INK if selected else Art.MUTED, true, true)
 		var pose := _pose(enemy.hp, enemy.hurt > battle.time)
@@ -1777,9 +1882,9 @@ func _draw_battle() -> void:
 		_bar(Rect2(x, y + s + 59, s, 8), charge, Color("#ffbd4f"))
 		art.text(enemy.attack[0], Vector2(x + s * 0.5, y + s + 83), 10 if multiple else 12, Art.MUTED, true)
 		if ending.is_empty() and enemy.hp > 0:
-			_draw_intent(battle.enemy_intent(enemy), intent_rect(i, alive.size()), multiple)
+			_draw_intent(battle.enemy_intent(enemy), intent_rect(slot, shown.size()), multiple)
 		if targeting >= 0 and ending.is_empty():
-			_target_badge(target_badge_rect(i, alive.size()), i + 1)
+			_target_badge(target_badge_rect(slot, shown.size()), i + 1)
 		toolbar.append([rect.grow(6), click_enemy.bind(i)])
 	_draw_lasting(alive)
 	for fx: Dictionary in move_effects:
@@ -1881,7 +1986,7 @@ func _on_weapon_struck(weapon: int, focus: int, count: int, damage: int) -> void
 	var rects := weapon_meter_rects(Battle.weapons(battle.party[battle.active]).size())
 	var from: Vector2 = rects[weapon].get_center() if weapon < rects.size() else HERO_CENTER
 	var entry: Dictionary = Battle.weapons(battle.party[battle.active])[weapon]
-	weapon_hits.append({"weapon": weapon, "from": from, "to": enemy_rect(focus, count).get_center(), "damage": damage, "color": Data.RARITY_COLORS[Data.EQUIPMENT[entry.id].rarity], "t": 0.0})
+	weapon_hits.append({"weapon": weapon, "from": from, "to": living_rect(focus, count).get_center(), "damage": damage, "color": Data.RARITY_COLORS[Data.EQUIPMENT[entry.id].rarity], "t": 0.0})
 
 
 # A weapon strike: a spinning blade flies to the enemy, then a cross slash and the damage number.
@@ -2145,11 +2250,11 @@ func _on_ability_used(id: String, focus: int, count: int) -> void:
 	var points := []
 	for i in count:
 		if AbilityFx.base(id) in AbilityFx.ALL_TARGETS or i == focus:
-			points.append(enemy_rect(i, count).get_center())
+			points.append(living_rect(i, count).get_center())
 	if AbilityFx.base(id) == "rainbow-blast":
 		points.clear()
 		for i in count:
-			points.append(enemy_rect(i, count).get_center())
+			points.append(living_rect(i, count).get_center())
 	var row_y := BOARD_POS.y + (battle.board.cursor.y - battle.board.rise) * TILE
 	effects.append(AbilityFx.make(id, HERO_CENTER, points, row_y, FIELD))
 
@@ -2161,7 +2266,7 @@ func _on_garbage_revealed(cell: Vector2i, kind: String) -> void:
 func _on_enemy_moved(focus: int, count: int, enemy_id: String, move: String) -> void:
 	var enemy: Dictionary = battle.living()[focus]
 	var column_x := BOARD_POS.x + (clampi(enemy.get("marker", 0), 0, Board.COLS - 1) + 0.5) * TILE
-	move_effects.append(EnemyFx.make(enemy_id, move, enemy_rect(focus, count).get_center(), HERO_CENTER, FIELD, column_x))
+	move_effects.append(EnemyFx.make(enemy_id, move, living_rect(focus, count).get_center(), HERO_CENTER, FIELD, column_x))
 
 
 func _age_effects(dt: float) -> void:
@@ -2240,8 +2345,12 @@ func _draw_enemy_badges(rect: Rect2, enemy: Dictionary, small: bool) -> void:
 func _draw_lasting(alive: Array) -> void:
 	var t := 0.0 if reduce_motion else duration
 	var centers := []
-	for i in alive.size():
-		centers.append(enemy_rect(i, alive.size()).get_center())
+	var shown := shown_enemies()
+	var rects := []
+	for enemy: Dictionary in alive:
+		var slot := _index_of(shown, enemy)
+		rects.append(enemy_rect(slot, shown.size()) if slot >= 0 else Rect2())
+		centers.append(rects[-1].get_center())
 	for entry: Array in lasting_looks():
 		EnemyFx.draw_lasting(self, entry[0], t, HERO_CENTER, FIELD, centers, entry[1], reduce_motion)
 	for i in alive.size():
@@ -2249,7 +2358,7 @@ func _draw_lasting(alive: Array) -> void:
 		for element: int in alive[i].barrier:
 			colors.append(Art.COLORS[element])
 		for look: String in enemy_looks(alive[i], battle.time):
-			EnemyFx.draw_enemy_state(self, look, enemy_rect(i, alive.size()), t + i, colors, reduce_motion)
+			EnemyFx.draw_enemy_state(self, look, rects[i], t + i, colors, reduce_motion)
 
 
 func _on_garbage_landed(_id: int, cells: int) -> void:
@@ -3356,29 +3465,27 @@ func _draw_service() -> void:
 				art.text("The forge cools. One forging per visit.", Vector2(640, 320), 18, Art.MUTED, true)
 			else:
 				art.text("Sacrifice an item and gold to forge a random item of the next rarity.", Vector2(640, 254), 16, Art.INK, true)
-				var row := 0
+				var rows := forge_rows()
 				for hero_index in route.party.size():
-					var hero: Dictionary = route.party[hero_index]
-					var sources := []
-					for slot: String in Battle.SLOTS:
-						if hero.gear[slot] != null:
-							sources.append([slot, hero.gear[slot]])
-					for i in hero.trinkets.size():
-						sources.append(["trinket%d" % i, hero.trinkets[i]])
-					for i in hero.inventory.size():
-						sources.append([i, hero.inventory[i]])
-					for source: Array in sources:
-						var id: String = source[1].id
-						var rarity: String = Data.EQUIPMENT[id].rarity
-						if not Data.FORGE_COSTS.has(rarity) or row >= 12:
-							continue
-						var cost: int = Data.FORGE_COSTS[rarity]
-						var rect := Rect2(250 + (row % 2) * 395, 280 + floori(row / 2.0) * 46, 385, 40)
-						_button(rect, "      %s: %s  /  %d G" % [_hero_name(hero_index), Data.EQUIPMENT[id].name, cost], _forge.bind(hero_index, source[0]), false, route.gold >= cost)
-						GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(5, 5), Vector2.ONE * (rect.size.y - 10)), route.gold < cost)
-						row += 1
-				if row == 0:
-					art.text("Nothing to forge.", Vector2(640, 320), 18, Art.MUTED, true)
+					var column := forge_column(hero_index, route.party.size())
+					var pages := forge_pages(hero_index)
+					art.text("%s's gear" % _hero_name(hero_index), Vector2(column.position.x + 4, column.position.y + 16), 15, Art.ACCENT, false, true)
+					if pages > 1:
+						var page: int = service.get("pages", {}).get(hero_index, 0)
+						var label := "%d / %d" % [page + 1, pages]
+						art.text(label, Vector2(column.end.x - 52, column.position.y + 16), 13, Art.MUTED, true)
+						_button(Rect2(column.end.x - 98, column.position.y - 2, 28, 24), "<", _forge_page.bind(hero_index, -1))
+						_button(Rect2(column.end.x - 28, column.position.y - 2, 28, 24), ">", _forge_page.bind(hero_index, 1))
+					elif forge_sources(route.party[hero_index]).is_empty():
+						art.text("Nothing to forge.", Vector2(column.get_center().x, column.position.y + 60), 14, Art.MUTED, true)
+				for entry: Array in rows:
+					var rect: Rect2 = entry[0]
+					var id: String = entry[3]
+					var cost: int = Data.FORGE_COSTS[Data.EQUIPMENT[id].rarity]
+					_button(rect, "      %s  /  %d G" % [Data.EQUIPMENT[id].name, cost], _forge.bind(entry[1], entry[2]), false, route.gold >= cost)
+					GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(5, 4), Vector2.ONE * (rect.size.y - 8)), route.gold < cost)
+					if entry[2] is String:
+						art.text("worn", Vector2(rect.end.x - 12 - art.width_of("worn", 11), rect.position.y + 23), 11, Art.MUTED)
 		"Bonfire":
 			art.text("Rest to heal 30% of max HP, or train to upgrade one ability.", Vector2(640, 254), 16, Art.INK, true)
 			_center_button(280, "Rest and heal party", _rest, true)

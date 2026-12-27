@@ -935,6 +935,84 @@ func _service_adjacency() -> void:
 	var Game = load("res://game.gd")
 	check(Game.SERVICES.Blacksmith == "anvil", "The Blacksmith node shows an anvil")
 
+func _blacksmith_all_heroes() -> void:
+	var Game = load("res://game.gd")
+	var game = Game.new()
+	made_games.append(game)
+	game.route = Route.new(11, 3)
+	game.route.recruit()
+	game.route.gold = 500
+	game.node = {"kind": "Blacksmith", "region": 0, "pack": []}
+	game._open_service()
+	var wizard: Dictionary = game.route.party[0]
+	var warrior: Dictionary = game.route.party[1]
+	# A well-stocked Wizard used to fill the list's 12 rows before the Warrior's gear appeared.
+	var commons := []
+	for id: String in Data.EQUIPMENT:
+		if Data.EQUIPMENT[id].rarity == "common":
+			commons.append(id)
+	for k in 14:
+		wizard.inventory.append(Battle.item(commons[k % commons.size()]))
+	Battle.equip(warrior, "sturdy-helmet")
+	var warrior_sources: Array = Game.forge_sources(warrior)
+	check(warrior_sources.any(func(entry: Array) -> bool: return entry[0] == "helmet" and entry[1] == "sturdy-helmet"), "The Warrior's equipped gear can be sacrificed: %s" % [warrior_sources])
+	var rows: Array = game.forge_rows()
+	var warrior_rows := rows.filter(func(entry: Array) -> bool: return entry[1] == 1)
+	check(not warrior_rows.is_empty() and warrior_rows.size() == mini(warrior_sources.size(), Game.FORGE_ROWS), "The Warrior's gear is listed even when the Wizard has lots: %d rows" % warrior_rows.size())
+	check(game.forge_pages(0) >= 2, "The Wizard's long list pages instead of crowding out the Warrior")
+	var shown := {}
+	for page in game.forge_pages(0):
+		for entry: Array in game.forge_rows():
+			if entry[1] == 0:
+				shown[str(entry[2])] = true
+		game._forge_page(0, 1)
+	check(shown.size() == Game.forge_sources(wizard).size(), "Paging reaches every Wizard item: %d of %d" % [shown.size(), Game.forge_sources(wizard).size()])
+	var continue_button := Rect2(640 - 112, 650, 224, 43)
+	var clear := true
+	for entry: Array in rows:
+		clear = clear and not entry[0].intersects(continue_button) and Rect2(Vector2.ZERO, Game.VIEW).encloses(entry[0])
+	check(clear and not Game.forge_column(0, 2).intersects(Game.forge_column(1, 2)), "Forge rows sit in separate hero columns above Continue route")
+	# Sacrificing the Warrior's helmet takes it off him and updates his HP.
+	var before_max: int = warrior.max_hp
+	warrior.hp = warrior.max_hp
+	game._forge(1, "helmet")
+	check(game.service.has("result") and warrior.gear.helmet == null and game.service.hero == 1, "Forging takes the helmet off the Warrior")
+	check(warrior.max_hp == Battle.max_hp_of(warrior) and warrior.hp <= warrior.max_hp and warrior.max_hp <= before_max, "The Warrior's HP updates after losing the helmet: %d -> %d" % [before_max, warrior.max_hp])
+
+func _fallen_enemies() -> void:
+	var Game = load("res://game.gd")
+	var game = _targeting_game(["golem", "golem", "golem"])
+	var battle: Battle = game.battle
+	var first: Array = battle.enemies.duplicate()
+	battle.enemies[1].hp = 0
+	var shown: Array = game.shown_enemies()
+	check(shown.size() == 3 and range(3).all(func(k: int) -> bool: return is_same(shown[k], first[k])), "A fallen enemy keeps its slot in a multi-enemy fight")
+	check(game.living_rect(0, 2) == Game.enemy_rect(0, 3) and game.living_rect(1, 2) == Game.enemy_rect(2, 3), "Effects on the living land on their unshifted slots")
+	game.battle.resources[0] = [9, 9, 9, 9, 9, 9]
+	_press(game, KEY_1)
+	var before := _hps(game)
+	_press(game, KEY_2)
+	var after := _hps(game)
+	check(after[2] < before[2] and after[1] == 0 and after[0] == before[0], "Target numbers skip the fallen: 2 picks the third golem")
+	game.choose_target(2)
+	check(_hps(game) == after, "A fallen enemy can't be targeted")
+	# Summons and splits leave when they fall; the encounter's own enemies stay.
+	battle._spawn("fly")
+	check(game.shown_enemies().size() == 4, "A living summon takes the next slot")
+	battle.enemies[3].hp = 0
+	check(game.shown_enemies().size() == 3, "A fallen summon leaves the enemy column")
+	var solo = _targeting_game(["golem"])
+	solo.battle._spawn("fly")
+	solo.battle.enemies[1].hp = 0
+	check(solo.shown_enemies().size() == 1, "A lone enemy's fallen summon leaves")
+	# The end-of-fight sequence keeps every slot, with only the last standing drawn as beaten.
+	battle.enemies[2].hp = 0
+	battle.enemies[0].hp = 0
+	game.last_alive = [battle.enemies[0]]
+	battle.result = "victory"
+	game._begin_ending()
+	check(game.ending.shown.size() == 3 and game.ending.enemies.size() == 1 and is_same(game.ending.enemies[0], first[0]), "Victory keeps all three slots and beats the last standing")
+
 
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
@@ -2912,6 +2990,7 @@ func _physics() -> void:
 	_garbage_no_match()
 	_full_meter_glow()
 	_ability_targeting()
+	_fallen_enemies()
 	_fast_raise()
 	_chainable_swap()
 	_xp_curve()
@@ -2928,6 +3007,7 @@ func _physics() -> void:
 	_title_screen()
 	_boss_emblems()
 	_service_adjacency()
+	_blacksmith_all_heroes()
 	_map_hover()
 	_snes_shop()
 	_shop_potions()
