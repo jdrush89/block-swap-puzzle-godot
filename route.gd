@@ -410,6 +410,23 @@ func upgrade_options(hero_index: int) -> Array:
 	return list
 
 
+# The Obelisk: a hero forgets one ability (only if they know two or more) and upgrades a different one.
+func obelisk_forgets(hero_index: int) -> Array:
+	var known: Array = party[hero_index].abilities
+	return known.duplicate() if known.size() >= 2 else []
+
+
+func obelisk_upgrades(hero_index: int, forgotten: String) -> Array:
+	return upgrade_options(hero_index).filter(func(id: String) -> bool: return id != forgotten)
+
+
+func obelisk(hero_index: int, forgotten: String, upgraded: String) -> void:
+	if forgotten != "":
+		party[hero_index].abilities.erase(forgotten)
+	if upgraded != "":
+		upgrade(hero_index, upgraded)
+
+
 func upgrade(hero_index: int, id: String) -> bool:
 	var list: Array = party[hero_index].abilities
 	var index := list.find(id)
@@ -426,8 +443,38 @@ func shrine_bonus() -> Array:
 	var bonus := [0, 0, 0, 0, 0, 0]
 	for entry: Dictionary in shrines:
 		for i in 6:
-			bonus[i] += Data.SHRINES[entry.type][3][i]
+			bonus[i] += roundi(Data.SHRINES[entry.type][3][i] * entry.get("mult", 1.0))
 	return bonus
+
+
+# Praying to the statue turns shrines into curses; refusing makes them 20% stronger.
+func shrine_mult() -> float:
+	match flags.get("statue", ""):
+		"pray":
+			return -1.0
+		"refuse":
+			return Data.SHRINE_FAVOR
+	return 1.0
+
+
+func shrine_cursed() -> bool:
+	return shrine_mult() < 0.0
+
+
+func shrine_name(type: String) -> String:
+	var name: String = Data.SHRINES[type][0]
+	return name.replace("Shrine", "Cursed Shrine") if shrine_cursed() else name
+
+
+func shrine_text(type: String) -> String:
+	var values: Array = Data.SHRINES[type][3]
+	var mult := shrine_mult()
+	if type == "hero":
+		return "%+d to all stats for the next 3 fights" % roundi(values[0] * mult)
+	for i in 6:
+		if values[i] != 0:
+			return "%+d %s for the next 3 fights" % [roundi(values[i] * mult), Data.STAT_NAMES[i]]
+	return Data.SHRINES[type][1]
 
 
 func luck() -> int:
@@ -633,7 +680,7 @@ func roll_shrine() -> String:
 
 
 func bless(type: String) -> void:
-	shrines.append({"type": type, "fights": 3})
+	shrines.append({"type": type, "fights": 3, "mult": shrine_mult()})
 
 
 static func event_by_id(id: String) -> Dictionary:
@@ -796,6 +843,25 @@ func resolve_event(event: Dictionary, choice: int, paid: Variant = null, event_l
 			var gift := "compass" if rng.randf() < 0.5 else "divining-rod"
 			out.items.append(gift)
 			out.text = "The soldiers share the %s around and give you a %s." % [Data.POTIONS[drink][0], Data.EQUIPMENT[gift].name]
+		"obelisk/touch":
+			out.obelisk = true
+			out.text = "The runes flare. Each hero must give up one ability to strengthen another."
+		"statue/pray":
+			flags.statue = "pray"
+			out.items.append("book-of-the-dead")
+			out.text = "A cold voice answers. You receive the Book of the Dead, but the shrines will curse you now."
+		"statue/refuse":
+			flags.statue = "refuse"
+			out.text = "You walk on. The other gods take notice: shrines are 20% stronger for the rest of the run."
+		"dragon-skull/take":
+			out.items.append("great-skull-helm")
+			out.text = "You pry the skull loose. It fits like a helmet: the Great Skull Helm."
+		"dragon-skull/destroy":
+			flags.cursed_blocks = true
+			for i in party.size():
+				for color in 6:
+					choose_level_color(i, color)
+			out.text = "The skull shatters and its life force flows into you: +1 to every element. Something dark slips out too: cursed blocks will appear."
 	return out
 
 

@@ -157,6 +157,10 @@ const EQUIPMENT := {
 		"text": "On the map, use it once to travel to any node in the next column, ignoring paths. It is spent when used."},
 	"divining-rod": {"name": "Divining Rod", "slot": "trinket", "rarity": "rare", "price": 0, "only": "", "stats": {"gold_find": 10}, "passives": [],
 		"text": "+10% gold from fights."},
+	"book-of-the-dead": {"name": "Book of the Dead", "slot": "trinket", "rarity": "heroic", "price": 0, "only": "", "stats": {"death_surge": 20}, "passives": [],
+		"text": "+20% to all of the wearer's stats for each enemy that dies, for the rest of that fight."},
+	"great-skull-helm": {"name": "Great Skull Helm", "slot": "helmet", "rarity": "heroic", "price": 0, "only": "", "stats": {"defense": 2, "strength": 3, "disease": 1, "skull_blocks": 4}, "passives": [],
+		"text": "+2 Defense, +3 Strength. The wearer starts each fight with 1 Disease. Skull blocks appear; matching one doubles the wearer's damage for 60s."},
 	"staff-of-the-moon": {"name": "Staff of the Moon", "slot": "2h_weapon", "rarity": "heroic", "price": 320, "only": "wizard", "strike": [10, 2], "stats": {},
 		"text": "2 damage on combos of 5 or more. Moon matches of 5 or more deal 10 extra damage. Weapon meter: 2 damage every 10 blocks cleared.",
 		"passives": [{"trigger": "combo_score", "threshold": 5, "effect": "damage", "amount": 2}, {"trigger": "element_combo", "threshold": 5, "color": 5, "effect": "damage", "amount": 10}]},
@@ -189,6 +193,11 @@ const SHARPEN := 2 # the desert soldiers' sharpening: extra weapon meter damage
 const BURN_SLOW_TICKS := 3 # Boots of Firewalking: burning hurts on every third status tick
 const PLANT_AMBUSH := 0.35 # chance per later Fight that the fed Carnivorous Plant ambushes you
 const PLANT_SCALE := 1.5 # the grown plant's HP multiplier
+const DISEASE_SECONDS := 10.0 # each Disease stack costs 1 HP this often
+const SKULL_FURY := 60.0 # seconds of double damage after matching a skull block
+const CURSED_BLOCKS := 0.01 # chance a new block is cursed after destroying the dragon skull
+const DEATH_SURGE := 0.2 # Book of the Dead: stats gained per enemy death
+const SHRINE_FAVOR := 1.2 # shrines after refusing to pray
 
 
 # Map and pause note for an event effect that lasts some fights.
@@ -264,6 +273,28 @@ const EVENTS := [
 				"text": "It chases you instead: a Bomb joins your next fight."},
 			{"id": "explode", "label": "Let it explode in the volcano", "effects": [{"type": "start_burn", "value": 9, "fights": 1}],
 				"text": "The eruption showers you in embers: everyone starts the next fight with Burn 3."},
+		]},
+	{"id": "obelisk", "name": "The Obelisk", "region": 2,
+		"text": "You encounter an ominous obelisk and are drawn to it. Its runes whisper of power, for a price.",
+		"choices": [
+			{"id": "touch", "label": "Lay your hands on the obelisk",
+				"text": "Each hero forgets 1 ability and upgrades 1 other."},
+		]},
+	{"id": "statue", "name": "The Statue", "region": -1,
+		"text": "A weathered statue of a forgotten god stands by the path. You feel it watching you.",
+		"choices": [
+			{"id": "pray", "label": "Pray to the statue", "item": "book-of-the-dead",
+				"text": "Receive the Book of the Dead. From now on, shrines curse you, and you must accept them."},
+			{"id": "refuse", "label": "Walk on without praying",
+				"text": "Shrines are 20% stronger for the rest of the run."},
+		]},
+	{"id": "dragon-skull", "name": "Rotting Dragon Skull", "region": 3,
+		"text": "You come across a rotting dragon skull that seems to beckon you.",
+		"choices": [
+			{"id": "take", "label": "Take the skull", "item": "great-skull-helm",
+				"text": "Get the Great Skull Helm. Skull blocks will appear while it's worn."},
+			{"id": "destroy", "label": "Destroy the skull",
+				"text": "Your heroes gain +1 to every element. Cursed blocks start to appear in fights (1%)."},
 		]},
 ]
 

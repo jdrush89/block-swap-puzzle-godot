@@ -1204,11 +1204,11 @@ func _event_game(route: Route, id: String, lane := 0):
 
 func _event_pool() -> void:
 	var Game = load("res://game.gd")
-	check(Data.EVENTS.size() == 6 and not Data.EVENTS.any(func(event: Dictionary) -> bool: return event.id == "sweet-scent"), "The list's events are in, and the Carnivorous Plant replaced Sweet Scent")
+	check(Data.EVENTS.size() == 9 and not Data.EVENTS.any(func(event: Dictionary) -> bool: return event.id == "sweet-scent"), "The list's events are in, and the Carnivorous Plant replaced Sweet Scent")
 	var regions := {}
 	for event: Dictionary in Data.EVENTS:
 		regions[event.id] = event.region
-	check(regions == {"water-mirage": 1, "carnivorous-plant": 0, "strange-merchant": 2, "sandworms": 1, "desert-soldiers": 1, "volcano-bomb": 3}, "Each event sits in its biome: %s" % [regions])
+	check(regions == {"water-mirage": 1, "carnivorous-plant": 0, "strange-merchant": 2, "sandworms": 1, "desert-soldiers": 1, "volcano-bomb": 3, "obelisk": 2, "statue": -1, "dragon-skull": 3}, "Each event sits in its biome: %s" % [regions])
 	# Water Mirage already matched the list: 200 gold and 25% weaker next fight, or +3 Water and -4 speed next fight.
 	var mirage: Dictionary = Route.event_by_id("water-mirage")
 	check(mirage.choices[0].gold == 200 and mirage.choices[0].effects[0] == {"type": "damage_reduction", "value": 0.75, "fights": 1}
@@ -1482,6 +1482,156 @@ func _event_layout() -> void:
 		if buttons.size() != event.choices.size():
 			problems.append([event.id, "buttons"])
 	check(problems.is_empty(), "Event choices fit their panel above Continue: %s" % [problems])
+
+
+func _event_obelisk() -> void:
+	var route := _event_route(8, 13, [])
+	route.party[0].abilities = ["fireball", "leaf-shield-2", "cleanse", "slow", "fire-storm", "void-out", "lightning-ball", "rainbow-blast"]
+	var game = _event_game(route, "obelisk")
+	_press(game, KEY_1)
+	check(game.service.has("obelisk") and game.service.obelisk.hero == 0 and game.service.obelisk.forgetting and not game.event_settled(), "Touching the obelisk starts with the Wizard forgetting an ability")
+	check(game.event_buttons().size() == 8, "All 8 known spells can be forgotten")
+	var continue_rect := Rect2(640 - 112, 650, 224, 43)
+	var outside: Array = game.event_buttons().filter(func(b: Array) -> bool: return not game.EVENT_PANEL.encloses(b[0]) or b[0].intersects(continue_rect))
+	check(outside.is_empty(), "Eight ability boxes fit the panel above Continue")
+	_press(game, KEY_1)
+	var ups: Array = game.event_buttons()
+	check(not game.service.obelisk.forgetting and ups.size() == 7 and ups[ups.size() - 1][1] == "Back"
+		and not ups.any(func(b: Array) -> bool: return b[6] == "fireball" or b[6] == "leaf-shield-2"), "Upgrades skip the forgotten Fireball and maxed Leaf Shield, with Back last")
+	_press(game, KEY_7)
+	check(game.service.obelisk.forgetting and game.service.obelisk.forgot == "" and route.party[0].abilities.has("fireball"), "Back undoes the pending forget")
+	_press(game, KEY_2)
+	_press(game, KEY_1)
+	check(not route.party[0].abilities.has("leaf-shield-2") and route.party[0].abilities.has("fireball-2") and route.party[0].abilities.size() == 7, "The Wizard forgets Leaf Shield and Fireball becomes level 2")
+	check(game.service.obelisk.hero == 1 and game.service.obelisk.forgetting, "Then the Warrior's turn")
+	_press(game, KEY_3)
+	_press(game, KEY_1)
+	check(route.party[1].abilities == ["slash-2", "concussion"] and game.event_settled(), "The Warrior forgets Wild Strike and upgrades Slash; the event is settled")
+	check(game.service.outcome.text.contains("forgot Leaf Shield") and game.service.outcome.text.contains("upgraded Slash"), "The outcome lists what changed: %s" % game.service.outcome.text)
+	# A lone ability can't be forgotten: the hero only upgrades it.
+	var lone := _event_route(8, 13, [])
+	lone.party[0].abilities = ["fireball"]
+	lone.party[1].abilities = ["slash-2"]
+	var solo = _event_game(lone, "obelisk")
+	_press(solo, KEY_1)
+	check(not solo.service.obelisk.forgetting and solo.event_buttons().size() == 1, "With one ability, the Wizard skips straight to upgrading it")
+	_press(solo, KEY_1)
+	check(lone.party[0].abilities == ["fireball-2"] and solo.event_settled() and solo.service.outcome.text.contains("nothing the obelisk wants"), "A Warrior with one maxed ability is passed over")
+
+
+func _event_statue() -> void:
+	var prayed := _event_route(9, 6, [])
+	var game = _event_game(prayed, "statue")
+	_press(game, KEY_1)
+	if not game.service.give.is_empty():
+		_press(game, KEY_1)
+	var book := prayed.party.any(func(hero: Dictionary) -> bool: return hero.trinkets.any(func(e: Dictionary) -> bool: return e.id == "book-of-the-dead"))
+	check(book and prayed.flags.statue == "pray" and prayed.shrine_cursed() and game.event_settled(), "Praying gives the Book of the Dead and curses the shrines")
+	check(prayed.shrine_name("luck") == "Cursed Shrine of Luck" and prayed.shrine_text("luck") == "-20 Luck for the next 3 fights" and prayed.shrine_text("hero") == "-5 to all stats for the next 3 fights", "Cursed shrines read as penalties")
+	prayed.bless("strength")
+	check(prayed.shrine_bonus() == [0, -15, 0, 0, 0, 0], "A cursed Shrine of Strength takes 15 Strength")
+	# The cursed shrine can't be walked away from.
+	var shrine = _event_game(prayed, "statue")
+	shrine.node = {"kind": "Shrine", "region": 0, "pack": [], "lane": 0}
+	shrine._open_service()
+	shrine.service.type = "luck"
+	shrine.scene = "service"
+	check(shrine.service_blocked(), "A cursed shrine can't be left without accepting it")
+	shrine._blessing()
+	check(prayed.shrines.size() == 2 and prayed.shrines[1].mult == -1.0, "Accepting it adds the curse")
+	var refused := _event_route(9, 6, [])
+	refused.resolve_event(Route.event_by_id("statue"), 1)
+	check(refused.shrine_text("luck") == "+24 Luck for the next 3 fights" and refused.shrine_text("speed") == "+36 Speed for the next 3 fights", "Refusing makes shrines 20% stronger")
+	refused.bless("hero")
+	check(refused.shrine_bonus() == [6, 6, 6, 6, 6, 6], "Shrine of the Hero gives +6 after refusing")
+	Route.save_path = "user://regression-statue.save"
+	check(refused.store() == OK and Route.restore().shrine_bonus() == [6, 6, 6, 6, 6, 6], "Shrine strength survives a reload")
+	# Book of the Dead: +20% stats per enemy death this fight.
+	var battle := _item_battle(["book-of-the-dead"], ["wolf", "wolf", "golem"])
+	battle.party[0].stats[1] = 10
+	var base: int = battle.stat(1, 0)
+	battle.strike(battle.enemies[0], 999)
+	check(battle.kills == 1 and battle.stat(1, 0) == roundi(base * 1.2), "One death: +20%% Strength (%d -> %d)" % [base, battle.stat(1, 0)])
+	battle.strike(battle.enemies[1], 999)
+	check(battle.stat(1, 0) == roundi(base * 1.4) and battle.gear_notes().has("Book of the Dead: stats +40%"), "Two deaths: +40%")
+	var plain := _item_battle([], ["wolf", "golem"])
+	var plain_base: int = plain.stat(1, 0)
+	plain.strike(plain.enemies[0], 999)
+	check(plain.stat(1, 0) == plain_base, "Without the book, deaths change nothing")
+
+
+func _event_skull() -> void:
+	var took := _event_route(10, 19, [])
+	var game = _event_game(took, "dragon-skull")
+	_press(game, KEY_1)
+	if not game.service.give.is_empty():
+		_press(game, KEY_1)
+	var wearer := -1
+	for i in took.party.size():
+		if took.party[i].gear.helmet != null and took.party[i].gear.helmet.id == "great-skull-helm":
+			wearer = i
+	check(wearer >= 0 and Data.EQUIPMENT["great-skull-helm"].rarity == "heroic", "Taking the skull gives the heroic Great Skull Helm")
+	# The helm: 1 Disease, skull blocks that grant Skull Fury.
+	var battle := _item_battle(["great-skull-helm"], ["golem"])
+	for enemy: Dictionary in battle.enemies:
+		enemy.charge = -9999.0
+	check(battle.disease == 1 and is_equal_approx(battle.board.spawn_marks.get("skull", 0.0), 0.04), "The wearer starts with 1 Disease and skull blocks can spawn")
+	var hp: int = battle.party[0].hp
+	for i in roundi(20.5 / Battle.STEP):
+		battle.advance(false, false)
+	check(hp - battle.party[0].hp == 2, "Disease costs 1 HP every 10s (%d in 20s)" % (hp - battle.party[0].hp))
+	battle.disease = 0
+	var marked := 0
+	for i in 40:
+		for block: Dictionary in battle.board._fresh_row(battle.board.ROWS - 1):
+			if block.get("mark") == "skull":
+				marked += 1
+	check(marked > 0 and marked < 40, "About 4%% of new blocks carry a skull (%d of 240)" % marked)
+	battle.board.cleared_marks = {"skull": 1}
+	battle._on_clear([], [0, 0, 0, 0, 0, 0], 1)
+	var golem: Dictionary = battle.enemies[0]
+	var before: int = golem.hp
+	battle.strike(golem, 3)
+	check(battle.has_effect("Skull Fury") and before - golem.hp == 6 and is_equal_approx(battle.effects["Skull Fury"] - battle.time, Data.SKULL_FURY), "A skull match: double damage for 60s")
+	# A skull block counts as matched through the board.
+	var board := Board.new(RandomNumberGenerator.new())
+	for y in Board.ROWS:
+		for x in Board.COLS:
+			board.grid[y][x] = null
+	for x in 3:
+		board.grid[Board.PLAYABLE - 1][x] = board._block(2)
+	board.grid[Board.PLAYABLE - 1][1].mark = "skull"
+	for x in range(3, Board.COLS):
+		board.grid[Board.PLAYABLE - 1][x] = board._block(x % 2)
+	for x in Board.COLS:
+		board.grid[Board.ROWS - 1][x] = board._block(3 + x % 2)
+	board.claim_matches()
+	var seen := {}
+	board.cleared.connect(func(_g: Array, _c: Array, _d: int) -> void: seen.merge(board.cleared_marks))
+	for i in 200:
+		board.advance(Battle.STEP, 0.0)
+	check(seen.get("skull", 0) == 1, "The board reports the skull in the cleared wave: %s" % [seen])
+	# Destroy: +1 to every element, and 1% cursed blocks in fights.
+	var smashed := _event_route(10, 19, [])
+	var wizard: Array = smashed.party[0].elements.duplicate()
+	var meters: Array = smashed.party[1].max_meters.duplicate()
+	smashed.resolve_event(Route.event_by_id("dragon-skull"), 1)
+	check(smashed.party[0].elements == wizard.map(func(v: int) -> int: return v + 1) and smashed.party[1].max_meters == meters.map(func(v: int) -> int: return v + 1) and smashed.flags.cursed_blocks, "Destroying it: +1 every element for both heroes, and cursed blocks")
+	var Game = load("res://game.gd")
+	var fight = Game.new()
+	made_games.append(fight)
+	fight.route = smashed
+	fight.node = {"kind": "Fight", "region": 3, "pack": ["flameo"], "enemy": "flameo"}
+	fight._start_battle("flameo")
+	check(is_equal_approx(fight.battle.board.spawn_marks.get("curse", 0.0), Data.CURSED_BLOCKS), "Fights after that spawn cursed blocks at 1%")
+	var cursed := 0
+	for i in 400:
+		for block: Dictionary in fight.battle.board._fresh_row(Board.ROWS - 1):
+			if block.get("mark") == "curse":
+				cursed += 1
+	check(cursed > 4 and cursed < 60, "Roughly 1%% of new blocks are cursed (%d of 2400)" % cursed)
+	var stats: Array = Game.stat_detail_lines("great-skull-helm")
+	check(stats.size() == 4 and Game.stat_detail_lines("book-of-the-dead").size() == 1, "The new gear explains every stat")
 
 
 func _esc_pause() -> void:
@@ -3299,7 +3449,7 @@ func _gear_icons() -> void:
 			invalid.append(id)
 		else:
 			looks[str(spec)] = id
-	check(Data.EQUIPMENT.size() == 55 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 55 items has a drawn icon %s" % [invalid])
+	check(Data.EQUIPMENT.size() == 57 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 57 items has a drawn icon %s" % [invalid])
 	check(looks.size() == Data.EQUIPMENT.size(), "No two items share the same icon")
 
 
@@ -3496,6 +3646,9 @@ func _physics() -> void:
 	_event_soldiers()
 	_event_bomb()
 	_event_layout()
+	_event_obelisk()
+	_event_statue()
+	_event_skull()
 	_biome_titles()
 	_map_hover()
 	_snes_shop()

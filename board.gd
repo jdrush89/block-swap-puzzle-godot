@@ -60,6 +60,8 @@ var buried: Array = []
 var sink := 0.0
 # How long revealed garbage blocks hang before falling (Wings of Righteousness adds a second).
 var reveal_hang := GARBAGE_HANG
+var spawn_marks := {} # mark -> chance that a block in a new row carries it (skull, curse)
+var cleared_marks := {} # marks among the blocks of the wave that just cleared
 
 
 func _init(random: RandomNumberGenerator) -> void:
@@ -95,7 +97,11 @@ func _fresh_row(y: int) -> Array:
 		var upper: Variant = cell(Vector2i(x, y - 2))
 		if above != null and upper != null and above.has("color") and upper.get("color", -1) == above.color:
 			colors.erase(above.color)
-		row.append(_block(colors[rng.randi_range(0, colors.size() - 1)]))
+		var block := _block(colors[rng.randi_range(0, colors.size() - 1)])
+		for mark: String in spawn_marks:
+			if not block.has("mark") and rng.randf() < spawn_marks[mark]:
+				block.mark = mark
+		row.append(block)
 	return row
 
 
@@ -173,10 +179,13 @@ func claim_matches(depth: int = 0) -> bool:
 	var cells := {}
 	var counts := [0, 0, 0, 0, 0, 0]
 	var adjacent := {}
+	var marks := {}
 	for group: Dictionary in groups:
 		cells.merge(group.cells)
 	for p: Vector2i in cells:
 		var block: Dictionary = cell(p)
+		if block.has("mark"):
+			marks[block.mark] = marks.get(block.mark, 0) + 1
 		if block.get("mark") != "sand":
 			counts[block.color] += 1
 		block.claimed = true
@@ -191,7 +200,7 @@ func claim_matches(depth: int = 0) -> bool:
 				_convert(id, true)
 	var order := cells.keys()
 	order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
-	waves.append({"groups": groups, "counts": counts, "adjacent": adjacent, "order": order, "index": 0, "time": CLEAR_FLASH, "depth": depth})
+	waves.append({"groups": groups, "counts": counts, "adjacent": adjacent, "order": order, "index": 0, "time": CLEAR_FLASH, "depth": depth, "marks": marks})
 	chain = maxi(chain, depth)
 	return true
 
@@ -865,6 +874,7 @@ func advance(dt: float, speed: float) -> void:
 			for p: Vector2i in wave.order:
 				_flag_above(p)
 			wave_hit_garbage = not wave.adjacent.is_empty()
+			cleared_marks = wave.marks
 			cleared.emit(wave.groups, wave.counts, wave.depth)
 	_gravity(dt)
 	claim_matches()
