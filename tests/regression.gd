@@ -565,6 +565,19 @@ func _end_wall_pixels() -> void:
 		check(cracked > 10 and counts[1] > 300 and counts[4] > 300, "Bricks have cracks, shadows and highlights: %d crack px" % cracked)
 		walls[won] = Game.WALL_PALETTES[won]
 	check(walls[true] != walls[false] and walls[true][6] == Color("#ffd55f") and walls[false][6] == Color("#ff5a6e"), "Victory and Defeat walls keep distinct palettes and accents")
+	# The continue prompt sits on its own dark plate, inside the board, clear of the plaque.
+	var game = Game.new()
+	made_games.append(game)
+	game.art = load("res://art.gd").new(game)
+	var wall: Rect2 = Game.FIELD
+	var plaque := Rect2(wall.get_center() - Vector2(150, 46), Vector2(300, 92))
+	var plate: Rect2 = game.wall_prompt_rect(plaque)
+	var text_w: float = game.art.width_of(Game.WALL_PROMPT, Game.WALL_PROMPT_SIZE, true)
+	check(Game.FIELD.grow(-6).encloses(plate) and plate.position.y >= plaque.end.y + 8 and plate.size.x >= text_w + 24 and absf(plate.get_center().x - plaque.get_center().x) < 0.5,
+		"The continue prompt has its own plate inside the board, below the plaque: %s" % [plate])
+	var lum := func(c: Color) -> float: return 0.2126 * c.srgb_to_linear().r + 0.7152 * c.srgb_to_linear().g + 0.0722 * c.srgb_to_linear().b
+	var ratio: float = (lum.call(Game.WALL_PROMPT_INK) + 0.05) / (lum.call(Game.WALL_PROMPT_FILL) + 0.05)
+	check(ratio >= 12.0 and Game.WALL_PROMPT_SIZE >= 15, "The prompt's text reads clearly against its plate (contrast %.1f:1)" % ratio)
 
 
 func _stat_details() -> void:

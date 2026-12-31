@@ -579,8 +579,25 @@ func _draw_end_wall(phase: Array) -> void:
 		art.box(plaque, Color(Art.PANEL, 0.96 * fade), 14, Color(accent, fade), 3)
 		art.text("VICTORY" if won else "DEFEAT", plaque.get_center() + Vector2(0, 16), 44, Color(accent, fade), true, true)
 		if phase[0] == "hold":
-			var prompt := 1.0 if reduce_motion else snappedf(phase[1], 0.05)
-			art.text("Press Enter or click to continue", Vector2(FIELD.get_center().x, plaque.end.y + 30), 13, Color(Art.INK, prompt * fade), true, true)
+			var prompt := (1.0 if reduce_motion else snappedf(phase[1], 0.05)) * fade
+			var plate := wall_prompt_rect(plaque)
+			# A dark SNES-style plate (hard shadow, double border) keeps the prompt readable over the bricks.
+			art.box(Rect2(plate.position + Vector2(4, 4), plate.size), Color(0, 0, 0, 0.55 * prompt), 4)
+			art.box(plate, Color(WALL_PROMPT_FILL, 0.97 * prompt), 4, Color(accent, prompt), 2)
+			art.box(plate.grow(-4), Color.TRANSPARENT, 2, Color(1, 1, 1, 0.14 * prompt), 1)
+			art.text(WALL_PROMPT, plate.get_center() + Vector2(0, 6), WALL_PROMPT_SIZE, Color(WALL_PROMPT_INK, prompt), true, true)
+
+
+const WALL_PROMPT := "Press Enter or click to continue"
+const WALL_PROMPT_SIZE := 15
+const WALL_PROMPT_FILL := Color("#120d1c")
+const WALL_PROMPT_INK := Color("#fff6d8")
+
+
+# The plate behind the continue prompt, centred just below the VICTORY / DEFEAT plaque.
+func wall_prompt_rect(plaque: Rect2) -> Rect2:
+	var width := art.width_of(WALL_PROMPT, WALL_PROMPT_SIZE, true) + 36.0
+	return Rect2(plaque.get_center().x - width * 0.5, plaque.end.y + 12, width, 34)
 
 
 # Once the wall is down, Enter, Space or a click goes straight to the result screen.
