@@ -39,6 +39,7 @@ static func strike_text(info: Array) -> String:
 const SLOT_NAMES := {"helmet": "Helmet", "boots": "Boots", "chest": "Chest", "ring": "Ring", "trinket": "Trinket", "1h_weapon": "One-Handed", "2h_weapon": "Two-Handed"}
 const FORGE_COSTS := {"common": 10, "uncommon": 25, "rare": 50}
 const MAX_POTIONS := 3
+const BELT_POTIONS := 6 # the Koala Witch's Potion Belt
 const POTION_PRICE := 30
 const BONUS_SECONDS_PER_ENEMY := 7.0
 
@@ -159,6 +160,16 @@ const EQUIPMENT := {
 		"text": "+10% gold from fights."},
 	"book-of-the-dead": {"name": "Book of the Dead", "slot": "trinket", "rarity": "heroic", "price": 0, "only": "", "stats": {"death_surge": 20}, "passives": [],
 		"text": "+20% to all of the wearer's stats for each enemy that dies, for the rest of that fight."},
+	"koala-wand": {"name": "Koala's Wand", "slot": "1h_weapon", "rarity": "rare", "price": 0, "only": "wizard", "strike": [10, 1], "stats": {"mana": 10},
+		"text": "Stolen from the Koala Witch. +10 Mana. Weapon meter: 1 damage every 10 blocks cleared.", "passives": []},
+	"witch-cauldron": {"name": "Witch's Cauldron", "slot": "trinket", "rarity": "rare", "price": 0, "only": "", "stats": {"cauldron": 1}, "passives": [],
+		"text": "Stolen from the Raccoon Witch. A potion brews after every fight won (if the belt has room)."},
+	"rabbit-knife": {"name": "Rabbit's Knife", "slot": "1h_weapon", "rarity": "rare", "price": 0, "only": "warrior", "strike": [9, 2], "stats": {"luck": 5},
+		"text": "Stolen from the Rabbit Witch. +5 Luck. Weapon meter: 2 damage every 9 blocks cleared.", "passives": []},
+	"trash-charm": {"name": "Trash Charm", "slot": "trinket", "rarity": "heroic", "price": 0, "only": "", "stats": {"garbage_strike": 5}, "passives": [],
+		"text": "Dropped by the Raccoon Witch. Each garbage block you clear hits a random enemy for 5."},
+	"rabbit-mask": {"name": "Rabbit Mask", "slot": "trinket", "rarity": "heroic", "price": 0, "only": "", "stats": {"rabbit_mask": 1}, "passives": [],
+		"text": "Dropped by the Rabbit Witch. Adds half the wearer's Dexterity to their Strength."},
 	"great-skull-helm": {"name": "Great Skull Helm", "slot": "helmet", "rarity": "heroic", "price": 0, "only": "", "stats": {"defense": 2, "strength": 3, "disease": 1, "skull_blocks": 4}, "passives": [],
 		"text": "+2 Defense, +3 Strength. The wearer starts each fight with 1 Disease. Skull blocks appear; matching one doubles the wearer's damage for 60s."},
 	"staff-of-the-moon": {"name": "Staff of the Moon", "slot": "2h_weapon", "rarity": "heroic", "price": 320, "only": "wizard", "strike": [10, 2], "stats": {},
@@ -202,6 +213,17 @@ const BITE_DISEASE := 2
 const BITE_COOLDOWN := 120.0
 const WOLF_BLOCKS := 0.06 # Pack Tactics: chance a new block is a wolf block (wolves only match wolves)
 const PACK_DAMAGE := 5 # each wolf-block match hits every foe for this much
+# The witch sisters (Koala, Raccoon, Rabbit): what each asks for, and what beating her drops.
+const WITCHES := ["koala", "raccoon", "rabbit"]
+const WITCH_DROPS := {"koala": "potion-belt", "raccoon": "trash-charm", "rabbit": "rabbit-mask"}
+const WITCH_GOLD := 50 # the Raccoon Witch's asking price
+const WITCH_CATCH := 0.5 # chance a witch catches you stealing and fights
+const WITCH_BLESSING := 3 # fights a witch's gift lasts
+const HEX_SECONDS := 30.0 # the Koala Witch's Hex: each block of the hexed colour you clear costs 1 HP
+const FEAST_DAMAGE := 5 # Eat Garbage: damage per garbage block eaten
+# The sisters' ritual raises lv 2 abilities to lv 3: stronger and quicker to recharge.
+const RITUAL_POWER := 1.5 # damage and timed effects
+const RITUAL_COOLDOWN := 0.75
 const ZOMBIE_REVIVE := 120.0 # seconds before a fallen Zombie Raccoon gets back up
 const CURSED_BLOCKS := 0.01 # chance a new block is cursed after destroying the dragon skull
 const DEATH_SURGE := 0.2 # Book of the Dead: stats gained per enemy death
@@ -304,6 +326,46 @@ const EVENTS := [
 			{"id": "destroy", "label": "Destroy the skull",
 				"text": "Your heroes gain +1 to every element. Cursed blocks start to appear in fights (1%)."},
 		]},
+	{"id": "koala-witch", "name": "The Koala Witch", "region": -1, "witch": "koala",
+		"text": "A cute koala witch tells you she's preparing for a ritual with her sisters. She asks if you can spare a potion to help.",
+		"choices": [
+			{"id": "steal", "label": "Decline, and steal her wand", "item": "koala-wand",
+				"text": "Take Koala's Wand (+10 Mana, Wizard). She has a 50% chance to catch you and fight."},
+			{"id": "give", "label": "Give her a potion", "cost": "potion",
+				"text": "She brews you a boost: +20 Mana for the next 3 fights."},
+			{"id": "fight", "label": "Forbid the ritual",
+				"text": "Fight the Koala Witch (50 HP). Beat her for a Potion Belt: carry 6 potions."},
+		]},
+	{"id": "raccoon-witch", "name": "The Raccoon Witch", "region": -1, "witch": "raccoon",
+		"text": "A cute raccoon witch tells you she's preparing for a ritual with her sisters. She asks if you can spare some gold to help.",
+		"choices": [
+			{"id": "steal", "label": "Decline, and steal her cauldron", "item": "witch-cauldron",
+				"text": "Take the Witch's Cauldron (a potion after every fight). She has a 50% chance to catch you and fight."},
+			{"id": "give", "label": "Give her 50 gold", "cost": "gold",
+				"text": "She returns the favour: +5 to every stat for the next 3 fights."},
+			{"id": "fight", "label": "Forbid the ritual",
+				"text": "Fight the Raccoon Witch (50 HP). Beat her for the Trash Charm."},
+		]},
+	{"id": "rabbit-witch", "name": "The Rabbit Witch", "region": -1, "witch": "rabbit",
+		"text": "A cute rabbit witch tells you she's preparing for a ritual with her sisters. She asks if you can spare half your health to help.",
+		"choices": [
+			{"id": "steal", "label": "Decline, and steal her knife", "item": "rabbit-knife",
+				"text": "Take the Rabbit's Knife (+5 Luck, Warrior). She has a 50% chance to catch you and fight."},
+			{"id": "give", "label": "Give half a hero's HP", "cost": "hp",
+				"text": "One hero gives up half their remaining HP for +20 Luck for the next 3 fights."},
+			{"id": "fight", "label": "Forbid the ritual",
+				"text": "Fight the Rabbit Witch (50 HP). Beat her for the Rabbit Mask."},
+		]},
+	{"id": "witch-sisters", "name": "The Witch Sisters", "region": -1, "needs": "sisters",
+		"text": "The Koala, Raccoon and Rabbit witches step out together. Their ritual is ready, and it needs one more thing: an ally of yours.",
+		"choices": [
+			{"id": "sacrifice", "label": "Sacrifice an ally", "cost": "ally",
+				"text": "The ally dies. Every ability goes up a level; lv 2 becomes lv 3, the only way there."},
+			{"id": "fight", "label": "Fight all three",
+				"text": "Fight the three sisters at once. Win all of their rewards."},
+			{"id": "leave", "label": "Walk away",
+				"text": "Nothing happens."},
+		]},
 	{"id": "raccoon-wolves", "name": "Raccoon Cornered by Wolves", "region": 0,
 		"text": "You encounter a raccoon cornered by a pack of wolves.",
 		"choices": [
@@ -370,6 +432,9 @@ const ENEMIES := {
 	"carnivorous_plant": ["Carnivorous Plant", 50, 22, 65, 120, "symbol:carnivorous_plant", [["Consume", 10, "consume"], ["Vine Lash", 14, "vine_lash", 2, 2]]],
 	"fly": ["Fly", 1, 1, 1, 2, "symbol:fly", [["Buzz", 12, "damage", 1]]],
 	"zombie_raccoon": ["Zombie Raccoon", 5, 3, 6, 8, "symbol:zombie_raccoon", [["Bite", 12, "disease_bite", 2, 2]]],
+	"koala_witch": ["Koala Witch", 50, 15, 40, 70, "symbol:koala_witch", [["Hex", 14, "hex", 5]]],
+	"raccoon_witch": ["Raccoon Witch", 50, 15, 40, 70, "symbol:raccoon_witch", [["Eat Garbage", 16, "eat_garbage"]]],
+	"rabbit_witch": ["Rabbit Witch", 50, 15, 40, 70, "symbol:rabbit_witch", [["Roll the Dice", 12, "dice"]]],
 	"crystal_bat": ["Crystal Bat", 9, 11, 22, 40, "symbol:crystal_bat", [["Cave In", 10, "crystal_cave"], ["Crystal Leech", 14, "leech", 2, 2]]],
 }
 
@@ -438,6 +503,9 @@ const MOVE_INFO := {
 	"crystal_bat": ["Drops three 1x1 garbage blocks. Every hit you land on a Crystal Bat knocks a 1x1 crystal garbage block onto the board.", "Bites you for 2 damage and heals itself 2 HP."],
 	"carnivorous_plant": ["Eats every fly on the board, gaining 1 Strength per fly. Attracts 3 flies every 60s. Only used while a fly is alive.", "Drops 2 full garbage rows and lashes you twice for 2 damage each."],
 	"fly": ["Buzzes you for 1 damage."],
+	"koala_witch": ["Hits you for 5 and casts Hex on a random colour: for 30s, every block of that colour you clear costs you 1 HP."],
+	"raccoon_witch": ["Eats every garbage block on the board, hitting you for 5 per block eaten, then drops 2 garbage blocks."],
+	"rabbit_witch": ["Rolls two dice: one picks Attack, Garbage or Luck, the other the amount (1-6). Each point of Luck she gains makes a 4+ 1% likelier."],
 	"zombie_raccoon": ["Bites you for 2 damage and gives you 2 Disease (1 HP per stack every 10s until Cleansed). Gets back up with full HP 120s after it falls, while any other foe still stands."],
 }
 # Wizard spell record: name, mana costs by color, upgrade id. Formulas live in spell_* helpers.

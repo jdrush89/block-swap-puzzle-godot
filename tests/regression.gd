@@ -134,13 +134,13 @@ func _initialize() -> void:
 	bones.replace_bottom_with_bone("bone_dragon")
 	check(not bones.garbage.is_empty() and bones.garbage.values().all(func(piece: Dictionary) -> bool: return piece.source == "bone_dragon"), "Graveyard bones carry their sender")
 
-	check(Data.ENEMIES.size() == 46, "All 35 source enemies, the 9 new chart enemies, the Fly and the Zombie Raccoon are defined")
+	check(Data.ENEMIES.size() == 49, "All 35 source enemies, the 9 new chart enemies, the Fly, the Zombie Raccoon and the 3 witches are defined")
 	var described := 0
 	for id: String in Data.ENEMIES:
 		var notes: Array = Data.MOVE_INFO.get(id, [])
 		if notes.size() == Data.ENEMIES[id][6].size() and notes.all(func(note: String) -> bool: return note.length() > 12):
 			described += 1
-	check(described == 46 and Data.MOVE_INFO.size() == 46, "Every move of all 46 enemies has a pause-menu description")
+	check(described == 49 and Data.MOVE_INFO.size() == 49, "Every move of all 49 enemies has a pause-menu description")
 	for id: String in Data.ENEMIES:
 		for attack: Array in Data.ENEMIES[id][6]:
 			battle = Battle.new([id], [Battle.character(0, 1), Battle.character(1, 1)], 3, 8)
@@ -1217,11 +1217,11 @@ func _event_game(route: Route, id: String, lane := 0):
 
 func _event_pool() -> void:
 	var Game = load("res://game.gd")
-	check(Data.EVENTS.size() == 10 and not Data.EVENTS.any(func(event: Dictionary) -> bool: return event.id == "sweet-scent"), "The list's events are in, and the Carnivorous Plant replaced Sweet Scent")
+	check(Data.EVENTS.size() == 14 and not Data.EVENTS.any(func(event: Dictionary) -> bool: return event.id == "sweet-scent"), "The list's events are in, and the Carnivorous Plant replaced Sweet Scent")
 	var regions := {}
 	for event: Dictionary in Data.EVENTS:
 		regions[event.id] = event.region
-	check(regions == {"water-mirage": 1, "carnivorous-plant": 0, "strange-merchant": 2, "sandworms": 1, "desert-soldiers": 1, "volcano-bomb": 3, "obelisk": 2, "statue": -1, "dragon-skull": 3, "raccoon-wolves": 0}, "Each event sits in its biome: %s" % [regions])
+	check(regions == {"water-mirage": 1, "carnivorous-plant": 0, "strange-merchant": 2, "sandworms": 1, "desert-soldiers": 1, "volcano-bomb": 3, "obelisk": 2, "statue": -1, "dragon-skull": 3, "koala-witch": -1, "raccoon-witch": -1, "rabbit-witch": -1, "witch-sisters": -1, "raccoon-wolves": 0}, "Each event sits in its biome: %s" % [regions])
 	# Water Mirage already matched the list: 200 gold and 25% weaker next fight, or +3 Water and -4 speed next fight.
 	var mirage: Dictionary = Route.event_by_id("water-mirage")
 	check(mirage.choices[0].gold == 200 and mirage.choices[0].effects[0] == {"type": "damage_reduction", "value": 0.75, "fights": 1}
@@ -1900,6 +1900,218 @@ func _event_raccoon() -> void:
 	zombie_fight.strike(zombie_fight.enemies[1], 999)
 	zombie_fight.advance(false, false)
 	check(zombie_fight.result == "victory", "With everyone else down, a fallen zombie doesn't stop the win")
+
+
+func _event_witches() -> void:
+	var witch := func(id: String) -> Dictionary: return Route.event_by_id(id + "-witch")
+	# Stealing: the item either way, and a 50% chance she catches you.
+	var caught := 0
+	var clean := 0
+	for seed_value in range(1, 30):
+		var route := _event_route(seed_value, 5, [])
+		var out := route.resolve_event(witch.call("koala"), 0)
+		check(out.items == ["koala-wand"] and route.witch_state("koala") == "robbed", "Stealing takes Koala's Wand")
+		if out.has("fight"):
+			caught += 1
+			check(out.fight == ["koala_witch"] and out.reward == "witch:koala", "Caught: fight the Koala Witch")
+		else:
+			clean += 1
+	check(caught > 5 and clean > 5, "About half the thefts are caught (%d / %d)" % [caught, clean])
+	# Giving: each sister's price and blessing.
+	var helper := _event_route(4, 5, [])
+	helper.potions = ["health_potion"]
+	helper.gold = 80
+	var luck := Battle.total_stat(helper.party[0], 5, helper.shrine_bonus())
+	var out := helper.resolve_event(witch.call("koala"), 1, 0)
+	check(helper.potions.is_empty() and helper.shrine_bonus()[3] == 20 and not out.has("fight"), "The Koala Witch takes a potion: +20 Mana")
+	helper.resolve_event(witch.call("raccoon"), 1)
+	check(helper.gold == 30 and helper.shrine_bonus() == [5, 5, 5, 25, 5, 5], "The Raccoon Witch takes 50 gold: +5 every stat")
+	var hp: int = helper.party[1].hp
+	helper.resolve_event(witch.call("rabbit"), 1, 1)
+	check(helper.party[1].hp == hp - floori(hp / 2.0) and helper.shrine_bonus()[5] == 25 and Battle.total_stat(helper.party[0], 5, helper.shrine_bonus()) == luck + 25, "The Rabbit Witch takes half a hero's HP: +20 Luck")
+	check(helper.witches_helped() and helper.shrines.all(func(entry: Dictionary) -> bool: return entry.fights == 3 and entry.name.contains("Witch")), "All three helped; each blessing lasts 3 fights")
+	# Fighting the Koala Witch: she drops the Potion Belt, and her sisters turn hostile.
+	var route := _event_route(6, 5, [])
+	var game = _event_game(route, "koala-witch")
+	_press(game, KEY_3)
+	check(game.service.outcome.fight == ["koala_witch"] and game.event_buttons()[0][1] == "Fight!", "Forbidding the ritual starts a fight")
+	_press(game, KEY_ENTER)
+	check(game.scene == "battle" and game.battle.enemies[0].max_hp == 50, "The Koala Witch has 50 HP")
+	for enemy: Dictionary in game.battle.enemies:
+		enemy.hp = 0
+	game.battle.result = "victory"
+	game._finish_battle()
+	check(route.witch_state("koala") == "beaten" and route.max_potions() == 6 and game.reward_text.contains("Potion Belt"), "Beating her: the Potion Belt holds 6 potions")
+	for i in 6:
+		route.potions.clear()
+	for i in 7:
+		route.add_potion("health_potion")
+	check(route.potions.size() == 6, "The belt really holds 6")
+	var Game = load("res://game.gd")
+	check(Game.potion_button_rect(5, 6).end.x < 1142 and Game.potion_button_rect(0, 6).position.x == 781 and Game.belt_slot_rect(5, 6).end.x < Game.BELT_PANEL.end.x, "Six potion slots fit the battle bar and the shop belt")
+	var hostile = _event_game(route, "raccoon-witch")
+	check(hostile.event_choice_block(0) != "" and hostile.event_choice_block(1) != "" and hostile.event_choice_block(2) == "" and hostile.event_text().contains("her sister"), "Her sisters won't bargain now: only the fight is open")
+	for b: Array in hostile.event_buttons():
+		check(hostile.art.width_of(b[5], 13) < hostile.EVENT_PANEL.size.x - 20, "Hostile notes fit the panel: %s" % b[5])
+	check(route.resolve_event(witch.call("rabbit"), 0).fight == ["rabbit_witch"], "A hostile sister fights whatever you pick")
+	_press(hostile, KEY_3)
+	_press(hostile, KEY_ENTER)
+	for enemy: Dictionary in hostile.battle.enemies:
+		enemy.hp = 0
+	hostile.battle.result = "victory"
+	hostile._finish_battle()
+	check(hostile.steps.any(func(step: Dictionary) -> bool: return step.kind == "loot" and step.items == ["trash-charm"]) and route.witch_state("raccoon") == "beaten", "The Raccoon Witch drops the Trash Charm")
+	# The Koala Witch's Hex.
+	var battle := _item_battle([], ["koala_witch"])
+	var koala: Dictionary = battle.enemies[0]
+	koala.attack = Data.ENEMIES.koala_witch[6][0]
+	hp = battle.party[0].hp
+	battle._attack(koala)
+	check(battle.hexed() and hp - battle.party[0].hp == 5 and is_equal_approx(battle.hex_until - battle.time, Data.HEX_SECONDS), "Hex: 5 damage and a hexed colour for 30s")
+	hp = battle.party[0].hp
+	var counts := [0, 0, 0, 0, 0, 0]
+	counts[battle.hex_color] = 4
+	battle._on_clear([], counts, 1)
+	check(hp - battle.party[0].hp == 4, "Clearing 4 hexed blocks costs 4 HP")
+	battle.hex_until = battle.time - 1.0
+	hp = battle.party[0].hp
+	battle._on_clear([], counts, 1)
+	check(hp == battle.party[0].hp, "...until the Hex wears off")
+	# The Raccoon Witch eats garbage: 5 per piece, then drops 2.
+	battle = _item_battle(["trash-charm"], ["raccoon_witch"])
+	var raccoon: Dictionary = battle.enemies[0]
+	raccoon.charge = -9999.0
+	battle.board.add_garbage(3, 1)
+	battle.board.add_garbage(2, 1)
+	for i in 300:
+		battle.board.advance(Battle.STEP, 0.0)
+	var pieces: int = battle.board.garbage.size()
+	hp = battle.party[0].hp
+	var witch_hp: int = raccoon.hp
+	raccoon.attack = Data.ENEMIES.raccoon_witch[6][0]
+	battle._attack(raccoon)
+	check(pieces == 2 and hp - battle.party[0].hp == 10 and raccoon.hp == witch_hp, "Eat Garbage: 5 per garbage block eaten (%d pieces), and the Trash Charm doesn't fire for her" % pieces)
+	check(battle.board.garbage.size() + battle.board.queued.size() == 2, "...then she drops 2 garbage blocks")
+	battle._on_garbage_removed("normal")
+	check(raccoon.hp == witch_hp - 5, "Trash Charm: each garbage block you clear hits a foe for 5")
+	# The Rabbit Witch's dice.
+	battle = _item_battle([], ["rabbit_witch"])
+	var high := true
+	var low := false
+	for i in 200:
+		high = high and battle.witch_die(100) >= 4
+		low = low or battle.witch_die(0) < 4
+	check(high and low, "Her Luck pushes the amount die to 4+")
+	var rabbit: Dictionary = battle.enemies[0]
+	var kinds := {}
+	for i in 60:
+		rabbit.attack = Data.ENEMIES.rabbit_witch[6][0]
+		var before := [battle.party[0].hp, battle.board.queued.size() + battle.board.garbage.size(), rabbit.luck]
+		battle._attack(rabbit)
+		if battle.party[0].hp < before[0]:
+			kinds.attack = true
+		if battle.board.queued.size() + battle.board.garbage.size() > before[1]:
+			kinds.garbage = true
+		if rabbit.luck > before[2]:
+			kinds.luck = true
+		battle.board.queued.clear()
+		battle.party[0].hp = battle.party[0].max_hp
+	check(kinds.size() == 3, "The action die picks Attack, Garbage or Luck: %s" % [kinds])
+	# The Rabbit Mask and the Witch's Cauldron.
+	var masked := Battle.character(1, 3)
+	masked.stats[2] = 11
+	var strength := Battle.total_stat(masked, 1)
+	Battle.equip(masked, "rabbit-mask")
+	check(Battle.total_stat(masked, 1) == strength + 5, "Rabbit Mask: +half Dexterity to Strength")
+	var brewing := _event_route(2, 5, [])
+	var brewed := 0
+	for i in 20:
+		if brewing.roll_potion(1, true) != "":
+			brewed += 1
+	check(brewed == 20, "The Cauldron brews a potion after every fight")
+	for id: String in ["koala-wand", "witch-cauldron", "rabbit-knife", "trash-charm", "rabbit-mask"]:
+		check(Data.EQUIPMENT[id].price == 0 and not route._equipment_pool(Data.EQUIPMENT[id].rarity, []).has(id), "%s only comes from the witches" % id)
+	check(Game.stat_detail_lines("trash-charm").size() == 1 and Game.stat_detail_lines("rabbit-mask").size() == 1 and Game.stat_detail_lines("witch-cauldron").size() == 1, "The new trinkets have V stat details")
+
+
+func _sisters_route(seed_value: int) -> Route:
+	var route := _event_route(seed_value, 9, [])
+	for witch: String in Data.WITCHES:
+		route.flags["witch_" + witch] = "helped"
+	return route
+
+
+func _event_sisters() -> void:
+	var sisters := Route.event_by_id("witch-sisters")
+	var early := _event_route(3, 9, [])
+	early.flags.witch_koala = "helped"
+	early.flags.witch_raccoon = "helped"
+	check(not early.event_possible(sisters), "The sisters wait until all three witches are helped")
+	check(not early.event_possible(Route.event_by_id("koala-witch")) and early.event_possible(Route.event_by_id("rabbit-witch")), "A witch you've met doesn't come back")
+	var route := _sisters_route(3)
+	check(route.event_for(2).id == "witch-sisters", "With all three helped, the next event is their confrontation")
+	# Sacrificing the Warrior: he's gone, and the Wizard's abilities rise a level.
+	route.party[0].abilities = ["fireball", "leaf-shield-2"]
+	var game = _event_game(route, "witch-sisters")
+	check(game.event_choice_block(0) == "", "Sacrifice is open with an ally along")
+	_press(game, KEY_1)
+	check(route.party.size() == 1 and route.party[0].abilities == ["fireball-2", "leaf-shield-2"] and route.party[0].ritual == ["leaf-shield-2"], "The Warrior dies; Fireball → lv 2 and Leaf Shield lv 2 → lv 3")
+	check(not route.event_possible(sisters), "It happens once")
+	# With the raccoon too, you choose who; giving the raccoon upgrades both heroes.
+	var both := _sisters_route(4)
+	both.companion = "raccoon"
+	both.party[1].abilities = ["slash-2"]
+	var pick = _event_game(both, "witch-sisters")
+	_press(pick, KEY_1)
+	check(pick.service.has("pick") and pick.event_buttons().size() == 3 and pick.event_buttons()[1][1] == "The raccoon", "Choose the Warrior or the raccoon")
+	_press(pick, KEY_2)
+	check(both.companion == "" and both.party.size() == 2 and both.party[1].ritual == ["slash-2"], "Giving the raccoon raises both heroes")
+	var lonely := _sisters_route(5)
+	lonely.party.remove_at(1)
+	check(_event_game(lonely, "witch-sisters").event_choice_block(0) != "", "No ally, no sacrifice")
+	# Fight all three: every drop.
+	var fight := _sisters_route(6)
+	var brawl = _event_game(fight, "witch-sisters")
+	_press(brawl, KEY_2)
+	_press(brawl, KEY_ENTER)
+	check(brawl.scene == "battle" and brawl.battle.enemies.map(func(e: Dictionary) -> String: return e.id) == ["koala_witch", "raccoon_witch", "rabbit_witch"], "Fighting means all three at once")
+	for enemy: Dictionary in brawl.battle.enemies:
+		enemy.hp = 0
+	brawl.battle.result = "victory"
+	brawl._finish_battle()
+	var drops := []
+	for step: Dictionary in brawl.steps:
+		if step.kind == "loot" and step.items.size() == 1:
+			drops.append(step.items[0])
+	check(fight.max_potions() == 6 and drops.has("trash-charm") and drops.has("rabbit-mask"), "Winning gives all their rewards: %s" % [drops])
+	var leave := _sisters_route(7)
+	var hp: int = leave.party[1].hp
+	var out := leave.resolve_event(sisters, 2)
+	check(not out.has("fight") and leave.party.size() == 2 and leave.party[1].hp == hp and leave.flags.sisters == "leave", "Walking away does nothing")
+	# Lv 3 in battle: +50% damage, 25% shorter cooldown.
+	var party := [Battle.character(0, 3), Battle.character(1, 3)]
+	party[1].abilities = ["slash-2"]
+	var plain := Battle.new(["troll"], party.duplicate(true), 3, 9)
+	party[1].ritual = ["slash-2"]
+	var raised := Battle.new(["troll"], party, 3, 9)
+	var hits := []
+	var waits := []
+	for battle: Battle in [plain, raised]:
+		battle.active = 1
+		battle.resources[1][2] = 3
+		var troll: Dictionary = battle.enemies[0]
+		var before: int = troll.hp
+		battle.cast(0)
+		hits.append(before - troll.hp)
+		waits.append(battle.cooldown_left(0))
+	check(hits[1] == ceili(hits[0] * 1.5) and is_equal_approx(waits[1], waits[0] * 0.75) and raised.ability_name("slash-2") == "Slash lv 3" and not raised.empowered, "Lv 3 Slash: %s damage, %s cooldown" % [hits, waits])
+	var wizard := Battle.character(0, 3)
+	wizard.abilities = ["slow-2"]
+	wizard.ritual = ["slow-2"]
+	var slow := Battle.new(["troll"], [wizard], 3, 9)
+	slow.resources[0][5] = 10
+	slow.cast(0)
+	check(is_equal_approx(slow.effects.Slow - slow.time, 45.0), "Lv 3 Slow lasts 45s instead of 30s")
 
 
 func _esc_pause() -> void:
@@ -2852,7 +3064,7 @@ func _weapon_meters() -> void:
 		var info: Array = definition.get("strike", [])
 		if info.size() != 2 or info[0] <= 0 or info[1] <= 0 or not definition.text.ends_with(Data.strike_text(info)):
 			bad.append(id)
-	check(weapons.size() == 11 and bad.is_empty(), "Every weapon has a block threshold and damage shown in its description: %s" % [bad])
+	check(weapons.size() == 13 and bad.is_empty(), "Every weapon has a block threshold and damage shown in its description: %s" % [bad])
 	check(Data.EQUIPMENT["gnarled-staff"].strike == [12, 1], "The starting staff deals 1 damage every 12 blocks")
 	var unfair := []
 	for a: String in weapons:
@@ -3717,7 +3929,7 @@ func _gear_icons() -> void:
 			invalid.append(id)
 		else:
 			looks[str(spec)] = id
-	check(Data.EQUIPMENT.size() == 57 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 57 items has a drawn icon %s" % [invalid])
+	check(Data.EQUIPMENT.size() == 62 and invalid.is_empty() and Icons.ICONS.size() == Data.EQUIPMENT.size(), "Every one of the 62 items has a drawn icon %s" % [invalid])
 	check(looks.size() == Data.EQUIPMENT.size(), "No two items share the same icon")
 
 
@@ -3759,7 +3971,7 @@ func _move_fx() -> void:
 			var spec: Array = Fx.move(id, attack[0])
 			if spec.is_empty() or spec[0] not in Fx.STYLES:
 				missing.append("%s/%s" % [id, attack[0]])
-	check(Data.ENEMIES.size() == 46 and count == 87 and missing.is_empty(), "All 87 moves of the 46 enemies have a themed animation %s" % [missing])
+	check(Data.ENEMIES.size() == 49 and count == 90 and missing.is_empty(), "All 90 moves of the 49 enemies have a themed animation %s" % [missing])
 	var statuses := []
 	var source := FileAccess.get_file_as_string("res://battle.gd")
 	var pattern := RegEx.create_from_string("_(?:status|debuff)\\(\"([^\"]+)\"")
@@ -3918,6 +4130,8 @@ func _physics() -> void:
 	_event_statue()
 	_event_skull()
 	_event_raccoon()
+	_event_witches()
+	_event_sisters()
 	_trinket_limit()
 	_paper_doll()
 	_biome_titles()
