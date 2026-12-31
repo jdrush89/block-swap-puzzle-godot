@@ -9,6 +9,7 @@ const Fx = preload("res://ability_fx.gd")
 # hero, and travelling styles fly from the enemy to the hero or the board.
 const MOVES := {
 	"wolf": {"Bite": ["bite", "#f4f1e8"], "Lunge": ["leap", "#b3a8dd", "beast"]},
+	"zombie_raccoon": {"Bite": ["bite", "#a8e05a"]},
 	"bat": {"Leech": ["drain", "#ff3d5e"], "Poison Drop": ["drip", "#7ee04a"]},
 	"armadillo": {"Curl": ["shell", "#c9a27a"], "Rollout": ["roll", "#b08a64"]},
 	"golem": {"Boulder": ["drop", "#8d8a99", "rock"], "Stomp": ["stomp", "#8d8a99"]},

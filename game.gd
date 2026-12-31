@@ -291,8 +291,15 @@ func _start_battle(id: String, preview_seed := -1) -> void:
 	retry_party = route.party.duplicate(true)
 	retry_potions = route.potions.duplicate()
 	var options := {"potions": route.potions, "shrine": route.shrine_bonus(), "events": route.events}
-	if not practice and route.flags.get("cursed_blocks", false):
-		options.marks = {"curse": Data.CURSED_BLOCKS}
+	if not practice:
+		var marks := {}
+		if route.flags.get("cursed_blocks", false):
+			marks.curse = Data.CURSED_BLOCKS
+		if route.flags.get("pack_tactics", false):
+			marks.wolf = Data.WOLF_BLOCKS
+		if not marks.is_empty():
+			options.marks = marks
+		options.pet = route.companion
 	battle = Battle.new(pack, route.party, difficulty, seed_number, scale, options)
 	battle_region = enemy_region(id) if practice or not node.has("region") else int(node.region)
 	if not practice and node.get("plant", false):
@@ -651,6 +658,9 @@ func _finish_battle() -> void:
 		if level.level % 3 == 0:
 			steps.append({"kind": "learn", "hero": level.hero})
 	var bonus_loot := 1 if node.get("event_reward", "") == "loot" else 0
+	if node.get("event_reward", "") == "raccoon":
+		route.companion = "raccoon"
+		growth.append("The raccoon joins your party! Hold Q to switch to him.")
 	node.erase("event_reward")
 	for i in 1 + battle.chests + bonus_loot:
 		var picks := route.roll_equipment(roundi(battle.difficulty_total))
@@ -2472,10 +2482,11 @@ func _draw_map() -> void:
 		art.text(label[1], Vector2(rect.get_center().x, rect.end.y - 5), 14, Art.INK, true, true)
 	art.box(Rect2(24, 21, 95, 31), Art.PANEL, 15, Art.BORDER)
 	art.text("%d G" % route.gold, Vector2(71, 42), 15, Color("#ffc65b"), true, true)
-	if route.tongues > 0:
-		var tongue_text := "%d Monster Tongue%s" % [route.tongues, "" if route.tongues == 1 else "s"]
-		art.box(Rect2(24, 58, art.width_of(tongue_text, 13) + 24, 26), Art.PANEL, 13, Art.BORDER)
-		art.text(tongue_text, Vector2(36, 76), 13, Color("#f0a0c0"))
+	var badge_y := 58.0
+	for badge: Array in run_badges():
+		art.box(Rect2(24, badge_y, art.width_of(badge[0], 13) + 24, 26), Art.PANEL, 13, Art.BORDER)
+		art.text(badge[0], Vector2(36, badge_y + 18), 13, Color(badge[1]))
+		badge_y += 32.0
 	if route.has_compass() and route.column < Route.COLUMNS - 1:
 		var raised: bool = route.flags.get("compass", false)
 		_button(COMPASS_BUTTON, "Put Compass away" if raised else "Use Compass", _toggle_compass, raised)
@@ -2504,14 +2515,16 @@ func _draw_battle() -> void:
 	var hero: Dictionary = battle.party[battle.active]
 	var names := Data.WIZARD_COLORS if battle.active == 0 else Data.WARRIOR_COLORS
 	var glyphs := Data.ELEMENT_GLYPHS if battle.active == 0 else Data.WARRIOR_GLYPHS
-	var class_name_text := "WIZARD" if battle.active == 0 else "WARRIOR"
+	var class_name_text := "RACCOON" if battle.pet_out else ("WIZARD" if battle.active == 0 else "WARRIOR")
 	var changing := battle.switch_progress > 0.0
-	_hud_panel(Rect2(212, 140, 344, hud_column_bottom(hero.abilities.size(), battle.party.size()) - 140))
+	var ability_count := battle.ability_count()
+	var bench := battle.party.size() == 2 or not battle.pet.is_empty()
+	_hud_panel(Rect2(212, 140, 344, hud_column_bottom(ability_count, 2 if bench else 1) - 140))
 	_hud_panel(enemy_panel_rect(shown_enemies().size(), battle.bonus))
 	_hud_panel(BOTTOM_PANEL)
 	if battle.message_time > 0.0 or (battle.chain_time > 0 and battle.last_chain > 1):
 		_hud_panel(attack_name_rect().grow_individual(0, 4, 0, 6))
-	art.text("SPELLS" if battle.active == 0 else "SKILLS", Vector2(ability_rect(0, 1).get_center().x, 164), 13, Art.MUTED, true, true)
+	art.text("ABILITY" if battle.pet_out else ("SPELLS" if battle.active == 0 else "SKILLS"), Vector2(ability_rect(0, 1).get_center().x, 164), 13, Art.MUTED, true, true)
 	art.text(class_name_text, Vector2(496, 164), 13, Art.MUTED, true, true)
 	var effect_lines := []
 	for name: String in battle.effects:
@@ -2541,9 +2554,9 @@ func _draw_battle() -> void:
 		art.text("ACTIVE EFFECTS", Vector2(EFFECTS_X, 164), 12, Art.MUTED, false, true)
 	for k in effect_lines.size():
 		art.text(effect_lines[k][0], Vector2(EFFECTS_X, 189 + k * 21), effect_lines[k][1], effect_lines[k][2])
-	for slot in hero.abilities.size():
+	for slot in ability_count:
 		var id: String = battle.ability(slot)
-		var rect := ability_rect(slot, hero.abilities.size())
+		var rect := ability_rect(slot, ability_count)
 		var ready := battle.can_cast(slot)
 		var tint := AbilityFx.tint(id)
 		var charged := battle.full_meters(id)
@@ -2560,7 +2573,7 @@ func _draw_battle() -> void:
 		var title := battle.ability_name(id)
 		var left := well.end.x + 10.0
 		art.text(title.trim_suffix(" lv 2") + (" +" if id.ends_with("-2") else ""), Vector2(left, rect.position.y + 21), 14, Art.INK if ready else Art.MUTED, false, true)
-		var costs: Dictionary = battle.spell_cost(id) if battle.active == 0 else {}
+		var costs: Dictionary = battle.spell_cost(id) if battle.active == 0 and not battle.pet_out else {}
 		var x := left
 		for c: int in costs:
 			art.glyph(glyphs[c], Vector2(x + 5, rect.end.y - 15), 6.5, Art.COLORS[c])
@@ -2576,11 +2589,12 @@ func _draw_battle() -> void:
 		toolbar.append([rect, use_ability.bind(slot)])
 	var portrait_area := Rect2(449, 178, 98, 98)
 	var lost: bool = ending.get("result", "") == "defeat"
-	art.portrait(portrait_area, "frog-wizard" if battle.active == 0 else "warrior", class_name_text, Art.ACCENT if not changing else Color("#f9bb5e"), beaten_pose(ending_phase()) if lost else "normal")
+	var fighter: Dictionary = battle.pet if battle.pet_out else hero
+	art.portrait(portrait_area, fighter_art(-1), class_name_text, Art.ACCENT if not changing else Color("#f9bb5e"), beaten_pose(ending_phase()) if lost else "normal")
 	_beaten_flash(portrait_area, ending_phase(), lost)
 	art.glyph("heart", Vector2(455, 288), 7, Color("#ff435e"))
-	_bar(Rect2(468, 282, 79, 10), float(hero.hp) / hero.max_hp, Color("#32c46c"))
-	art.text("%d / %d" % [hero.hp, hero.max_hp], Vector2(506, 308), 12, Art.MUTED, true, false, true)
+	_bar(Rect2(468, 282, 79, 10), float(fighter.hp) / fighter.max_hp, Color("#32c46c"))
+	art.text("%d / %d" % [fighter.hp, fighter.max_hp], Vector2(506, 308), 12, Art.MUTED, true, false, true)
 	_draw_weapon_meters(hero)
 	art.text("MANA" if battle.active == 0 else "METERS", Vector2(498, RESOURCE_Y - 11), 13, Art.MUTED, true, true)
 	for i in 6:
@@ -2599,9 +2613,12 @@ func _draw_battle() -> void:
 		var fill := clampf(float(value) / maxf(1.0, cap), 0.0, 1.0)
 		if fill > 0.0:
 			art.box(Rect2(meter.position, Vector2(maxf(6.0, meter.size.x * fill), meter.size.y)), Art.COLORS[i].lightened(0.15 if full else 0.0), 3)
-	if battle.party.size() == 2:
-		var ally: Dictionary = battle.party[1 - battle.active]
-		art.portrait(Rect2(451, 586, 38, 38), "warrior" if battle.active == 0 else "frog-wizard", "Ally", Art.MUTED)
+	if bench:
+		var next := battle.next_fighter()
+		if next < 0:
+			next = Battle.PET if not battle.pet.is_empty() else 1 - battle.active
+		var ally: Dictionary = battle.pet if next == Battle.PET else battle.party[next]
+		art.portrait(Rect2(451, 586, 38, 38), fighter_art(next), "Ally", Art.MUTED, "normal", ally.hp <= 0)
 		var label := "Hold Q"
 		if changing:
 			label = "%.1fs" % maxf(0, maxf(1.0, 5.0 - 0.2 * battle.stat(4)) - battle.switch_progress)
@@ -2691,6 +2708,27 @@ func _draw_battle() -> void:
 		var gear_label: String = Battle.GEAR_KEYS[k] + "  " + Data.EQUIPMENT[actives[k].id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
 		_button(gear_button_rect(k), gear_label, battle.use_gear.bind(k), false, wait == 0.0)
 	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
+
+
+# Run-wide extras shown under the gold on the map: [text, colour].
+func run_badges() -> Array:
+	var badges := []
+	if route.tongues > 0:
+		badges.append(["%d Monster Tongue%s" % [route.tongues, "" if route.tongues == 1 else "s"], "#f0a0c0"])
+	if route.companion == "raccoon":
+		badges.append(["Raccoon companion: %d HP, Bite (hold Q)" % Data.COMPANION_HP, "#c8c0d8"])
+	if route.flags.get("pack_tactics", false):
+		badges.append(["Pack Tactics: wolf blocks hit all foes for %d" % Data.PACK_DAMAGE, "#b3a8dd"])
+	return badges
+
+
+# Portrait art for a fighter: a hero index, Battle.PET, or -1 for whoever is on the field now.
+func fighter_art(who: int) -> String:
+	if who < 0:
+		who = Battle.PET if battle.pet_out else battle.active
+	if who == Battle.PET:
+		return "symbol:raccoon"
+	return "frog-wizard" if who == 0 else "warrior"
 
 
 # Max for the active hero's mana colour (Wizard) or meter (Warrior).
@@ -2941,7 +2979,7 @@ const INTENT_EFFECTS := {
 	"Swap": ["counter", "#a6b8ff"], "Venom": ["water", "#c06bff"], "Sand": ["sun", "#e0bb78"],
 	"Slam": ["stun", "#ff9e57"], "Thorns": ["spark", "#9fdc6a"], "Stun": ["stun", "#ffe14d"], "Seal": ["shield", "#c4a0ff"], "Summon": ["sword", "#ffb257"], "Armor": ["shield", "#9fb6d8"],
 	"Heal": ["heart", "#ff6b81"], "Barrier": ["shield", "#7fd6ff"], "Strength": ["sword", "#ff9e57"],
-	"Haste": ["bolt", "#ffd15f"], "Charge": ["sun", "#ffd15f"],
+	"Haste": ["bolt", "#ffd15f"], "Charge": ["sun", "#ffd15f"], "Disease": ["moon", "#a8e05a"],
 }
 
 
@@ -3087,6 +3125,8 @@ static func enemy_badges(enemy: Dictionary) -> Array:
 			badges.append(["stun", "%d/%d" % [enemy.hits % Data.OWL_STUN_HITS, Data.OWL_STUN_HITS], "#ffe14d"])
 		"carnivorous_plant":
 			badges.append(["wind", "%ds" % ceili(enemy.flies), "#c9e86a"])
+	if enemy.get("disease", 0) > 0:
+		badges.append(["moon", "%d" % enemy.disease, "#a8e05a"])
 	return badges
 
 
@@ -3342,6 +3382,8 @@ func _draw_board(glyphs: Array) -> void:
 			var color: Color = Art.COLORS[block.color]
 			if block.get("mark") == "sand":
 				color = Color("#c39962")
+			elif block.get("mark") == "wolf":
+				color = Color("#78708a")
 			if block.has("claimed"):
 				color = color.lerp(Color.WHITE, 0.55 if reduce_motion else snappedf(0.5 + 0.28 * sin(duration * 27.0), 0.05))
 			elif block.has("pending"):
@@ -3361,8 +3403,11 @@ func _draw_board(glyphs: Array) -> void:
 			if rect.size.y > 29:
 				var mark: String = block.get("mark", "")
 				var ink := Color("#f9f8ff") if y < Board.PLAYABLE else Color("#62626e")
-				art.glyph(glyphs[block.color] if mark != "sand" else "~", raw.get_center(), 14, ink)
-				if not mark.is_empty() and mark != "sand":
+				if mark == "wolf":
+					Symbols.draw(art.canvas, "wolf", raw.get_center(), 12.0, ink, color)
+				else:
+					art.glyph(glyphs[block.color] if mark != "sand" else "~", raw.get_center(), 14, ink)
+				if not mark.is_empty() and mark not in ["sand", "wolf"]:
 					var mark_color := Color("#b73321") if mark == "ignite" else (Color("#8a7458") if mark == "skull" else Color("#1c1424"))
 					art.box(Rect2(rect.end.x - 13, rect.position.y + 1, 12, 13), mark_color, 3)
 					art.text(str(ceili(block.fuse)) if mark == "bomb" else mark.substr(0, 1).to_upper(), Vector2(rect.end.x - 7, rect.position.y + 11), 9, Art.INK, true, true)

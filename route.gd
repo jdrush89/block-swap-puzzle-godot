@@ -43,6 +43,7 @@ var path: Array = [] # the lane taken at each finished column
 var blocked: Dictionary = {} # {column, lane}: the node a backtrack ruled out
 var flags: Dictionary = {} # run-long event state (the fed plant, a raised compass, each node's event)
 var tongues := 0 # Monster Tongues: the Blacksmith takes one in place of gold
+var companion := "" # the animal friend who fights beside the party ("raccoon"), if any
 # First column of the guaranteed 3-column locked stretch.
 var locked_from := -1
 
@@ -880,6 +881,13 @@ func resolve_event(event: Dictionary, choice: int, paid: Variant = null, event_l
 				for color in 6:
 					choose_level_color(i, color)
 			out.text = "The skull shatters and its life force flows into you: +1 to every element. Something dark slips out too: cursed blocks will appear."
+		"raccoon-wolves/help":
+			out.fight = ["wolf", "wolf", "wolf"]
+			out.reward = "raccoon"
+			out.text = "You leap between the raccoon and the pack. Three wolves turn on you!"
+		"raccoon-wolves/ignore":
+			flags.pack_tactics = true
+			out.text = "You leave nature to its course. The wolves trail after you, hungry for the spoils of your fights, and the raccoon... will be back."
 	return out
 
 
@@ -918,7 +926,7 @@ func store() -> Error:
 	file.store_var({
 		"version": SAVE_VERSION, "difficulty": difficulty, "seed": seed_value, "column": column, "lane": lane, "gold": gold, "party": party,
 		"potions": potions, "potion_chance": potion_chance, "shrines": shrines, "events": events, "defeated": defeated, "pending": pending, "offered": offered,
-		"seen_events": seen_events, "path": path, "blocked": blocked, "flags": flags, "tongues": tongues,
+		"seen_events": seen_events, "path": path, "blocked": blocked, "flags": flags, "tongues": tongues, "companion": companion,
 	})
 	var error := file.get_error()
 	file.close()
@@ -1002,6 +1010,8 @@ static func restore() -> RefCounted:
 		route.flags = saved.flags
 	if saved.get("tongues") is int:
 		route.tongues = maxi(0, saved.tongues)
+	if saved.get("companion") is String and saved.companion in ["", "raccoon"]:
+		route.companion = saved.companion
 	return route
 
 

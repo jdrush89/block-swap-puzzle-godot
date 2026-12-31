@@ -13,6 +13,7 @@ signal garbage_revealed(cell: Vector2i, kind: String)
 const COLS := 8
 const ROWS := 12
 const PLAYABLE := ROWS - 1
+const WOLF_COLOR := 7 # Pack Tactics wolf blocks only match each other (sand blocks match as 6)
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.DOWN]
 # Panel de Pon style timing, in seconds. Unsupported blocks hover, then plummet.
 const HANG_TIME := 0.2
@@ -117,6 +118,8 @@ func _match_color(p: Vector2i) -> int:
 			break
 		if not _resting(below):
 			return -1
+	if block.get("mark") == "wolf":
+		return WOLF_COLOR
 	return 6 if block.get("mark") == "sand" else block.color
 
 
@@ -186,7 +189,7 @@ func claim_matches(depth: int = 0) -> bool:
 		var block: Dictionary = cell(p)
 		if block.has("mark"):
 			marks[block.mark] = marks.get(block.mark, 0) + 1
-		if block.get("mark") != "sand":
+		if block.get("mark") not in ["sand", "wolf"]:
 			counts[block.color] += 1
 		block.claimed = true
 		for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:

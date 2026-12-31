@@ -134,13 +134,13 @@ func _initialize() -> void:
 	bones.replace_bottom_with_bone("bone_dragon")
 	check(not bones.garbage.is_empty() and bones.garbage.values().all(func(piece: Dictionary) -> bool: return piece.source == "bone_dragon"), "Graveyard bones carry their sender")
 
-	check(Data.ENEMIES.size() == 45, "All 35 source enemies, the 9 new chart enemies and the Fly are defined")
+	check(Data.ENEMIES.size() == 46, "All 35 source enemies, the 9 new chart enemies, the Fly and the Zombie Raccoon are defined")
 	var described := 0
 	for id: String in Data.ENEMIES:
 		var notes: Array = Data.MOVE_INFO.get(id, [])
 		if notes.size() == Data.ENEMIES[id][6].size() and notes.all(func(note: String) -> bool: return note.length() > 12):
 			described += 1
-	check(described == 45 and Data.MOVE_INFO.size() == 45, "Every move of all 45 enemies has a pause-menu description")
+	check(described == 46 and Data.MOVE_INFO.size() == 46, "Every move of all 46 enemies has a pause-menu description")
 	for id: String in Data.ENEMIES:
 		for attack: Array in Data.ENEMIES[id][6]:
 			battle = Battle.new([id], [Battle.character(0, 1), Battle.character(1, 1)], 3, 8)
@@ -1217,11 +1217,11 @@ func _event_game(route: Route, id: String, lane := 0):
 
 func _event_pool() -> void:
 	var Game = load("res://game.gd")
-	check(Data.EVENTS.size() == 9 and not Data.EVENTS.any(func(event: Dictionary) -> bool: return event.id == "sweet-scent"), "The list's events are in, and the Carnivorous Plant replaced Sweet Scent")
+	check(Data.EVENTS.size() == 10 and not Data.EVENTS.any(func(event: Dictionary) -> bool: return event.id == "sweet-scent"), "The list's events are in, and the Carnivorous Plant replaced Sweet Scent")
 	var regions := {}
 	for event: Dictionary in Data.EVENTS:
 		regions[event.id] = event.region
-	check(regions == {"water-mirage": 1, "carnivorous-plant": 0, "strange-merchant": 2, "sandworms": 1, "desert-soldiers": 1, "volcano-bomb": 3, "obelisk": 2, "statue": -1, "dragon-skull": 3}, "Each event sits in its biome: %s" % [regions])
+	check(regions == {"water-mirage": 1, "carnivorous-plant": 0, "strange-merchant": 2, "sandworms": 1, "desert-soldiers": 1, "volcano-bomb": 3, "obelisk": 2, "statue": -1, "dragon-skull": 3, "raccoon-wolves": 0}, "Each event sits in its biome: %s" % [regions])
 	# Water Mirage already matched the list: 200 gold and 25% weaker next fight, or +3 Water and -4 speed next fight.
 	var mirage: Dictionary = Route.event_by_id("water-mirage")
 	check(mirage.choices[0].gold == 200 and mirage.choices[0].effects[0] == {"type": "damage_reduction", "value": 0.75, "fights": 1}
@@ -1786,6 +1786,120 @@ func _paper_doll() -> void:
 		game._assign(0)
 	check(game.doll_fly.is_empty() and Game.doll_item(route.party[0], "trinket1") == "sandworm-scale", "With reduced motion it is simply equipped")
 	check(Game.worn_slot(route.party[0], "sandworm-scale") == "trinket1" and Game.worn_slot(route.party[0], "frog-boots") == "", "worn_slot finds where an item went")
+
+
+func _event_raccoon() -> void:
+	# Help him: fight 3 wolves; winning brings the raccoon along for the rest of the run.
+	var route := _event_route(3, 2, [])
+	var game = _event_game(route, "raccoon-wolves")
+	_press(game, KEY_1)
+	check(game.service.outcome.fight == ["wolf", "wolf", "wolf"] and game.event_buttons()[0][1] == "Fight!", "Helping the raccoon means fighting 3 wolves")
+	_press(game, KEY_ENTER)
+	check(game.scene == "battle" and game.battle.enemies.size() == 3 and game.battle.pet.is_empty(), "Fight! starts it, without the raccoon on your side yet")
+	for enemy: Dictionary in game.battle.enemies:
+		enemy.hp = 0
+	game.battle.result = "victory"
+	game._finish_battle()
+	check(route.companion == "raccoon" and game.reward_text.contains("raccoon joins"), "Winning: the raccoon joins the party")
+	var old_path := Route.save_path
+	Route.save_path = "user://regression-raccoon.save"
+	route.store()
+	var restored: RefCounted = Route.restore()
+	check(restored != null and restored.companion == "raccoon", "The companion survives save and load")
+	Route.erase_save()
+	Route.save_path = old_path
+	var Game = load("res://game.gd")
+	var next = Game.new()
+	made_games.append(next)
+	next.route = route
+	next.node = {"kind": "Fight", "region": 0, "pack": ["troll"], "enemy": "troll"}
+	next._start_battle("troll")
+	check(next.battle.pet == {"id": "raccoon", "hp": Data.COMPANION_HP, "max_hp": Data.COMPANION_HP}, "Later fights bring the raccoon at full 5 HP")
+	check(next.run_badges().any(func(badge: Array) -> bool: return badge[0].begins_with("Raccoon companion")), "The map lists the companion")
+	# Switching: Wizard -> Warrior -> raccoon -> Wizard.
+	var battle := Battle.new(["troll"], [Battle.character(0, 3), Battle.character(1, 3)], 3, 5, 1.0, {"pet": "raccoon"})
+	battle.enemies[0].charge = -9999.0
+	var order := []
+	for i in 4:
+		order.append(Battle.PET if battle.pet_out else battle.active)
+		battle._switch()
+	check(order == [0, 1, Battle.PET, 0], "Hold Q cycles Wizard, Warrior, raccoon: %s" % [order])
+	battle._switch()
+	check(battle.pet_out and battle.ability(0) == Battle.BITE and battle.ability(1) == "" and battle.ability_count() == 1 and battle.ability_name(Battle.BITE) == "Bite", "On the field the raccoon has one ability: Bite")
+	var troll: Dictionary = battle.enemies[0]
+	var hp: int = troll.hp
+	check(battle.can_cast(0) and battle.cast(0), "Bite is ready at the start")
+	check(hp - troll.hp == Data.BITE_DAMAGE and troll.disease == Data.BITE_DISEASE and is_equal_approx(battle.cooldown_left(0), Data.BITE_COOLDOWN) and not battle.can_cast(0), "Bite: 2 damage, 2 Disease on the foe, 120s cooldown")
+	check(Game.enemy_badges(troll).has(["moon", "2", "#a8e05a"]), "The diseased foe shows a Disease badge")
+	hp = troll.hp
+	for i in roundi(10.05 / Battle.STEP):
+		battle.advance(false, false)
+	check(hp - troll.hp == 2, "Disease eats 1 HP per stack every 10s (%d)" % (hp - troll.hp))
+	var warrior: int = battle.party[1].hp
+	battle._player_damage(3)
+	check(battle.pet.hp == 2 and battle.party[1].hp == warrior, "Hits land on the raccoon while he's out")
+	battle._player_damage(4)
+	check(battle.pet.hp == 0 and not battle.pet_out and battle.active == 1 and battle.next_fighter() == 0, "When he drops he runs back, and Q skips him")
+	var solo := Battle.new(["troll"], [Battle.character(0, 3)], 3, 5, 1.0, {"pet": "raccoon"})
+	check(solo.next_fighter() == Battle.PET, "A lone Wizard can still switch to the raccoon")
+	solo._switch()
+	check(solo.pet_out and solo.next_fighter() == 0, "...and back")
+	# Do nothing: Pack Tactics and a Zombie Raccoon in the next fight.
+	var left := _event_route(3, 2, [])
+	var out := left.resolve_event(Route.event_by_id("raccoon-wolves"), 1)
+	check(left.flags.get("pack_tactics", false) and not out.has("fight") and left.companion == "", "Doing nothing gives Pack Tactics, no companion")
+	var fight = Game.new()
+	made_games.append(fight)
+	fight.route = left
+	fight.node = {"kind": "Fight", "region": 0, "pack": ["wolf"], "enemy": "wolf"}
+	fight._start_battle("wolf")
+	check(fight.battle.enemies.map(func(e: Dictionary) -> String: return e.id) == ["wolf", "zombie_raccoon"] and is_equal_approx(fight.battle.board.spawn_marks.get("wolf", 0.0), Data.WOLF_BLOCKS), "The next fight adds a Zombie Raccoon, and wolf blocks can spawn")
+	left.finish_fight(["wolf", "zombie_raccoon"])
+	fight._start_battle("wolf")
+	check(fight.battle.enemies.size() == 1 and fight.battle.board.spawn_marks.has("wolf"), "The zombie comes once; the wolves stay all run")
+	# Wolf blocks only match each other, whatever their colour, and give no mana.
+	var board := Board.new(RandomNumberGenerator.new())
+	for y in Board.ROWS:
+		for x in Board.COLS:
+			board.grid[y][x] = null
+	for x in Board.COLS:
+		board.grid[Board.ROWS - 1][x] = board._block(3 + x % 2)
+	for x in 3:
+		board.grid[Board.PLAYABLE - 1][x] = board._block(x)
+		board.grid[Board.PLAYABLE - 1][x].mark = "wolf"
+	board.grid[Board.PLAYABLE - 1][3] = board._block(2)
+	board.grid[Board.PLAYABLE - 1][4] = board._block(2)
+	var waves := []
+	board.cleared.connect(func(groups: Array, counts: Array, _d: int) -> void: waves.append([groups.map(func(g: Dictionary) -> int: return g.color), counts.duplicate()]))
+	for i in 200:
+		board.advance(Battle.STEP, 0.0)
+	check(waves.size() == 1 and waves[0][0] == [Board.WOLF_COLOR] and waves[0][1] == [0, 0, 0, 0, 0, 0], "Three wolf blocks of mixed colours clear as one wolf match, no mana: %s" % [waves])
+	check(board.grid[Board.PLAYABLE - 1][3] != null and board.grid[Board.PLAYABLE - 1][3].color == 2, "The green next to the wolves stays put (a wolf doesn't count as green)")
+	var pack := Battle.new(["troll", "wolf"], [Battle.character(0, 3)], 3, 5)
+	var hps: Array = pack.enemies.map(func(e: Dictionary) -> int: return e.hp)
+	pack._on_clear([{"cells": {Vector2i(0, 0): true, Vector2i(1, 0): true, Vector2i(2, 0): true}, "color": Board.WOLF_COLOR}], [0, 0, 0, 0, 0, 0], 1)
+	check(pack.enemies.map(func(e: Dictionary) -> int: return e.hp) == hps.map(func(h: int) -> int: return h - Data.PACK_DAMAGE), "A wolf match hits every foe for 5")
+	# The Zombie Raccoon: Bite gives Disease, and it gets back up after 120s while others stand.
+	var zombie_fight := Battle.new(["zombie_raccoon", "troll"], [Battle.character(0, 3)], 3, 5)
+	var zombie: Dictionary = zombie_fight.enemies[0]
+	check(zombie.max_hp == 5 and Data.ENEMIES.zombie_raccoon[6][0][0] == "Bite", "The Zombie Raccoon has 5 HP and Bite")
+	zombie.attack = Data.ENEMIES.zombie_raccoon[6][0]
+	zombie_fight._attack(zombie)
+	check(zombie_fight.disease == 2 and Battle.intent("zombie_raccoon", zombie.attack).effects.has("Disease"), "Its Bite gives 2 Disease, and the intent says so")
+	zombie_fight.disease = 0
+	zombie_fight.strike(zombie, 9)
+	for enemy: Dictionary in zombie_fight.enemies:
+		enemy.charge = -9999.0
+	for i in roundi(119.0 / Battle.STEP):
+		zombie_fight._enemy_timers(1.0)
+	check(zombie.hp == 0, "Still down after 119s")
+	for i in roundi(1.5 / Battle.STEP):
+		zombie_fight._enemy_timers(1.0)
+	check(zombie.hp == 5 and zombie_fight.result.is_empty(), "Back up with full HP at 120s")
+	zombie_fight.strike(zombie, 9)
+	zombie_fight.strike(zombie_fight.enemies[1], 999)
+	zombie_fight.advance(false, false)
+	check(zombie_fight.result == "victory", "With everyone else down, a fallen zombie doesn't stop the win")
 
 
 func _esc_pause() -> void:
@@ -3645,7 +3759,7 @@ func _move_fx() -> void:
 			var spec: Array = Fx.move(id, attack[0])
 			if spec.is_empty() or spec[0] not in Fx.STYLES:
 				missing.append("%s/%s" % [id, attack[0]])
-	check(Data.ENEMIES.size() == 45 and count == 86 and missing.is_empty(), "All 86 moves of the 45 enemies have a themed animation %s" % [missing])
+	check(Data.ENEMIES.size() == 46 and count == 87 and missing.is_empty(), "All 87 moves of the 46 enemies have a themed animation %s" % [missing])
 	var statuses := []
 	var source := FileAccess.get_file_as_string("res://battle.gd")
 	var pattern := RegEx.create_from_string("_(?:status|debuff)\\(\"([^\"]+)\"")
@@ -3803,6 +3917,7 @@ func _physics() -> void:
 	_event_obelisk()
 	_event_statue()
 	_event_skull()
+	_event_raccoon()
 	_trinket_limit()
 	_paper_doll()
 	_biome_titles()

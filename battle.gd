@@ -100,6 +100,12 @@ var burn_ticks := 0 # status ticks since burning last hurt (Boots of Firewalking
 var disease := 0 # Disease stacks on the party: each costs 1 HP every DISEASE_SECONDS until Cleansed
 var disease_time := 0.0
 var kills := 0 # enemies that died this fight (the Book of the Dead's surge)
+# The companion (the rescued raccoon): it takes the field in place of the heroes when switched to.
+const PET := 2 # next_fighter() value meaning "the companion"
+const BITE := "raccoon-bite"
+var pet := {} # {id, hp, max_hp} when the party has a companion
+var pet_out := false # the companion is on the field; `active` still names the hero who stepped back
+var pet_ready := 0.0 # time Bite is ready again
 
 
 static func character(index: int, mode: int) -> Dictionary:
@@ -325,6 +331,8 @@ func _init(pack: Array, combat_party: Array, mode: int, seed_value: int, elite_s
 		if effect.type == "start_burn":
 			_debuff("Burning", float(effect.value))
 	board.spawn_marks = options.get("marks", {}).duplicate()
+	if options.get("pet", "") == "raccoon":
+		pet = {"id": "raccoon", "hp": Data.COMPANION_HP, "max_hp": Data.COMPANION_HP}
 	var skulls := 0.0
 	for hero: Dictionary in party:
 		disease += int(gear_value(hero, "disease"))
@@ -403,7 +411,7 @@ func max_mana() -> int:
 
 # Full meters a Warrior skill draws on (empty for spells or while the Wizard is active).
 func full_meters(id: String) -> Array:
-	if active != 1:
+	if active != 1 or pet_out:
 		return []
 	return Data.SKILL_METERS.get(id, []).filter(func(m: int) -> bool: return resources[1][m] >= meter_max(m))
 
@@ -422,7 +430,7 @@ func _spawn(id: String, hp := -1) -> void:
 	var health: int = hp if hp > 0 else definition[1]
 	var enemy := {"id": id, "hp": health, "max_hp": health, "charge": 0.0, "strength": 0, "armor": 0, "armor_until": 0.0, "stun": 0.0, "hurt": 0.0, "revived": false, "summoned": 0, "matches": 0, "barrier": [], "bonus": 0, "burn": 0.0,
 		"thorns": Data.THORNS_START.get(id, 0), "hits": 0, "rage": 0.0, "fuse": Data.BOMB_FUSE if id == "bomb" else 0.0,
-		"flies": Data.FLY_SPAWN if id == "carnivorous_plant" else 0.0}
+		"flies": Data.FLY_SPAWN if id == "carnivorous_plant" else 0.0, "disease": 0, "disease_time": 0.0, "revive": 0.0}
 	_choose_attack(enemy)
 	enemies.append(enemy)
 
@@ -486,7 +494,7 @@ func move_cursor(delta: Vector2i) -> void:
 
 
 # Spells and skills that hit one chosen enemy; everything else hits all enemies, the board or the hero.
-const TARGETED := ["fireball", "slash", "concussion", "shield-bash"]
+const TARGETED := ["fireball", "slash", "concussion", "shield-bash", BITE]
 
 
 static func needs_target(id: String) -> bool:
@@ -587,6 +595,11 @@ func _on_clear(groups: Array, counts: Array, depth: int) -> void:
 		effects.erase("Searing burn")
 		if cleanse_heal and has_effect("Cleanse"):
 			_heal(counts[1])
+	var packs := groups.filter(func(group: Dictionary) -> bool: return group.get("color", -1) == Board.WOLF_COLOR).size()
+	if packs > 0:
+		for enemy: Dictionary in living():
+			strike(enemy, Data.PACK_DAMAGE * packs, -1, false)
+		_tell("Pack Tactics!")
 	if board.cleared_marks.get("skull", 0) > 0 and party.any(func(hero: Dictionary) -> bool: return gear_value(hero, "skull_blocks") > 0.0):
 		_status("Skull Fury", Data.SKULL_FURY)
 		_tell("Skull Fury: double damage!")
@@ -780,6 +793,12 @@ func _player_damage(amount: int, magic := false, attacker := {}) -> void:
 	if amount <= 0 or not result.is_empty() or bonus:
 		return
 	if has_effect("Invincible"):
+		return
+	if pet_out:
+		pet.hp = maxi(0, pet.hp - amount)
+		if pet.hp <= 0:
+			pet_out = false
+			_tell("The raccoon is hurt and runs back!")
 		return
 	var hero: Dictionary = party[active]
 	if not magic:
@@ -1019,6 +1038,8 @@ static func intent(enemy_id: String, attack: Array, strength := 0, bonus := 0) -
 			effects.append("Haste")
 		"burn":
 			effects.append("Burn")
+		"disease_bite":
+			effects.append("Disease")
 		"thorn_up":
 			garbage.append(garbage_shape())
 			effects.append("Thorns")
@@ -1168,7 +1189,7 @@ func _attack(enemy: Dictionary) -> void:
 		"web":
 			board.mark_cells("web", 3)
 			if party.size() == 2 and party[1 - active].hp > 0:
-				_switch()
+				_switch(1 - active)
 			else:
 				webs = 3
 		"venom":
@@ -1227,6 +1248,8 @@ func _attack(enemy: Dictionary) -> void:
 			_status("Haste", 15.0)
 		"burn":
 			_debuff("Burning", 3600.0 if enemy.id == "fire_ant" else 18.0)
+		"disease_bite":
+			disease += parameter
 		"pincer":
 			hits = not board.destroy_top_color(2)
 		"thorn_up":
@@ -1296,6 +1319,15 @@ func _makeshift_block() -> bool:
 # Passive timers: the Bomb's self-destruct fuse and the Carnivorous Plant's flies. They run in real time
 # on every difficulty, slow down with Slow and Time potions, and keep running while the enemy is stunned.
 func _enemy_timers(speed: float) -> void:
+	for enemy: Dictionary in enemies:
+		if enemy.id == "zombie_raccoon" and enemy.hp <= 0 and not living().is_empty():
+			enemy.revive += STEP * speed
+			if enemy.revive >= Data.ZOMBIE_REVIVE:
+				enemy.revive = 0.0
+				enemy.hp = enemy.max_hp
+				enemy.disease = 0
+				enemy.charge = 0.0
+				_tell("The Zombie Raccoon claws its way back up!")
 	for enemy: Dictionary in living():
 		if not result.is_empty():
 			return
@@ -1324,21 +1356,52 @@ func _count_color(color: int) -> int:
 	var count := 0
 	for y in Board.PLAYABLE:
 		for block: Variant in board.grid[y]:
-			if block != null and block.get("color", -1) == color and block.get("mark") != "sand" and not block.has("claimed"):
+			if block != null and block.get("color", -1) == color and block.get("mark") not in ["sand", "wolf"] and not block.has("claimed"):
 				count += 1
 	return count
 
 
 
-func _switch() -> void:
-	active = 1 - active
+func pet_alive() -> bool:
+	return not pet.is_empty() and pet.hp > 0
+
+
+# Who holding Q brings in: Wizard -> Warrior -> companion -> Wizard (skipping anyone who is down).
+# Returns a hero index, PET, or -1 when nobody can come in.
+func next_fighter() -> int:
+	var other := 1 - active
+	var other_up: bool = party.size() == 2 and party[other].hp > 0
+	if pet_out:
+		return other if other_up else active
+	if other_up and (active == 0 or not pet_alive()):
+		return other
+	if pet_alive():
+		return PET
+	return -1
+
+
+func _switch(next := -1) -> void:
+	if next < 0:
+		next = next_fighter()
+	if next < 0:
+		return
+	pet_out = next == PET
+	if not pet_out:
+		active = next
 	switch_cooldown = maxf(2.0, 15.0 * (1.0 - stat(4) / 100.0))
 	switch_progress = 0.0
-	_tell("Wizard ready" if active == 0 else "Warrior ready")
+	_tell("Raccoon ready" if pet_out else ("Wizard ready" if active == 0 else "Warrior ready"))
 
 
 func ability(slot: int) -> String:
+	if pet_out:
+		return BITE if slot == 0 else ""
 	return ability_for(active, slot)
+
+
+# How many ability boxes the field fighter has.
+func ability_count() -> int:
+	return 1 if pet_out else party[active].abilities.size()
 
 
 # The ability in a hero's slot for this fight (Power Suit may upgrade one).
@@ -1350,6 +1413,8 @@ func ability_for(hero_index: int, slot: int) -> String:
 
 
 func ability_name(id: String) -> String:
+	if id == BITE:
+		return "Bite"
 	return Data.SPELLS[id][0] if Data.SPELLS.has(id) else Data.SKILLS[id][0]
 
 
@@ -1366,6 +1431,8 @@ func spell_cost(id: String) -> Dictionary:
 
 func cooldown_left(slot: int) -> float:
 	var id := ability(slot)
+	if pet_out:
+		return maxf(0.0, pet_ready - time)
 	if pending_cooldowns[active].has(id):
 		return -1.0
 	return maxf(0.0, cooldowns[active].get(id, 0.0) - time)
@@ -1375,7 +1442,7 @@ func can_cast(slot: int) -> bool:
 	var id := ability(slot)
 	if id == "" or bonus or webs > 0 or not result.is_empty() or cooldown_left(slot) != 0.0:
 		return false
-	if active == 0:
+	if active == 0 and not pet_out:
 		var costs := spell_cost(id)
 		for color: int in costs:
 			if resources[0][color] < costs[color]:
@@ -1393,6 +1460,12 @@ func cast(slot: int) -> bool:
 	var id := ability(slot)
 	var focus := clampi(target, 0, living().size() - 1)
 	var count := living().size()
+	if pet_out:
+		_bite(living()[focus])
+		_tell("Bite")
+		ability_used.emit(id, focus, count)
+		_check_victory()
+		return true
 	for other: Dictionary in living():
 		if other.id == "blob":
 			other.strength += 1
@@ -1432,6 +1505,13 @@ func cast(slot: int) -> bool:
 	ability_used.emit(id, focus, count)
 	_check_victory()
 	return true
+
+
+# The raccoon's Bite: a little damage and Disease that keeps eating at the foe.
+func _bite(enemy: Dictionary) -> void:
+	pet_ready = time + Data.BITE_COOLDOWN
+	enemy.disease += Data.BITE_DISEASE
+	strike(enemy, Data.BITE_DAMAGE)
 
 
 # Ring of Repeat: the next spell or skill after activating it happens twice.
@@ -1678,7 +1758,7 @@ func advance(fast: bool, switching: bool) -> void:
 			if not has_effect(entry[0]):
 				cooldowns[side][id] = time + entry[1]
 				pending_cooldowns[side].erase(id)
-	if switching and party.size() == 2 and party[1 - active].hp > 0 and switch_cooldown <= 0.0:
+	if switching and next_fighter() >= 0 and switch_cooldown <= 0.0:
 		switch_progress += STEP
 		if switch_progress >= maxf(1.0, 5.0 - 0.2 * stat(4)):
 			_switch()
@@ -1727,6 +1807,15 @@ func advance(fast: bool, switching: bool) -> void:
 		if disease_time >= Data.DISEASE_SECONDS:
 			disease_time -= Data.DISEASE_SECONDS
 			_player_damage(disease, true)
+	for enemy: Dictionary in living():
+		if enemy.disease > 0:
+			enemy.disease_time += STEP
+			if enemy.disease_time >= Data.DISEASE_SECONDS:
+				enemy.disease_time -= Data.DISEASE_SECONDS
+				strike(enemy, enemy.disease, -1, false)
+	_check_victory()
+	if not result.is_empty():
+		return
 	status_tick -= STEP
 	if status_tick <= 0.0:
 		status_tick += 3.0
