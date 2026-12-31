@@ -196,6 +196,13 @@ const PLANT_AMBUSH := 0.35 # chance per later Fight that the fed Carnivorous Pla
 const PLANT_SCALE := 1.5 # the grown plant's HP multiplier
 const DISEASE_SECONDS := 10.0 # each Disease stack costs 1 HP this often
 const SKULL_FURY := 60.0 # seconds of double damage after matching a skull block
+const COMPANION_HP := 5 # the rescued raccoon's HP (it recovers fully between fights)
+const BITE_DAMAGE := 2 # the raccoon's Bite: damage, then Disease stacks on the bitten foe
+const BITE_DISEASE := 2
+const BITE_COOLDOWN := 120.0
+const WOLF_BLOCKS := 0.06 # Pack Tactics: chance a new block is a wolf block (wolves only match wolves)
+const PACK_DAMAGE := 5 # each wolf-block match hits every foe for this much
+const ZOMBIE_REVIVE := 120.0 # seconds before a fallen Zombie Raccoon gets back up
 const CURSED_BLOCKS := 0.01 # chance a new block is cursed after destroying the dragon skull
 const DEATH_SURGE := 0.2 # Book of the Dead: stats gained per enemy death
 const SHRINE_FAVOR := 1.2 # shrines after refusing to pray
@@ -297,6 +304,14 @@ const EVENTS := [
 			{"id": "destroy", "label": "Destroy the skull",
 				"text": "Your heroes gain +1 to every element. Cursed blocks start to appear in fights (1%)."},
 		]},
+	{"id": "raccoon-wolves", "name": "Raccoon Cornered by Wolves", "region": 0,
+		"text": "You encounter a raccoon cornered by a pack of wolves.",
+		"choices": [
+			{"id": "help", "label": "Help him",
+				"text": "Fight 3 wolves. Win and the raccoon joins you (5 HP, Bite: 2 damage + 2 Disease)."},
+			{"id": "ignore", "label": "Do nothing", "effects": [{"type": "extra_enemy", "id": "zombie_raccoon", "fights": 1}],
+				"text": "Nature's way. Gain Pack Tactics (wolf matches hit all foes for 5). A Zombie Raccoon joins the next fight."},
+		]},
 ]
 
 const BONUS_GARBAGE := {
@@ -354,6 +369,7 @@ const ENEMIES := {
 	"goblin_wizard": ["Goblin Wizard", 20, 9, 30, 55, "symbol:goblin_wizard", [["Hex Bolt", 12, "hex_bolt", 2, 2], ["Silence", 16, "seal"]]],
 	"carnivorous_plant": ["Carnivorous Plant", 50, 22, 65, 120, "symbol:carnivorous_plant", [["Consume", 10, "consume"], ["Vine Lash", 14, "vine_lash", 2, 2]]],
 	"fly": ["Fly", 1, 1, 1, 2, "symbol:fly", [["Buzz", 12, "damage", 1]]],
+	"zombie_raccoon": ["Zombie Raccoon", 5, 3, 6, 8, "symbol:zombie_raccoon", [["Bite", 12, "disease_bite", 2, 2]]],
 	"crystal_bat": ["Crystal Bat", 9, 11, 22, 40, "symbol:crystal_bat", [["Cave In", 10, "crystal_cave"], ["Crystal Leech", 14, "leech", 2, 2]]],
 }
 
@@ -422,6 +438,7 @@ const MOVE_INFO := {
 	"crystal_bat": ["Drops three 1x1 garbage blocks. Every hit you land on a Crystal Bat knocks a 1x1 crystal garbage block onto the board.", "Bites you for 2 damage and heals itself 2 HP."],
 	"carnivorous_plant": ["Eats every fly on the board, gaining 1 Strength per fly. Attracts 3 flies every 60s. Only used while a fly is alive.", "Drops 2 full garbage rows and lashes you twice for 2 damage each."],
 	"fly": ["Buzzes you for 1 damage."],
+	"zombie_raccoon": ["Bites you for 2 damage and gives you 2 Disease (1 HP per stack every 10s until Cleansed). Gets back up with full HP 120s after it falls, while any other foe still stands."],
 }
 # Wizard spell record: name, mana costs by color, upgrade id. Formulas live in spell_* helpers.
 const SPELLS := {

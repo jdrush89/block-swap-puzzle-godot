@@ -8,12 +8,12 @@ const KINDS := {
 	"fireball": "projectile", "lightning-ball": "chain", "rainbow-blast": "rainbow", "fire-storm": "board",
 	"void-out": "row", "slow": "enemies", "leaf-shield": "hero", "cleanse": "hero",
 	"slash": "strike", "concussion": "strike", "wild-strike": "strike", "shield-bash": "projectile",
-	"riposte": "hero", "energize": "hero",
+	"riposte": "hero", "energize": "hero", "raccoon-bite": "strike",
 }
 const LIFE := {
 	"fireball": 0.75, "lightning-ball": 0.8, "rainbow-blast": 0.9, "fire-storm": 1.2, "void-out": 0.7,
 	"slow": 0.9, "leaf-shield": 0.8, "cleanse": 0.8, "slash": 0.45, "concussion": 0.55,
-	"wild-strike": 0.55, "shield-bash": 0.6, "riposte": 0.7, "energize": 0.8,
+	"wild-strike": 0.55, "shield-bash": 0.6, "riposte": 0.7, "energize": 0.8, "raccoon-bite": 0.5,
 }
 # Abilities that hit every enemy, so their effect goes to all of them.
 const ALL_TARGETS := ["lightning-ball", "slow", "wild-strike"]
@@ -22,7 +22,7 @@ const TINTS := {
 	"lightning-ball": Color("#ffe14d"), "fire-storm": Color("#ff4b3a"), "void-out": Color("#b46cff"),
 	"slow": Color("#8fb7ff"), "rainbow-blast": Color("#ffffff"), "slash": Color("#e8ecff"),
 	"concussion": Color("#ffcf5a"), "wild-strike": Color("#ff5a6e"), "shield-bash": Color("#9fc3ff"),
-	"riposte": Color("#f0d080"), "energize": Color("#ffd84a"),
+	"riposte": Color("#f0d080"), "energize": Color("#ffd84a"), "raccoon-bite": Color("#a8e05a"),
 }
 const RAINBOW := [Color("#ff304c"), Color("#128af9"), Color("#13c94c"), Color("#ffce00"), Color("#0bc9d2"), Color("#be63ee")]
 const IMPACT := 0.55 # share of a projectile effect spent travelling before it bursts
@@ -238,6 +238,14 @@ static func ready_icon(cv: CanvasItem, id: String, c: Vector2, r: float, t: floa
 				var reach := r * (0.18 + 0.12 * (0.5 + 0.5 * sin(t * 6.0 + k)))
 				cv.draw_line(c + Vector2.from_angle(a) * r * 0.62, c + Vector2.from_angle(a) * (r * 0.62 + reach), Color(col, col.a * 0.8), 2.0, true)
 			cv.draw_colored_polygon(_bolt(c, r * 0.55 * (1.0 + 0.06 * glow)), col)
+		"raccoon-bite":
+			var chomp := 0.5 + 0.5 * sin(t * 5.0) if animate else 0.4
+			for side in [-1.0, 1.0]:
+				var gum := c + Vector2(0, side * r * (0.22 + 0.2 * chomp))
+				cv.draw_rect(Rect2(gum.x - r * 0.62, gum.y - (r * 0.12 if side < 0 else 0.0), r * 1.24, r * 0.12), col.darkened(0.3))
+				for k in 4:
+					var x0 := -r * 0.6 + k * r * 0.3
+					cv.draw_colored_polygon(PackedVector2Array([gum + Vector2(x0, 0), gum + Vector2(x0 + r * 0.3, 0), gum + Vector2(x0 + r * 0.15, -side * r * 0.3)]), Color("#f4f1e8", col.a))
 		_:
 			_circle(cv, c, r * 0.4, col)
 
@@ -343,6 +351,16 @@ static func draw_effect(cv: CanvasItem, fx: Dictionary, still: bool) -> void:
 						for k in 3:
 							var a := p * 6.0 + TAU * k / 3.0
 							cv.draw_colored_polygon(_star(to + Vector2(cos(a) * 34.0, sin(a) * 12.0 - 46.0), 8.0, 3.5, 5), Color(col.lightened(0.3), fade))
+					"raccoon-bite":
+						# Two rows of teeth snap shut on the foe, then a puff of sickly green.
+						var shut := minf(1.0, p * 2.2)
+						for side in [-1.0, 1.0]:
+							var gum := to + Vector2(0, side * (40.0 - 30.0 * shut))
+							for k in 4:
+								var x0 := -36.0 + k * 18.0
+								cv.draw_colored_polygon(PackedVector2Array([gum + Vector2(x0, 0), gum + Vector2(x0 + 18.0, 0), gum + Vector2(x0 + 9.0, -side * 18.0)]), Color("#f4f1e8", fade))
+						if p > 0.45:
+							_burst(cv, to, (p - 0.45) / 0.55, col, 8, 40.0, i)
 					"wild-strike":
 						for k in 3:
 							var reveal := clampf(p * 3.0 - k * 0.3, 0.0, 1.0)
