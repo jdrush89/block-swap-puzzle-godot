@@ -1718,6 +1718,76 @@ func _trinket_limit() -> void:
 		and back.party[0].hp <= back.party[0].max_hp, "It loads with 2 worn and the other 2 in the inventory")
 
 
+func _paper_doll() -> void:
+	var Game = load("res://game.gd")
+	# Layout: slots sit inside each doll panel, don't overlap, and the panels stay clear of the rest of the screen.
+	var problems := []
+	for hero_index in 2:
+		var panel: Rect2 = Game.doll_panel(hero_index)
+		var rects := []
+		for slot: String in Game.DOLL_SLOTS:
+			var rect: Rect2 = Game.doll_slot_rect(hero_index, slot)
+			if not panel.grow(-4).encloses(rect):
+				problems.append([hero_index, slot, "outside"])
+			for other: Rect2 in rects:
+				if other.intersects(rect):
+					problems.append([hero_index, slot, "overlap"])
+			rects.append(rect)
+		for count in range(1, 4):
+			for i in count:
+				if panel.intersects(Game.loot_card_rect(i, count)):
+					problems.append([hero_index, "loot card", count])
+		for rect: Rect2 in Game.victory_portrait_rects(6):
+			if panel.intersects(rect):
+				problems.append([hero_index, "portrait"])
+		for i in 2:
+			if panel.intersects(Rect2(640.0 - 340.0 + i * 340.0, 470, 300, 46)):
+				problems.append([hero_index, "xp bar"])
+		if panel.intersects(Game.SKIP_LOOT) or not Rect2(Vector2.ZERO, Game.VIEW).encloses(panel):
+			problems.append([hero_index, "skip / view"])
+	check(problems.is_empty() and Game.DOLL_SLOTS.size() == 9 and Game.DOLL_SLOTS.filter(func(s: String) -> bool: return s.begins_with("trinket")).size() == Data.MAX_TRINKETS,
+		"Each doll has head, chest, both hands' rings and weapons, feet and 2 trinket slots, laid out clear of the reward screen: %s" % [problems])
+	# Through the game: the dolls show the worn gear and only while equipment is being chosen.
+	var route := Route.new(14, 3)
+	route.recruit()
+	Battle.equip(route.party[0], "rabbits-foot")
+	var game = Game.new()
+	made_games.append(game)
+	game.art = load("res://art.gd").new(game)
+	game.route = route
+	game.lane = 0
+	game.scene = "victory"
+	game.xp_gain = []
+	game.steps = [{"kind": "loot", "items": ["sturdy-helmet", "sandworm-scale", "frog-boots"]}]
+	check(game.dolls_shown() and Game.doll_item(route.party[0], "weapon1") == "gnarled-staff" and Game.doll_item(route.party[0], "trinket0") == "rabbits-foot"
+		and Game.doll_item(route.party[1], "weapon1") == "rusty-sword" and Game.doll_item(route.party[0], "trinket1") == "", "The dolls show what each hero wears, slot by slot")
+	# Hovering a slot picks its item for the stat popup (and the V details).
+	game.mouse_point = Game.doll_slot_rect(0, "weapon1").get_center()
+	var hover: Array = game.doll_slot_at(game.mouse_point)
+	check(hover.size() == 2 and hover[1] == "gnarled-staff" and game.detail_target()[1] == "gnarled-staff", "Hovering the Wizard's weapon slot shows the Gnarled Staff (and V details)")
+	check(game.doll_slot_at(Game.doll_slot_rect(0, "trinket1").get_center()).is_empty(), "An empty slot has nothing to show")
+	# Equipping flies the item from its card into the slot it ends up in.
+	game.reduce_motion = false
+	game._choose_loot("sturdy-helmet")
+	if not game.steps.is_empty() and game.steps[0].kind == "assign":
+		game._assign(1)
+	var fly: Dictionary = game.doll_fly
+	check(fly.get("id", "") == "sturdy-helmet" and fly.slot == "helmet" and fly.hero == 1 and game.steps.is_empty() and game.dolls_shown(), "The helmet flies to the Warrior's head slot, and the dolls stay up while it flies")
+	check(fly.from.get_center().distance_to(Game.loot_card_rect(0, 3).get_center()) < 80.0, "It starts from its reward card")
+	game._advance_doll(Game.DOLL_FLY * 0.5)
+	check(not game.doll_fly.is_empty(), "Still flying halfway")
+	game._advance_doll(Game.DOLL_FLY)
+	check(game.doll_fly.is_empty() and not game.dolls_shown() and Game.doll_item(route.party[1], "helmet") == "sturdy-helmet", "It lands in the slot and the dolls step aside")
+	# Reduced motion skips the flight.
+	game.steps = [{"kind": "loot", "items": ["sandworm-scale"]}]
+	game.reduce_motion = true
+	game._choose_loot("sandworm-scale")
+	if not game.steps.is_empty() and game.steps[0].kind == "assign":
+		game._assign(0)
+	check(game.doll_fly.is_empty() and Game.doll_item(route.party[0], "trinket1") == "sandworm-scale", "With reduced motion it is simply equipped")
+	check(Game.worn_slot(route.party[0], "sandworm-scale") == "trinket1" and Game.worn_slot(route.party[0], "frog-boots") == "", "worn_slot finds where an item went")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -3734,6 +3804,7 @@ func _physics() -> void:
 	_event_statue()
 	_event_skull()
 	_trinket_limit()
+	_paper_doll()
 	_biome_titles()
 	_map_hover()
 	_snes_shop()

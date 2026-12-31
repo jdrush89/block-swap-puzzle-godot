@@ -161,6 +161,7 @@ func _process(dt: float) -> void:
 	map_offset = lerpf(map_offset, map_target, minf(dt * 9.0, 1.0))
 	if scene == "victory" and not paused:
 		xp_time += dt
+		_advance_doll(dt)
 	if scene == "map" and not paused:
 		_age_map_hover(dt)
 	if targeting >= 0 and not can_target(targeting):
@@ -626,6 +627,7 @@ func _finish_battle() -> void:
 	reward_text = ""
 	reward_potion = ""
 	steps.clear()
+	doll_fly = {}
 	xp_gain.clear()
 	xp_time = 0.0
 	if practice:
@@ -707,19 +709,24 @@ func _choose_learn(id: String) -> void:
 
 
 func _choose_loot(id: String) -> void:
+	if not doll_fly.is_empty():
+		return
 	var heroes := _eligible(id)
 	if heroes.size() > 1:
-		steps[0] = {"kind": "assign", "id": id}
+		var items: Array = steps[0].get("items", [id])
+		steps[0] = {"kind": "assign", "id": id, "card": loot_card_rect(maxi(0, items.find(id)), items.size())}
 		return
 	if heroes.is_empty():
 		_step_done()
 		return
-	_step_done(_give(heroes[0], id))
+	_equip_reward(heroes[0], id)
 
 
 func _assign(hero_index: int) -> void:
+	if not doll_fly.is_empty():
+		return
 	var id: String = steps[0].id
-	_step_done(_give(hero_index, id))
+	_equip_reward(hero_index, id)
 
 
 const POTION_KEYS := ["Z", "X", "C"]
@@ -756,6 +763,192 @@ func _eligible(id: String) -> Array:
 		if Battle.can_equip(i, id):
 			heroes.append(i)
 	return heroes
+
+
+# A reward equipped from the victory screen flies from its card into the hero's slot on the paper doll.
+func _equip_reward(hero_index: int, id: String) -> void:
+	var from := Rect2()
+	if steps[0].kind == "loot":
+		var items: Array = steps[0].items
+		from = loot_card_rect(items.find(id), items.size())
+	else:
+		var card: Variant = steps[0].get("card")
+		from = card if card is Rect2 else loot_card_rect(0, 1)
+	var said := _give(hero_index, id)
+	var slot := worn_slot(route.party[hero_index], id)
+	if slot != "" and not reduce_motion:
+		doll_fly = {"id": id, "hero": hero_index, "slot": slot, "from": Rect2(from.get_center() - Vector2(26, 60), Vector2(52, 52)), "t": 0.0}
+	_step_done(said)
+
+
+# Where a hero wears an item: a gear slot or "trinket0"/"trinket1", the last match ("" if not worn).
+static func worn_slot(hero: Dictionary, id: String) -> String:
+	var found := ""
+	for slot: String in Battle.SLOTS:
+		if hero.gear.get(slot) != null and hero.gear[slot].id == id:
+			found = slot
+	for k in hero.trinkets.size():
+		if hero.trinkets[k].id == id:
+			found = "trinket%d" % k
+	return found
+
+
+static func loot_card_rect(i: int, count: int) -> Rect2:
+	return Rect2(640 - count * 115 + i * 230, 553, 220, 210)
+
+
+# Paper doll: each hero in a T-pose outline with their gear slots around the body.
+const DOLL_FLY := 0.6
+const DOLL_SLOT := 42.0
+const DOLL_SLOTS := ["helmet", "weapon1", "ring1", "weapon2", "ring2", "chest", "trinket0", "trinket1", "boots"]
+const DOLL_LABELS := {"helmet": "Head", "weapon1": "Main", "ring1": "Ring", "weapon2": "Off", "ring2": "Ring", "chest": "Chest", "trinket0": "Trinket", "trinket1": "Trinket", "boots": "Feet"}
+var doll_fly := {} # the reward flying into its slot: {id, hero, slot, from, t}
+
+
+# The filled doll slot under a point: [rect, id], or [] (a slot still awaiting its flying item counts as empty).
+func doll_slot_at(point: Vector2) -> Array:
+	if not dolls_shown():
+		return []
+	for hero_index in route.party.size():
+		for slot: String in DOLL_SLOTS:
+			var rect := doll_slot_rect(hero_index, slot)
+			var id := doll_item(route.party[hero_index], slot)
+			var landing: bool = not doll_fly.is_empty() and doll_fly.hero == hero_index and doll_fly.slot == slot
+			if id != "" and not landing and rect.has_point(point):
+				return [rect, id]
+	return []
+
+
+static func doll_panel(hero_index: int) -> Rect2:
+	return Rect2(12 if hero_index == 0 else VIEW.x - 274, 156, 262, 404)
+
+
+static func doll_slot_rect(hero_index: int, slot: String) -> Rect2:
+	var p := doll_panel(hero_index).position
+	var offsets := {"helmet": Vector2(110, 26), "weapon1": Vector2(6, 116), "ring1": Vector2(6, 164),
+		"weapon2": Vector2(214, 116), "ring2": Vector2(214, 164), "chest": Vector2(40, 222),
+		"trinket0": Vector2(180, 222), "trinket1": Vector2(180, 270), "boots": Vector2(110, 352)}
+	return Rect2(p + offsets[slot], Vector2.ONE * DOLL_SLOT)
+
+
+static func doll_item(hero: Dictionary, slot: String) -> String:
+	if slot.begins_with("trinket"):
+		var k := int(slot.trim_prefix("trinket"))
+		return hero.trinkets[k].id if k < hero.trinkets.size() else ""
+	var piece: Variant = hero.gear.get(slot)
+	return piece.id if piece != null else ""
+
+
+# The dolls show while the player picks equipment, and stay until a flying reward lands.
+func dolls_shown() -> bool:
+	if scene != "victory" or practice or not xp_done():
+		return false
+	return not doll_fly.is_empty() or (not steps.is_empty() and steps[0].kind in ["loot", "assign"])
+
+
+func _advance_doll(dt: float) -> void:
+	if doll_fly.is_empty():
+		return
+	doll_fly.t += dt
+	if doll_fly.t >= DOLL_FLY:
+		doll_fly = {}
+
+
+func _draw_dolls() -> void:
+	var doll_hover := doll_slot_at(mouse_point)
+	for hero_index in route.party.size():
+		var hero: Dictionary = route.party[hero_index]
+		var panel := doll_panel(hero_index)
+		var tint := Color("#8b7cf8") if hero_index == 0 else Color("#f59e3b")
+		art.box(Rect2(panel.position + Vector2(5, 5), panel.size), Color(0, 0, 0, 0.45), 6)
+		art.box(panel, Color(0.05, 0.04, 0.1, 0.9), 6, Color(tint, 0.75), 2)
+		art.box(panel.grow(-5), Color.TRANSPARENT, 4, Color(1, 1, 1, 0.08), 1)
+		art.text(_hero_name(hero_index), panel.position + Vector2(12, 22), 14, tint, false, true)
+		_draw_outline(hero_index, panel.position, Color(tint.lightened(0.45), 0.85))
+		for slot: String in DOLL_SLOTS:
+			var rect := doll_slot_rect(hero_index, slot)
+			var id := doll_item(hero, slot)
+			var landing: bool = not doll_fly.is_empty() and doll_fly.hero == hero_index and doll_fly.slot == slot
+			var hovered := id != "" and rect.has_point(mouse_point) and not landing
+			var border: Color = Color("#ffd55f") if hovered else (Data.RARITY_COLORS[Data.EQUIPMENT[id].rarity] if id != "" and not landing else Color(tint, 0.45))
+			art.box(rect, Color("#0c0a16"), 4, border, 2)
+			if id == "" or landing:
+				art.text(DOLL_LABELS[slot], rect.get_center() + Vector2(0, 4), 9, Art.MUTED.darkened(0.2), true)
+			else:
+				GearIcons.draw(art.canvas, id, rect.grow(-4))
+	if not doll_fly.is_empty():
+		var target := doll_slot_rect(doll_fly.hero, doll_fly.slot)
+		var t: float = clampf(doll_fly.t / DOLL_FLY, 0.0, 1.0)
+		var ease := 1.0 - pow(1.0 - t, 3.0)
+		var from: Rect2 = doll_fly.from
+		var pos := from.position.lerp(target.position, ease) + Vector2(0, -70.0 * sin(PI * t))
+		var size := from.size.lerp(target.size, ease)
+		art.box(Rect2(pos, size).grow(3), Color(1, 0.84, 0.37, 0.25 + 0.35 * (1.0 - t)), 6)
+		GearIcons.draw(art.canvas, doll_fly.id, Rect2(pos, size))
+	if not doll_hover.is_empty() and not stat_details:
+		_draw_doll_tip(doll_hover[0], doll_hover[1])
+
+
+func _draw_doll_tip(rect: Rect2, id: String) -> void:
+	var definition: Dictionary = Data.EQUIPMENT[id]
+	var lines := art.wrap(definition.text, COMPARE_W - 28, 12)
+	var popup := compare_popup_rect(rect, Vector2(COMPARE_W, 64 + lines.size() * 16 + 20))
+	art.box(popup.grow(3), Color(0, 0, 0, 0.35), 8)
+	art.box(popup, Color("#17142a"), 6, Data.RARITY_COLORS[definition.rarity], 2)
+	GearIcons.draw(art.canvas, id, Rect2(popup.position + Vector2(12, 10), Vector2(32, 32)))
+	art.text(definition.name, popup.position + Vector2(52, 26), 14, Data.RARITY_COLORS[definition.rarity], false, true)
+	art.text("%s %s" % [definition.rarity.capitalize(), Data.SLOT_NAMES[definition.slot]], popup.position + Vector2(52, 42), 11, Art.MUTED)
+	for k in lines.size():
+		art.text(lines[k], popup.position + Vector2(14, 66 + k * 16), 12, Art.INK)
+	art.text("V: stat details", Vector2(popup.end.x - 14 - art.width_of("V: stat details", 10), popup.end.y - 8), 10, Art.MUTED)
+
+
+static func _oval(c: Vector2, rx: float, ry: float, from := 0.0, to := TAU, points := 28) -> PackedVector2Array:
+	var list := PackedVector2Array()
+	for i in points + 1:
+		var a := from + (to - from) * i / points
+		list.append(c + Vector2(cos(a) * rx, sin(a) * ry))
+	return list
+
+
+# T-pose outlines in panel space (panel is 262 x 404): a frog for the Wizard, a giraffe for the Warrior.
+func _draw_outline(hero_index: int, o: Vector2, ink: Color) -> void:
+	var w := 2.0
+	var lines: Array = []
+	if hero_index == 0:
+		lines.append(_oval(o + Vector2(131, 112), 38, 25))
+		lines.append(_oval(o + Vector2(110, 88), 11, 11))
+		lines.append(_oval(o + Vector2(152, 88), 11, 11))
+		lines.append(_oval(o + Vector2(131, 116), 18, 6, 0.15, PI - 0.15, 10))
+		lines.append(_oval(o + Vector2(131, 196), 38, 56))
+		lines.append(_oval(o + Vector2(131, 206), 22, 34))
+		for side: float in [-1.0, 1.0]:
+			var sx := 131.0 + side * 34.0
+			lines.append(PackedVector2Array([o + Vector2(sx, 150), o + Vector2(131 + side * 60, 150), o + Vector2(131 + side * 60, 162), o + Vector2(sx, 166)]))
+			for f in 3:
+				lines.append(_oval(o + Vector2(131 + side * (66 + f * 2), 149 + f * 6), 5, 3.5))
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 16, 248), o + Vector2(131 + side * 32, 290), o + Vector2(131 + side * 22, 322), o + Vector2(131 + side * 30, 336)]))
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 28, 242), o + Vector2(131 + side * 44, 290), o + Vector2(131 + side * 34, 322), o + Vector2(131 + side * 44, 336)]))
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 24, 336), o + Vector2(131 + side * 34, 346), o + Vector2(131 + side * 46, 338), o + Vector2(131 + side * 58, 346), o + Vector2(131 + side * 62, 334), o + Vector2(131 + side * 24, 336)]))
+	else:
+		lines.append(_oval(o + Vector2(131, 92), 15, 19))
+		lines.append(_oval(o + Vector2(131, 104), 10, 8))
+		for side: float in [-1.0, 1.0]:
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 6, 75), o + Vector2(131 + side * 9, 60)]))
+			lines.append(_oval(o + Vector2(131 + side * 9, 58), 3.5, 3.5))
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 14, 82), o + Vector2(131 + side * 25, 78), o + Vector2(131 + side * 15, 88)]))
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 8, 110), o + Vector2(131 + side * 9, 146)]))
+			var sx := 131.0 + side * 30.0
+			lines.append(PackedVector2Array([o + Vector2(sx, 150), o + Vector2(131 + side * 62, 150), o + Vector2(131 + side * 62, 160), o + Vector2(sx, 164)]))
+			lines.append(_oval(o + Vector2(131 + side * 68, 155), 6, 6))
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 8, 250), o + Vector2(131 + side * 10, 330)]))
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 24, 246), o + Vector2(131 + side * 26, 330)]))
+			lines.append(PackedVector2Array([o + Vector2(131 + side * 6, 330), o + Vector2(131 + side * 30, 330), o + Vector2(131 + side * 30, 340), o + Vector2(131 + side * 6, 340), o + Vector2(131 + side * 6, 330)]))
+		lines.append(_oval(o + Vector2(131, 198), 32, 54))
+		for spot: Vector2 in [Vector2(118, 180), Vector2(144, 196), Vector2(124, 222), Vector2(146, 168), Vector2(131, 126)]:
+			lines.append(_oval(o + spot, 6, 5, 0.0, TAU, 8))
+	for line: PackedVector2Array in lines:
+		draw_polyline(line, ink, w, true)
 
 
 # Equips an item; a trinket over the limit waits in the inventory while the player picks a swap.
@@ -1475,6 +1668,7 @@ func _key(event: InputEventKey) -> void:
 				if not xp_done():
 					xp_time = xp_duration()
 				elif steps.is_empty():
+					doll_fly = {}
 					_advance_route()
 		"bonus":
 			if key in [KEY_ENTER, KEY_SPACE] and not event.echo:
@@ -3553,6 +3747,9 @@ func detail_target() -> Array:
 			if shown.has_point(mouse_point):
 				return [shown, entry[1]]
 		return []
+	var doll := doll_slot_at(mouse_point)
+	if not doll.is_empty():
+		return doll
 	var index := compare_target()
 	return compare_cards[index] if index >= 0 else []
 
@@ -4351,11 +4548,11 @@ func _draw_step() -> void:
 			art.text("Choose equipment", Vector2(640, 540), 17, Art.INK, true, true)
 			for i in step.items.size():
 				var id: String = step.items[i]
-				var card := Rect2(640 - step.items.size() * 115 + i * 230, 553, 220, 210)
+				var card := loot_card_rect(i, step.items.size())
 				compare_cards.append([card, id])
 				_item_card(card, id, _choose_loot.bind(id), "", not _eligible(id).is_empty())
-			_button(Rect2(1075, 640, 120, 40), "Skip", _step_done.bind("Skipped equipment."))
-			art.text("Hover + V: stat details", Vector2(1135, 700), 12, Art.MUTED, true)
+			_button(SKIP_LOOT, "Skip", _skip_loot)
+			art.text("Hover + V: stat details", Vector2(SKIP_LOOT.get_center().x, SKIP_LOOT.end.y + 22), 12, Art.MUTED, true)
 		"assign":
 			art.text("Who should equip %s?" % Data.EQUIPMENT[step.id].name, Vector2(640, 560), 18, Art.INK, true, true)
 			_button(Rect2(416, 585, 210, 43), "Wizard", _assign.bind(0), true)
@@ -4372,6 +4569,14 @@ func _draw_step() -> void:
 				for k in names.size():
 					art.text(names[k], Vector2(drop.position.x + 44, drop.get_center().y + 5 - (names.size() - 1) * 7.5 + k * 15), 12, Art.INK, false, true)
 			_button(Rect2(838, 585, 170, 43), "Leave it", _swap_potion.bind(-1))
+
+
+const SKIP_LOOT := Rect2(1075, 640, 120, 40)
+
+
+func _skip_loot() -> void:
+	if doll_fly.is_empty():
+		_step_done("Skipped equipment.")
 
 
 static func learn_card_rect(i: int, count: int) -> Rect2:
@@ -4567,9 +4772,11 @@ func _draw_result() -> void:
 		_draw_xp_bars()
 		if not xp_done():
 			art.text("Click or press Enter to skip", Vector2(640, 560), 12, Art.MUTED, true)
-		elif not steps.is_empty():
+		elif not steps.is_empty() and doll_fly.is_empty():
 			_draw_step()
-		else:
+		if dolls_shown():
+			_draw_dolls()
+		elif doll_fly.is_empty():
 			_center_button(562, "Back to encyclopedia" if practice else "Continue", _advance_route, true)
 
 
