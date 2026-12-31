@@ -714,14 +714,12 @@ func _choose_loot(id: String) -> void:
 	if heroes.is_empty():
 		_step_done()
 		return
-	route.give(heroes[0], id)
-	_step_done("%s equipped %s." % [_hero_name(heroes[0]), Data.EQUIPMENT[id].name])
+	_step_done(_give(heroes[0], id))
 
 
 func _assign(hero_index: int) -> void:
 	var id: String = steps[0].id
-	route.give(hero_index, id)
-	_step_done("%s equipped %s." % [_hero_name(hero_index), Data.EQUIPMENT[id].name])
+	_step_done(_give(hero_index, id))
 
 
 const POTION_KEYS := ["Z", "X", "C"]
@@ -758,6 +756,113 @@ func _eligible(id: String) -> Array:
 		if Battle.can_equip(i, id):
 			heroes.append(i)
 	return heroes
+
+
+# Equips an item; a trinket over the limit waits in the inventory while the player picks a swap.
+func _give(hero_index: int, id: String) -> String:
+	var bounced := route.give(hero_index, id)
+	if bounced.is_empty():
+		return "%s equipped %s." % [_hero_name(hero_index), Data.EQUIPMENT[id].name]
+	trinket_queue.append({"hero": hero_index, "owner": hero_index, "piece": bounced})
+	return "The %s already wears %d trinkets." % [_hero_name(hero_index), Data.MAX_TRINKETS]
+
+
+# Pending trinket choices, oldest first: {hero, owner (whose inventory holds it), piece}.
+var trinket_queue: Array = []
+var trinket_focus := -1
+const TRINKET_PANEL := Rect2(300, 150, 680, 500)
+
+
+func trinket_modal() -> bool:
+	return not trinket_queue.is_empty()
+
+
+# The choice's buttons: [rect, label, action]. One Swap per worn trinket, then Keep in inventory.
+func trinket_buttons() -> Array:
+	if trinket_queue.is_empty():
+		return []
+	var entry: Dictionary = trinket_queue[0]
+	var hero: Dictionary = route.party[entry.hero]
+	var list := []
+	for k in hero.trinkets.size():
+		list.append([Rect2(TRINKET_PANEL.end.x - 150, trinket_row(k).position.y + 18, 120, 38), "Swap", _trinket_swap.bind(k)])
+	list.append([Rect2(TRINKET_PANEL.get_center().x - 150, TRINKET_PANEL.end.y - 62, 300, 42), "Keep it in the inventory", _trinket_keep])
+	return list
+
+
+func trinket_row(k: int) -> Rect2:
+	return Rect2(TRINKET_PANEL.position.x + 24, TRINKET_PANEL.position.y + 236 + k * 90, TRINKET_PANEL.size.x - 48, 74)
+
+
+func _trinket_swap(slot: int) -> void:
+	var entry: Dictionary = trinket_queue.pop_front()
+	var old: String = Data.EQUIPMENT[route.party[entry.hero].trinkets[slot].id].name
+	if route.swap_trinket(entry.hero, entry.owner, entry.piece, slot):
+		_trinket_note("The %s swapped %s for %s." % [_hero_name(entry.hero), old, Data.EQUIPMENT[entry.piece.id].name])
+	trinket_focus = -1
+	_save()
+
+
+func _trinket_keep() -> void:
+	var entry: Dictionary = trinket_queue.pop_front()
+	_trinket_note("%s is in the inventory." % Data.EQUIPMENT[entry.piece.id].name)
+	trinket_focus = -1
+	_save()
+
+
+func _trinket_note(text: String) -> void:
+	if scene == "service":
+		service.text = text
+
+
+func _trinket_key(key: int) -> void:
+	var buttons := trinket_buttons()
+	var index := -1
+	if key >= KEY_1 and key <= KEY_9:
+		index = key - KEY_1
+	elif key in [KEY_UP, KEY_W, KEY_DOWN, KEY_S, KEY_TAB]:
+		var step := -1 if key in [KEY_UP, KEY_W] else 1
+		trinket_focus = posmod(trinket_focus + step, buttons.size()) if trinket_focus >= 0 else (0 if step > 0 else buttons.size() - 1)
+	elif key in [KEY_ENTER, KEY_SPACE] and trinket_focus >= 0:
+		index = trinket_focus
+	elif key == KEY_ESCAPE:
+		index = buttons.size() - 1
+	if index >= 0 and index < buttons.size():
+		buttons[index][2].call()
+
+
+func _draw_trinket_choice() -> void:
+	var entry: Dictionary = trinket_queue[0]
+	var hero: Dictionary = route.party[entry.hero]
+	card_focus = -1
+	art.box(_screen_rect(), Color(0.02, 0.01, 0.05, 0.72), 0)
+	var panel := TRINKET_PANEL
+	art.box(Rect2(panel.position + Vector2(6, 6), panel.size), Color(0, 0, 0, 0.5), 6)
+	art.box(panel, Color("#140f22"), 6, Color("#ffd55f"), 3)
+	art.box(panel.grow(-6), Color.TRANSPARENT, 4, Color(1, 1, 1, 0.12), 1)
+	art.text("Trinket limit", Vector2(panel.get_center().x, panel.position.y + 42), 26, Color("#ffd55f"), true, true)
+	art.text("The %s can wear %d trinkets. Swap one out, or keep the new one in the inventory." % [_hero_name(entry.hero), Data.MAX_TRINKETS], Vector2(panel.get_center().x, panel.position.y + 70), 14, Art.INK, true)
+	var fresh := Rect2(panel.position.x + 24, panel.position.y + 92, panel.size.x - 48, 100)
+	_trinket_card(fresh, entry.piece.id, "New", Color("#4ade80"))
+	compare_cards.append([fresh, entry.piece.id])
+	art.text("Worn", Vector2(panel.position.x + 30, panel.position.y + 224), 13, Art.MUTED, false, true)
+	for k in hero.trinkets.size():
+		_trinket_card(trinket_row(k), hero.trinkets[k].id, "", Color("#ffc65b"))
+	var buttons := trinket_buttons()
+	for k in buttons.size():
+		_button(buttons[k][0], buttons[k][1], buttons[k][2], k == buttons.size() - 1 and trinket_focus < 0, true, k == trinket_focus)
+	art.text("1-%d choose   ·   hover the new trinket to compare, V for stat details" % buttons.size(), Vector2(panel.get_center().x, panel.end.y - 8), 11, Art.MUTED, true)
+
+
+func _trinket_card(rect: Rect2, id: String, tag: String, tint: Color) -> void:
+	var definition: Dictionary = Data.EQUIPMENT[id]
+	art.box(rect, Color("#1d1730"), 6, Color(tint, 0.6), 2)
+	GearIcons.draw(art.canvas, id, Rect2(rect.position + Vector2(12, 12), Vector2(46, 46)))
+	art.text(definition.name, rect.position + Vector2(72, 28), 16, Data.RARITY_COLORS[definition.rarity], false, true)
+	art.text(tag, Vector2(rect.end.x - 16 - art.width_of(tag, 12, true), rect.position.y + 24), 12, tint, false, true)
+	var lines := art.wrap(definition.text, rect.size.x - (250 if tag != "New" else 100), 12)
+	for i in mini(lines.size(), 3):
+		art.text(lines[i], rect.position + Vector2(72, 48 + i * 16), 12, Art.INK.darkened(0.08))
 
 
 func _hero_name(index: int) -> String:
@@ -828,7 +933,7 @@ func _buy(index: int, hero_index := -1) -> void:
 			service.assign = index
 			return
 		route.gold -= price
-		route.give(heroes[0] if hero_index < 0 else hero_index, id)
+		_give(heroes[0] if hero_index < 0 else hero_index, id)
 	service.erase("assign")
 	service.stock.remove_at(index)
 	service.text = "Purchased %s." % (Data.POTIONS[id][0] if Data.POTIONS.has(id) else Data.EQUIPMENT[id].name)
@@ -894,8 +999,7 @@ func _forge(hero_index: int, source: Variant) -> void:
 func _take_forged(equip_it: bool) -> void:
 	var hero_index: int = service.hero
 	if equip_it and Battle.can_equip(hero_index, service.result):
-		route.give(hero_index, service.result)
-		service.text = "%s equipped %s." % [_hero_name(hero_index), Data.EQUIPMENT[service.result].name]
+		service.text = _give(hero_index, service.result)
 	else:
 		route.party[hero_index].inventory.append(Battle.item(service.result))
 		service.text = "%s stored in the inventory." % Data.EQUIPMENT[service.result].name
@@ -1012,13 +1116,13 @@ func _give_next() -> void:
 			return
 		service.give.pop_front()
 		if heroes.size() == 1:
-			route.give(heroes[0], id)
+			_give(heroes[0], id)
 
 
 func _event_assign(hero_index: int) -> void:
 	if service.get("give", []).is_empty():
 		return
-	route.give(hero_index, service.give.pop_front())
+	_give(hero_index, service.give.pop_front())
 	_give_next()
 
 
@@ -1289,6 +1393,9 @@ static func hover_lift(amount: float, time: float, still: bool) -> float:
 
 func _key(event: InputEventKey) -> void:
 	var key := event.physical_keycode if event.physical_keycode != 0 else event.keycode
+	if trinket_modal() and not paused and not event.echo and key != KEY_V:
+		_trinket_key(key)
+		return
 	if key == KEY_ESCAPE and not event.echo:
 		if targeting >= 0 and not paused:
 			targeting = -1
@@ -1592,6 +1699,10 @@ func _draw() -> void:
 			_draw_service()
 		"victory", "defeat", "complete", "bonus":
 			_draw_result()
+	if trinket_modal() and not paused:
+		toolbar.clear()
+		compare_cards.clear()
+		_draw_trinket_choice()
 	if not paused and not (stat_details and compare_target() >= 0):
 		_draw_compare()
 	detail_view.size = size
@@ -4617,7 +4728,13 @@ func _ability_blocks(hero_index: int, width: float) -> Array:
 
 
 func _move_gear(owner: int, index: int, hero_index: int) -> void:
-	var piece: Dictionary = route.party[owner].inventory.pop_at(index)
+	var piece: Dictionary = route.party[owner].inventory[index]
+	if Data.EQUIPMENT[piece.id].slot == "trinket" and route.party[hero_index].trinkets.size() >= Data.MAX_TRINKETS:
+		# Close the menu and offer the swap.
+		paused = false
+		trinket_queue.append({"hero": hero_index, "owner": owner, "piece": piece})
+		return
+	route.party[owner].inventory.remove_at(index)
 	Battle.equip(route.party[hero_index], piece)
 	_save()
 

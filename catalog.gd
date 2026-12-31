@@ -188,6 +188,7 @@ const POTIONS := {
 	"shrink_potion": ["Shrink Potion", "rare", "Halves Strength and doubles Dexterity for 5 minutes", {"shrink": 300.0}],
 }
 # Potions only events hand out: never found after fights or stocked in shops.
+const MAX_TRINKETS := 2 # trinkets a hero can wear at once
 const EVENT_POTIONS := ["shrink_potion"]
 const SHARPEN := 2 # the desert soldiers' sharpening: extra weapon meter damage
 const BURN_SLOW_TICKS := 3 # Boots of Firewalking: burning hurts on every third status tick

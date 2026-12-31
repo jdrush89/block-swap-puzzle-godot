@@ -1647,6 +1647,77 @@ func _event_skull() -> void:
 	check(stats.size() == 4 and Game.stat_detail_lines("book-of-the-dead").size() == 1, "The new gear explains every stat")
 
 
+func _trinket_limit() -> void:
+	# The rule: a third trinket goes to the inventory instead of being worn.
+	var hero := Battle.character(0, 3)
+	Battle.equip(hero, "rabbits-foot")
+	Battle.equip(hero, "sandworm-scale")
+	var out := Battle.equip(hero, "sandworm-reins")
+	check(Data.MAX_TRINKETS == 2 and hero.trinkets.size() == 2 and out.size() == 1 and hero.inventory.any(func(e: Dictionary) -> bool: return e.id == "sandworm-reins"), "A hero wears at most 2 trinkets; a third goes to the inventory")
+	# Through the game: loot, the shop and events all offer the swap.
+	var route := Route.new(12, 3)
+	route.recruit()
+	var game = load("res://game.gd").new()
+	made_games.append(game)
+	game.art = load("res://art.gd").new(game)
+	game.route = route
+	game.lane = 0
+	game.scene = "map"
+	var wizard: Dictionary = route.party[0]
+	game._give(0, "rabbits-foot")
+	game._give(0, "sandworm-scale")
+	check(wizard.trinkets.size() == 2 and not game.trinket_modal(), "The first two trinkets are simply worn")
+	var said: String = game._give(0, "sandworm-reins")
+	check(game.trinket_modal() and wizard.trinkets.size() == 2 and said.contains("already wears 2"), "A third asks what to do")
+	var buttons: Array = game.trinket_buttons()
+	check(buttons.size() == 3 and buttons[0][1] == "Swap" and buttons[2][1] == "Keep it in the inventory", "Swap either worn trinket, or keep the new one")
+	var panel: Rect2 = game.TRINKET_PANEL
+	check(buttons.all(func(b: Array) -> bool: return panel.encloses(b[0])) and not buttons[0][0].intersects(buttons[1][0]) and not buttons[1][0].intersects(buttons[2][0]), "The choice fits its panel")
+	var speed_before: int = int(Battle.gear_value(wizard, "speed"))
+	_press(game, KEY_2)
+	check(not game.trinket_modal() and wizard.trinkets.map(func(e: Dictionary) -> String: return e.id) == ["rabbits-foot", "sandworm-reins"]
+		and wizard.inventory.any(func(e: Dictionary) -> bool: return e.id == "sandworm-scale") and not wizard.inventory.any(func(e: Dictionary) -> bool: return e.id == "sandworm-reins"), "Key 2 swaps out the second trinket")
+	check(int(Battle.gear_value(wizard, "speed")) == speed_before + 4 and int(Battle.gear_value(wizard, "mana")) < 5 + wizard.stats[3], "The swap changes the hero's stats")
+	game._give(0, "divining-rod")
+	_press(game, KEY_ESCAPE)
+	check(not game.trinket_modal() and wizard.trinkets.size() == 2 and wizard.inventory.any(func(e: Dictionary) -> bool: return e.id == "divining-rod"), "Esc (Keep it) leaves the new one in the inventory")
+	# Two at once queue up, one choice at a time.
+	game._give(0, "compass")
+	game._give(1, "rabbits-foot")
+	game._give(1, "sandworm-scale")
+	game._give(1, "strange-shrunken-head")
+	check(game.trinket_queue.size() == 2 and game.trinket_queue[1].hero == 1, "Choices queue: the Wizard's first, then the Warrior's")
+	_press(game, KEY_3)
+	_press(game, KEY_1)
+	check(not game.trinket_modal() and route.party[1].trinkets[0].id == "strange-shrunken-head", "The Warrior swaps his first trinket")
+	# Equipping from the inventory when full also asks.
+	var index := -1
+	for i in wizard.inventory.size():
+		if wizard.inventory[i].id == "divining-rod":
+			index = i
+	game.paused = true
+	game._move_gear(0, index, 0)
+	check(game.trinket_modal() and not game.paused and wizard.trinkets.size() == 2, "Equip from the inventory with 2 worn: the menu closes and the swap is offered")
+	game.trinket_buttons()[0][2].call()
+	check(wizard.trinkets[0].id == "divining-rod" and wizard.inventory.any(func(e: Dictionary) -> bool: return e.id == "rabbits-foot"), "...and the swap goes through")
+	# The other heroes' inventory works too: the Warrior's spare to the Wizard.
+	var spare: int = route.party[1].inventory.size()
+	route.party[1].inventory.append(Battle.item("sandworm-scale"))
+	game._move_gear(1, spare, 0)
+	game.trinket_buttons()[1][2].call()
+	check(route.party[1].inventory.size() == spare and wizard.trinkets[1].id == "sandworm-scale", "A trinket from the Warrior's bag swaps onto the Wizard")
+	# Old saves with more than 2 trinkets load with the extras unequipped.
+	var old := Route.new(13, 3)
+	old.recruit()
+	for id: String in ["rabbits-foot", "sandworm-scale", "sandworm-reins", "divining-rod"]:
+		old.party[0].trinkets.append(Battle.item(id))
+	Route.save_path = "user://regression-trinkets.save"
+	check(old.store() == OK, "A save with 4 trinkets is written")
+	var back = Route.restore()
+	check(back != null and back.party[0].trinkets.size() == 2 and back.party[0].inventory.filter(func(e: Dictionary) -> bool: return Data.EQUIPMENT[e.id].slot == "trinket").size() == 2
+		and back.party[0].hp <= back.party[0].max_hp, "It loads with 2 worn and the other 2 in the inventory")
+
+
 func _esc_pause() -> void:
 	Route.save_path = "user://regression-esc.save"
 	var game = load("res://game.gd").new()
@@ -3662,6 +3733,7 @@ func _physics() -> void:
 	_event_obelisk()
 	_event_statue()
 	_event_skull()
+	_trinket_limit()
 	_biome_titles()
 	_map_hover()
 	_snes_shop()
