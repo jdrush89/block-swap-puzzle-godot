@@ -624,8 +624,26 @@ func drink_potion(slot: int, hero_index: int) -> int:
 	return hero.hp - before
 
 
-func give(hero_index: int, id: String) -> void:
-	Battle.equip(party[hero_index], id)
+# Equips an item on a hero. A trinket that doesn't fit (two already worn) lands in the inventory and
+# is returned, so the player can swap it in or leave it there.
+func give(hero_index: int, id: String) -> Dictionary:
+	for piece: Dictionary in Battle.equip(party[hero_index], id):
+		if piece.id == id and Data.EQUIPMENT[id].slot == "trinket":
+			return piece
+	return {}
+
+
+# Wears `piece` (from `owner`'s inventory) in place of the hero's trinket in `slot`; that one is unequipped.
+func swap_trinket(hero_index: int, owner: int, piece: Dictionary, slot: int) -> bool:
+	var hero: Dictionary = party[hero_index]
+	var index: int = party[owner].inventory.find(piece)
+	if index < 0 or slot < 0 or slot >= hero.trinkets.size():
+		return false
+	party[owner].inventory.remove_at(index)
+	hero.inventory.append(hero.trinkets[slot])
+	hero.trinkets[slot] = piece
+	Battle.refresh(hero)
+	return true
 
 
 # Blacksmith: sacrifice an equipped slot name or an inventory index for a random next-rarity item.
@@ -960,6 +978,11 @@ static func restore() -> RefCounted:
 	route.lane = saved.lane
 	route.gold = saved.gold
 	route.party = saved.party
+	# Older saves could wear any number of trinkets: the extras move to the inventory.
+	for hero: Dictionary in route.party:
+		while hero.trinkets.size() > Data.MAX_TRINKETS:
+			hero.inventory.append(hero.trinkets.pop_back())
+		Battle.refresh(hero)
 	route.potions = saved.potions
 	route.potion_chance = saved.potion_chance
 	route.shrines = saved.shrines

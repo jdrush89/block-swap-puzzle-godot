@@ -234,7 +234,11 @@ static func equip(hero: Dictionary, entry: Variant) -> Array:
 				out.append(gear.ring2)
 				gear.ring2 = piece
 		"trinket":
-			hero.trinkets.append(piece)
+			# Two trinkets at most: a third goes to the inventory (the game then offers a swap).
+			if hero.trinkets.size() < Data.MAX_TRINKETS:
+				hero.trinkets.append(piece)
+			else:
+				out.append(piece)
 		"2h_weapon":
 			for slot: String in ["weapon1", "weapon2"]:
 				if gear[slot] != null:
