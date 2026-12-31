@@ -10,6 +10,9 @@ const Fx = preload("res://ability_fx.gd")
 const MOVES := {
 	"wolf": {"Bite": ["bite", "#f4f1e8"], "Lunge": ["leap", "#b3a8dd", "beast"]},
 	"zombie_raccoon": {"Bite": ["bite", "#a8e05a"]},
+	"koala_witch": {"Hex": ["hex", "#d08cff"]},
+	"raccoon_witch": {"Eat Garbage": ["jaws", "#b0b0c0"]},
+	"rabbit_witch": {"Roll the Dice": ["aura", "#ffd15f"]},
 	"bat": {"Leech": ["drain", "#ff3d5e"], "Poison Drop": ["drip", "#7ee04a"]},
 	"armadillo": {"Curl": ["shell", "#c9a27a"], "Rollout": ["roll", "#b08a64"]},
 	"golem": {"Boulder": ["drop", "#8d8a99", "rock"], "Stomp": ["stomp", "#8d8a99"]},

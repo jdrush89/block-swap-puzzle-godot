@@ -312,7 +312,98 @@ func can_pay(cost: String) -> bool:
 			return not potions.is_empty()
 		"weapon":
 			return not weapon_choices().is_empty()
+		"gold":
+			return gold >= Data.WITCH_GOLD
+		"hp":
+			return party.any(func(hero: Dictionary) -> bool: return hero.hp >= 2)
+		"ally":
+			return not sacrifices().is_empty()
 	return true
+
+
+# Allies the sisters' ritual can take: the Warrior and the raccoon companion.
+func sacrifices() -> Array:
+	var list := []
+	if party.size() == 2 and party[1].hp > 0:
+		list.append("warrior")
+	if companion != "":
+		list.append("raccoon")
+	return list
+
+
+# The ritual raises every ability one level: lv 1 to lv 2, and lv 2 to lv 3 (kept in hero.ritual).
+func ritual_upgrade(hero_index: int) -> void:
+	var hero: Dictionary = party[hero_index]
+	var raised: Array = hero.get("ritual", []).duplicate()
+	for id: String in hero.abilities.duplicate():
+		if not upgrade(hero_index, id) and not raised.has(id):
+			raised.append(id)
+	hero.ritual = raised
+
+
+# Potion belt size: 3, or 6 once the Koala Witch's Potion Belt is won.
+func max_potions() -> int:
+	return Data.BELT_POTIONS if flags.get("potion_belt", false) else Data.MAX_POTIONS
+
+
+# A witch sister's standing with the party: "" (not met), "robbed", "helped" or "beaten".
+func witch_state(witch: String) -> String:
+	return flags.get("witch_" + witch, "")
+
+
+# Once any sister is beaten, the others meet the party with a fight.
+func witches_hostile() -> bool:
+	return Data.WITCHES.any(func(witch: String) -> bool: return witch_state(witch) == "beaten")
+
+
+func witches_helped() -> bool:
+	return Data.WITCHES.all(func(witch: String) -> bool: return witch_state(witch) == "helped")
+
+
+# Winning a witch fight: she flees to her sisters. Returns her drop (an item id, or "potion-belt").
+func beat_witch(witch: String) -> String:
+	flags["witch_" + witch] = "beaten"
+	var drop: String = Data.WITCH_DROPS[witch]
+	if drop == "potion-belt":
+		flags.potion_belt = true
+	return drop
+
+
+func _witch_event(event: Dictionary, option: Dictionary, paid: Variant, out: Dictionary) -> Dictionary:
+	var witch: String = event.witch
+	var name: String = event.name.trim_prefix("The ")
+	var foe := witch + "_witch"
+	if witches_hostile() or option.id == "fight":
+		out.fight = [foe]
+		out.reward = "witch:" + witch
+		out.text = "The %s knows what you did to her sister. She attacks!" % name if witches_hostile() else "You forbid the ritual. The %s raises her wand!" % name
+		return out
+	if option.id == "steal":
+		out.items.append(option.item)
+		flags["witch_" + witch] = "robbed"
+		if rng.randf() < Data.WITCH_CATCH:
+			out.fight = [foe]
+			out.reward = "witch:" + witch
+			out.text = "You grab the %s, but the %s catches you in the act!" % [Data.EQUIPMENT[option.item].name, name]
+		else:
+			out.text = "You decline, and slip away with the %s while her back is turned." % Data.EQUIPMENT[option.item].name
+		return out
+	var blessing := {"koala": ["mana", "Koala Witch's brew"], "raccoon": ["hero", "Raccoon Witch's favour"], "rabbit": ["luck", "Rabbit Witch's charm"]}[witch] as Array
+	match witch:
+		"koala":
+			var drink := take_potion(paid if paid is int else 0)
+			out.text = "She sips the %s and brews you a boost: +20 Mana for the next %d fights." % [Data.POTIONS[drink][0], Data.WITCH_BLESSING]
+		"raccoon":
+			gold -= Data.WITCH_GOLD
+			out.text = "She counts the coins twice and returns the favour: +5 to every stat for the next %d fights." % Data.WITCH_BLESSING
+		"rabbit":
+			var hero: Dictionary = party[paid if paid is int else 0]
+			var given := floori(hero.hp / 2.0)
+			hero.hp -= given
+			out.text = "The %s gives up %d HP. The rabbit twitches her nose: +20 Luck for the next %d fights." % ["Wizard" if party.find(hero) == 0 else "Warrior", given, Data.WITCH_BLESSING]
+	shrines.append({"type": blessing[0], "fights": Data.WITCH_BLESSING, "mult": 1.0, "name": blessing[1]})
+	flags["witch_" + witch] = "helped"
+	return out
 
 
 # The Carnivorous Plant sends the party back to its last fork: that column's choice is reopened with
@@ -558,8 +649,9 @@ func roll_equipment(enemy_difficulty: int) -> Array:
 	return picks
 
 
-func roll_potion(enemy_difficulty: int) -> String:
-	if rng.randf() >= potion_chance:
+# `brewed`: the Witch's Cauldron guarantees the potion.
+func roll_potion(enemy_difficulty: int, brewed := false) -> String:
+	if not brewed and rng.randf() >= potion_chance:
 		potion_chance = minf(1.0, potion_chance + 0.1)
 		return ""
 	potion_chance = maxf(0.1, potion_chance - 0.1)
@@ -586,7 +678,7 @@ func shop_stock() -> Array:
 
 
 func add_potion(id: String) -> bool:
-	if potions.size() >= Data.MAX_POTIONS:
+	if potions.size() >= max_potions():
 		return false
 	potions.append(id)
 	return true
@@ -716,7 +808,11 @@ func event_pool(region: int, event_lane := -1) -> Array:
 
 
 func event_possible(event: Dictionary, _event_lane := -1) -> bool:
+	if event.has("witch"):
+		return witch_state(event.witch) == ""
 	match event.get("needs", ""):
+		"sisters":
+			return witches_helped() and not flags.has("sisters")
 		"branch":
 			var c := last_branch()
 			return c >= 0 and column - c <= 2
@@ -730,6 +826,10 @@ func event_for(region: int, event_lane := -1) -> Dictionary:
 	if flags.has(key) and not event_by_id(flags[key]).is_empty():
 		return event_by_id(flags[key])
 	var pool := event_pool(region, event_lane)
+	# Once all three witches are helped, the next event is their confrontation.
+	var sisters := event_by_id("witch-sisters")
+	if pool.has(sisters):
+		pool = [sisters]
 	if pool.is_empty():
 		pool = Data.EVENTS.filter(func(event: Dictionary) -> bool: return event.region in [region, -1] and event_possible(event, event_lane))
 	if pool.is_empty():
@@ -808,7 +908,7 @@ func resolve_event(event: Dictionary, choice: int, paid: Variant = null, event_l
 	var out := {"text": option.text, "items": []}
 	if event.get("shop", false):
 		var price: int = option.get("price", 0)
-		if gold < price or (option.has("potion") and potions.size() >= Data.MAX_POTIONS):
+		if gold < price or (option.has("potion") and potions.size() >= max_potions()):
 			return {}
 		gold -= price
 		if option.has("potion"):
@@ -817,6 +917,28 @@ func resolve_event(event: Dictionary, choice: int, paid: Variant = null, event_l
 			out.items.append(option.item)
 		tongues += option.get("tongues", 0)
 		out.text = "Bought %s." % option.label
+		return out
+	if event.has("witch"):
+		return _witch_event(event, option, paid, out)
+	if event.id == "witch-sisters":
+		flags.sisters = option.id
+		match option.id:
+			"sacrifice":
+				var victim: String = paid if paid is String else sacrifices()[0]
+				if victim == "warrior":
+					party.remove_at(1)
+				else:
+					companion = ""
+				for i in party.size():
+					ritual_upgrade(i)
+				out.ritual = true
+				out.text = "The %s steps into the circle and is gone. The sisters' chant fills your heroes: every ability rises a level." % ("Warrior" if victim == "warrior" else "raccoon")
+			"fight":
+				out.fight = ["koala_witch", "raccoon_witch", "rabbit_witch"]
+				out.reward = "witch:koala,raccoon,rabbit"
+				out.text = "You refuse. The three sisters raise their wands as one!"
+			"leave":
+				out.text = "You walk away. The sisters watch you go, and the ritual fire gutters out."
 		return out
 	choose_event(event, choice)
 	match "%s/%s" % [event.id, option.get("id", "")]:

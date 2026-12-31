@@ -6,7 +6,7 @@ const INK := Color("#e9e9fa")
 const SYMBOL_TINTS := {
 	"cactadillo": "#8fd46a", "sun_sprite": "#ffd23f", "fishcrow": "#7fb4ff", "troll": "#9bb36a",
 	"owl_man": "#d8b48a", "bomb": "#8a8aa8", "goblin_wizard": "#b77cff", "carnivorous_plant": "#5fd07a", "fly": "#c9d0a0", "crystal_bat": "#7fe0ff",
-	"raccoon": "#b8b0c8", "zombie_raccoon": "#9cc47a",
+	"raccoon": "#b8b0c8", "zombie_raccoon": "#9cc47a", "koala_witch": "#b9b4cc", "raccoon_witch": "#a89cc0", "rabbit_witch": "#f0d8e0",
 }
 const MUTED := Color("#9999b4")
 const ACCENT := Color("#a48cff")

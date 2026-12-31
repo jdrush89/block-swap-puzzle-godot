@@ -106,6 +106,10 @@ const BITE := "raccoon-bite"
 var pet := {} # {id, hp, max_hp} when the party has a companion
 var pet_out := false # the companion is on the field; `active` still names the hero who stepped back
 var pet_ready := 0.0 # time Bite is ready again
+var hex_color := -1 # the Koala Witch's Hex: clearing this colour costs 1 HP per block until hex_until
+var hex_until := 0.0
+var empowered := false # a lv 3 (Ritual) ability is resolving: stronger damage and effects
+var feasting := false # the Raccoon Witch is eating garbage (it isn't the party clearing it)
 
 
 static func character(index: int, mode: int) -> Dictionary:
@@ -179,7 +183,11 @@ static func gear_mult(hero: Dictionary, key: String) -> float:
 
 
 static func total_stat(hero: Dictionary, index: int, extra := []) -> int:
-	return hero.stats[index] + int(gear_value(hero, Data.STAT_KEYS[index])) + (extra[index] if extra.size() > index else 0)
+	var value: int = hero.stats[index] + int(gear_value(hero, Data.STAT_KEYS[index])) + (extra[index] if extra.size() > index else 0)
+	# The Rabbit Mask adds half the wearer's Dexterity to their Strength.
+	if index == 1 and gear_value(hero, "rabbit_mask") > 0.0:
+		value += floori(total_stat(hero, 2, extra) / 2.0)
+	return value
 
 
 static func max_hp_of(hero: Dictionary, extra := []) -> int:
@@ -430,7 +438,7 @@ func _spawn(id: String, hp := -1) -> void:
 	var health: int = hp if hp > 0 else definition[1]
 	var enemy := {"id": id, "hp": health, "max_hp": health, "charge": 0.0, "strength": 0, "armor": 0, "armor_until": 0.0, "stun": 0.0, "hurt": 0.0, "revived": false, "summoned": 0, "matches": 0, "barrier": [], "bonus": 0, "burn": 0.0,
 		"thorns": Data.THORNS_START.get(id, 0), "hits": 0, "rage": 0.0, "fuse": Data.BOMB_FUSE if id == "bomb" else 0.0,
-		"flies": Data.FLY_SPAWN if id == "carnivorous_plant" else 0.0, "disease": 0, "disease_time": 0.0, "revive": 0.0}
+		"flies": Data.FLY_SPAWN if id == "carnivorous_plant" else 0.0, "disease": 0, "disease_time": 0.0, "revive": 0.0, "luck": 0}
 	_choose_attack(enemy)
 	enemies.append(enemy)
 
@@ -522,7 +530,13 @@ func _tell(text: String) -> void:
 
 
 func _status(name: String, duration: float) -> void:
-	effects[name] = time + duration
+	effects[name] = time + duration * (Data.RITUAL_POWER if empowered else 1.0)
+
+
+# Whether a hero's ability has been raised to lv 3 by the sisters' ritual.
+func ritual(id: String, hero_index := -1) -> bool:
+	var who := active if hero_index < 0 else hero_index
+	return not pet_out and who < party.size() and party[who].get("ritual", []).has(id)
 
 
 # Flameo's Ignite sets the garbage pieces present at that moment alight. Garbage dropped later starts
@@ -560,6 +574,14 @@ func _on_garbage_removed(kind: String) -> void:
 	if kind == "chest":
 		chests += 1
 		_tell("Treasure found")
+	elif not feasting and not bonus and active < party.size():
+		var charm := int(gear_value(party[active], "garbage_strike"))
+		if charm > 0:
+			_hit_random(charm)
+
+
+func hexed() -> bool:
+	return hex_color >= 0 and hex_until > time
 
 
 func _on_row() -> void:
@@ -590,6 +612,8 @@ func _on_clear(groups: Array, counts: Array, depth: int) -> void:
 		for group: Dictionary in groups:
 			if group.cells.size() == 3 and group.get("color", 6) < 6:
 				chain_starved[group.color] += 3
+	if hexed() and counts[hex_color] > 0:
+		_player_damage(counts[hex_color], true)
 	if counts[1] > 0:
 		effects.erase("Burning")
 		effects.erase("Searing burn")
@@ -843,6 +867,8 @@ func _player_damage(amount: int, magic := false, attacker := {}) -> void:
 func strike(enemy: Dictionary, amount: int, element := -1, direct := true) -> void:
 	if enemy.hp <= 0 or amount <= 0:
 		return
+	if empowered:
+		amount = ceili(amount * Data.RITUAL_POWER)
 	amount = floori(amount * damage_mult)
 	if skull_fury():
 		amount *= 2
@@ -1040,6 +1066,13 @@ static func intent(enemy_id: String, attack: Array, strength := 0, bonus := 0) -
 			effects.append("Burn")
 		"disease_bite":
 			effects.append("Disease")
+		"hex":
+			effects.append("Hex")
+		"eat_garbage":
+			effects.append("Feast")
+			garbage.append({"width": 1, "height": 1, "kind": "normal", "count": 2})
+		"dice":
+			effects.append("Dice")
 		"thorn_up":
 			garbage.append(garbage_shape())
 			effects.append("Thorns")
@@ -1250,6 +1283,35 @@ func _attack(enemy: Dictionary) -> void:
 			_debuff("Burning", 3600.0 if enemy.id == "fire_ant" else 18.0)
 		"disease_bite":
 			disease += parameter
+		"hex":
+			hex_color = rng.randi_range(0, 5)
+			hex_until = time + Data.HEX_SECONDS
+			_tell("Hex on %s blocks!" % (Data.WIZARD_COLORS if active == 0 else Data.WARRIOR_COLORS)[hex_color])
+		"eat_garbage":
+			var eaten := 0
+			feasting = true
+			for id: int in board.garbage.keys():
+				if board.garbage.has(id) and board.garbage[id].kind != "chest":
+					board._convert(id, false)
+					eaten += 1
+			feasting = false
+			damage = eaten * Data.FEAST_DAMAGE
+			hits = damage > 0
+			for i in 2:
+				board.add_garbage(1, 1, "normal", enemy.id)
+			_tell("The Raccoon Witch eats %d garbage block%s!" % [eaten, "" if eaten == 1 else "s"])
+		"dice":
+			var action := rng.randi_range(0, 2)
+			var amount := witch_die(enemy.luck)
+			match action:
+				0:
+					damage = amount
+					hits = true
+				1:
+					board.add_garbage(amount, 1, "normal", enemy.id)
+				2:
+					enemy.luck += amount
+			_tell("Rolled %d: %s" % [amount, ["Attack", "Garbage", "Luck up"][action]])
 		"pincer":
 			hits = not board.destroy_top_color(2)
 		"thorn_up":
@@ -1304,6 +1366,14 @@ func _attack(enemy: Dictionary) -> void:
 		enemy.bonus = 0
 	if enemy.hp > 0:
 		_choose_attack(enemy, attack[2] in ["garbage_burn", "bull_charge", "block_sun", "pinch", "sun_charge"])
+
+
+# The Rabbit Witch's amount die: each point of her Luck makes a 4+ 1% likelier.
+func witch_die(luck: int) -> int:
+	var roll := rng.randi_range(1, 6)
+	if roll < 4 and rng.randf() * 100.0 < luck:
+		roll = rng.randi_range(4, 6)
+	return roll
 
 
 # Makeshift Shield: the first enemy attack that would hurt you each fight is blocked whole.
@@ -1415,6 +1485,8 @@ func ability_for(hero_index: int, slot: int) -> String:
 func ability_name(id: String) -> String:
 	if id == BITE:
 		return "Bite"
+	if ritual(id):
+		return (Data.SPELLS[id][0] if Data.SPELLS.has(id) else Data.SKILLS[id][0]).replace(" lv 2", " lv 3")
 	return Data.SPELLS[id][0] if Data.SPELLS.has(id) else Data.SKILLS[id][0]
 
 
@@ -1476,7 +1548,8 @@ func cast(slot: int) -> bool:
 		var levels := []
 		for color in 6:
 			levels.append(level(color))
-		var wait := _speed_cooldown(Data.spell_cooldown(id, levels))
+		var wait := _speed_cooldown(Data.spell_cooldown(id, levels)) * (Data.RITUAL_COOLDOWN if ritual(id) else 1.0)
+		empowered = ritual(id)
 		if id.begins_with("leaf-shield"):
 			pending_cooldowns[0][id] = ["Leaf Shield", wait]
 		else:
@@ -1486,7 +1559,8 @@ func cast(slot: int) -> bool:
 			_cast_spell(id)
 	else:
 		var skill: Array = Data.SKILLS[id]
-		var wait := _speed_cooldown(skill[1])
+		var wait := _speed_cooldown(skill[1]) * (Data.RITUAL_COOLDOWN if ritual(id) else 1.0)
+		empowered = ritual(id)
 		if skill[4].has("buff"):
 			pending_cooldowns[1][id] = [skill[0].trim_suffix(" lv 2"), wait]
 		else:
@@ -1501,6 +1575,7 @@ func cast(slot: int) -> bool:
 			_use_skill(id, skill[4])
 			for i in 6:
 				resources[1][i] = after[i]
+	empowered = false
 	_tell(ability_name(id) + (" x2" if repeated else ""))
 	ability_used.emit(id, focus, count)
 	_check_victory()

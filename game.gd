@@ -661,13 +661,25 @@ func _finish_battle() -> void:
 	if node.get("event_reward", "") == "raccoon":
 		route.companion = "raccoon"
 		growth.append("The raccoon joins your party! Hold Q to switch to him.")
+	var drops := []
+	if node.get("event_reward", "").begins_with("witch:"):
+		for witch: String in node.event_reward.trim_prefix("witch:").split(","):
+			var drop := route.beat_witch(witch)
+			if drop == "potion-belt":
+				growth.append("The Koala Witch flees, dropping a Potion Belt: you can carry %d potions." % Data.BELT_POTIONS)
+			else:
+				drops.append(drop)
+				growth.append("The %s Witch flees to her sisters, dropping the %s." % [witch.capitalize(), Data.EQUIPMENT[drop].name])
 	node.erase("event_reward")
 	for i in 1 + battle.chests + bonus_loot:
 		var picks := route.roll_equipment(roundi(battle.difficulty_total))
 		if not picks.is_empty():
 			steps.append({"kind": "loot", "items": picks})
+	for drop: String in drops:
+		steps.append({"kind": "loot", "items": [drop]})
+	var brewed := route.party.any(func(hero: Dictionary) -> bool: return Battle.gear_value(hero, "cauldron") > 0.0)
 	for i in 2 if node.kind == "Boss" else 1:
-		var potion := route.roll_potion(roundi(battle.difficulty_total))
+		var potion := route.roll_potion(roundi(battle.difficulty_total), brewed)
 		if potion != "":
 			steps.append({"kind": "potion", "id": potion})
 	reward_text = "Experience and gold awarded." + ("" if growth.is_empty() else "  " + "  ".join(growth))
@@ -739,7 +751,7 @@ func _assign(hero_index: int) -> void:
 	_equip_reward(hero_index, id)
 
 
-const POTION_KEYS := ["Z", "X", "C"]
+const POTION_KEYS := ["Z", "X", "C", "B", "N", "M"]
 
 
 # Gear ability buttons fill leftwards from beside the potions: E nearest, then R and F.
@@ -747,14 +759,17 @@ static func gear_button_rect(k: int) -> Rect2:
 	return Rect2(612 - k * 168, 785, 160, 38)
 
 
-static func potion_button_rect(i: int) -> Rect2:
+# Six slots (the Potion Belt) shrink to fit before the Pause button.
+static func potion_button_rect(i: int, count := 3) -> Rect2:
+	if count > 3:
+		return Rect2(781 + i * 58, 785, 54, 38)
 	return Rect2(781 + i * 76, 785, 70, 38)
 
 
 # The potion icon sits right of the hotkey letter, inside the button.
 static func potion_icon_rect(button: Rect2) -> Rect2:
-	var size := button.size.y - 6.0
-	return Rect2(button.end.x - size - 5.0, button.position.y + 3.0, size, size)
+	var size := minf(button.size.y - 6.0, button.size.x - 26.0)
+	return Rect2(button.end.x - size - 5.0, button.position.y + (button.size.y - size) * 0.5, size, size)
 
 
 func _swap_potion(slot: int) -> void:
@@ -1077,12 +1092,13 @@ func _ability_title(id: String) -> String:
 
 
 func _ability_text(hero_index: int, id: String) -> String:
+	var ritual := " Lv 3 (Ritual): +50% damage and effect time, 25% shorter cooldown." if route.party[hero_index].get("ritual", []).has(id) else ""
 	if hero_index == 0:
 		var levels := []
 		for color in 6:
 			levels.append(Battle.element_level(route.party[0], color))
-		return Data.spell_text(id, levels)
-	return Data.SKILLS[id][3]
+		return Data.spell_text(id, levels) + ritual
+	return Data.SKILLS[id][3] + ritual
 
 
 func _retry() -> void:
@@ -1240,6 +1256,18 @@ func _event_choice(choice: int) -> void:
 				service.pick = {"kind": "weapon", "choice": choice}
 				return
 			_resolve_event(choice, [weapons[0][0], weapons[0][1]])
+		"hp":
+			var donors := hp_donors()
+			if donors.size() > 1:
+				service.pick = {"kind": "hp", "choice": choice}
+				return
+			_resolve_event(choice, donors[0])
+		"ally":
+			var allies := route.sacrifices()
+			if allies.size() > 1:
+				service.pick = {"kind": "ally", "choice": choice}
+				return
+			_resolve_event(choice, allies[0])
 		_:
 			_resolve_event(choice, null)
 
@@ -1347,15 +1375,36 @@ func event_choice_block(choice: int) -> String:
 			return "Sold"
 		if route.gold < option.get("price", 0):
 			return "Not enough gold"
-		if option.has("potion") and route.potions.size() >= Data.MAX_POTIONS:
+		if option.has("potion") and route.potions.size() >= route.max_potions():
 			return "Potion belt full"
 		return ""
+	if event.has("witch") and route.witches_hostile() and option.id != "fight":
+		return "She won't bargain with you now"
 	match option.get("cost", ""):
 		"potion":
 			return "" if route.can_pay("potion") else "No potions"
 		"weapon":
 			return "" if route.can_pay("weapon") else "No weapon"
+		"gold":
+			return "" if route.can_pay("gold") else "Not enough gold"
+		"hp":
+			return "" if route.can_pay("hp") else "Too hurt"
+		"ally":
+			return "" if route.can_pay("ally") else "No ally to give"
 	return ""
+
+
+# Heroes who can give half their HP to the Rabbit Witch.
+func hp_donors() -> Array:
+	return range(route.party.size()).filter(func(i: int) -> bool: return route.party[i].hp >= 2)
+
+
+# The event's opening line; a wronged witch's sisters greet the party differently.
+func event_text() -> String:
+	var event: Dictionary = service.event
+	if event.has("witch") and route.witches_hostile():
+		return "The %s glares at you. She knows what you did to her sister." % event.name.trim_prefix("The ")
+	return event.text
 
 
 func event_choice_open(choice: int) -> bool:
@@ -1386,6 +1435,13 @@ func event_buttons() -> Array:
 		if pick.kind == "potion":
 			for slot in route.potions.size():
 				entries.append(["      " + Data.POTIONS[route.potions[slot]][0], _resolve_event.bind(pick.choice, slot)])
+		elif pick.kind == "ally":
+			for victim: String in route.sacrifices():
+				entries.append(["The Warrior" if victim == "warrior" else "The raccoon", _resolve_event.bind(pick.choice, victim)])
+		elif pick.kind == "hp":
+			for i: int in hp_donors():
+				var hero: Dictionary = route.party[i]
+				entries.append(["%s:  %d HP  →  %d HP" % [_hero_name(i), hero.hp, hero.hp - floori(hero.hp / 2.0)], _resolve_event.bind(pick.choice, i)])
 		else:
 			for weapon: Array in route.weapon_choices():
 				entries.append(["      %s's %s" % [_hero_name(weapon[0]), Data.EQUIPMENT[weapon[2]].name], _resolve_event.bind(pick.choice, [weapon[0], weapon[1]])])
@@ -1429,12 +1485,12 @@ func event_buttons() -> Array:
 		var label: String = option.label
 		if event.get("shop", false):
 			label = "%s  /  %d G" % [option.label, option.price]
-		list.append([Rect2(330, top + i * 74, 620, 42), label, _event_choice.bind(i), i == 0 and block == "", block == "", option.text if block == "" else "%s  (%s)" % [option.text, block]])
+		list.append([Rect2(330, top + i * 74, 620, 42), label, _event_choice.bind(i), i == 0 and block == "", block == "", option.text if block == "" else (block if event.has("witch") else "%s  (%s)" % [option.text, block])])
 	return list
 
 
 func event_body_top() -> float:
-	return EVENT_PANEL.position.y + 84.0 + 22.0 * art.wrap(service.event.text, EVENT_PANEL.size.x - 80, 17).size()
+	return EVENT_PANEL.position.y + 84.0 + 22.0 * art.wrap(event_text(), EVENT_PANEL.size.x - 80, 17).size()
 
 
 func event_outcome_lines() -> Array:
@@ -1447,12 +1503,13 @@ func _draw_event() -> void:
 	var teal := Color("#51d6dd")
 	art.box(panel, Color(0.03, 0.025, 0.07, 0.88), 16, Color(teal, 0.55), 1)
 	art.text(event.name, Vector2(640, panel.position.y + 44), 28, teal, true, true)
-	var lines := art.wrap(event.text, panel.size.x - 80, 17)
+	var lines := art.wrap(event_text(), panel.size.x - 80, 17)
 	for k in lines.size():
 		art.text(lines[k], Vector2(640, panel.position.y + 78 + k * 22), 17, Art.INK, true)
 	var top := event_body_top()
 	if service.has("pick"):
-		art.text("Which potion will you give?" if service.pick.kind == "potion" else "Which weapon will you give?", Vector2(640, top + 12), 17, Color("#ffc65b"), true, true)
+		var ask: String = {"potion": "Which potion will you give?", "weapon": "Which weapon will you give?", "hp": "Who gives half their HP?", "ally": "Who steps into the circle?"}[service.pick.kind]
+		art.text(ask, Vector2(640, top + 12), 17, Color("#ffc65b"), true, true)
 	elif service.has("obelisk"):
 		var ob: Dictionary = service.obelisk
 		var ask := "The %s: choose an ability to forget" % _hero_name(ob.hero) if ob.forgetting else "The %s: choose an ability to upgrade%s" % [_hero_name(ob.hero), " (forgetting %s)" % ability_name(ob.forgot) if ob.forgot != "" else ""]
@@ -1476,7 +1533,7 @@ func _draw_event() -> void:
 		_button(rect, entry[1], entry[2], entry[3], entry[4], k == event_focus)
 		if entry.size() > 6 and entry[6] != "":
 			AbilityFx.ready_icon(self, entry[6], rect.position + Vector2(24, rect.size.y * 0.5), 14, duration + k * 0.37, true, reduce_motion)
-		if service.has("pick") and k < buttons.size() - 1:
+		if service.has("pick") and k < buttons.size() - 1 and service.pick.kind not in ["hp", "ally"]:
 			var icon := Rect2(rect.position + Vector2(8, 5), Vector2(32, 32))
 			if service.pick.kind == "potion":
 				PotionIcons.draw(art.canvas, route.potions[k], icon)
@@ -1665,8 +1722,10 @@ func _key(event: InputEventKey) -> void:
 							choose_target(key - KEY_1)
 						else:
 							use_ability(key - KEY_1)
-					KEY_Z, KEY_X, KEY_C:
-						_potion({KEY_Z: 0, KEY_X: 1, KEY_C: 2}[key])
+					KEY_Z, KEY_X, KEY_C, KEY_B, KEY_N, KEY_M:
+						var slot: int = {KEY_Z: 0, KEY_X: 1, KEY_C: 2, KEY_B: 3, KEY_N: 4, KEY_M: 5}[key]
+						if slot < route.max_potions():
+							_potion(slot)
 					KEY_E, KEY_R, KEY_F:
 						battle.use_gear({KEY_E: 0, KEY_R: 1, KEY_F: 2}[key])
 					KEY_TAB:
@@ -2544,6 +2603,8 @@ func _draw_battle() -> void:
 		effect_lines.append(["Matches need 4+", 12, Color("#fc6681")])
 	if battle.mana_starved():
 		effect_lines.append(["3-matches: no mana", 12, Color("#fc6681")])
+	if battle.hexed():
+		effect_lines.append(["Hex: %s -1 HP/block %ds" % [names[battle.hex_color], ceili(battle.hex_until - battle.time)], 12, Color("#d08cff")])
 	if battle.bind > 0:
 		effect_lines.append(["Bound: %d" % battle.bind, 13, Art.ACCENT])
 	if battle.webs > 0:
@@ -2572,7 +2633,7 @@ func _draw_battle() -> void:
 		art.text(str(slot + 1), well.position + Vector2(5.5, 10), 11, Art.ACCENT if ready else Art.MUTED, true, true, true)
 		var title := battle.ability_name(id)
 		var left := well.end.x + 10.0
-		art.text(title.trim_suffix(" lv 2") + (" +" if id.ends_with("-2") else ""), Vector2(left, rect.position.y + 21), 14, Art.INK if ready else Art.MUTED, false, true)
+		art.text(title.trim_suffix(" lv 2").trim_suffix(" lv 3") + (" ++" if title.ends_with(" lv 3") else (" +" if id.ends_with("-2") else "")), Vector2(left, rect.position.y + 21), 14, Art.INK if ready else Art.MUTED, false, true)
 		var costs: Dictionary = battle.spell_cost(id) if battle.active == 0 and not battle.pet_out else {}
 		var x := left
 		for c: int in costs:
@@ -2677,7 +2738,7 @@ func _draw_battle() -> void:
 	elif battle.chain_time > 0 and battle.last_chain > 1:
 		art.text("CHAIN  x%d" % battle.last_chain, Vector2(765, 704), 20, Color("#ffd55f"), true, true)
 	if not paused:
-		art.text("MOVE  Arrows/WASD    SWAP  Space    RAISE  Shift    HINT  H    ABILITIES  1-8    POTIONS  Z X C    GEAR  E R F", Vector2(640, 752), 13, Art.MUTED, true)
+		art.text("MOVE  Arrows/WASD    SWAP  Space    RAISE  Shift    HINT  H    ABILITIES  1-8    POTIONS  %s    GEAR  E R F" % " ".join(POTION_KEYS.slice(0, route.max_potions())), Vector2(640, 752), 13, Art.MUTED, true)
 	if battle.bonus:
 		art.box(Rect2(975, 157, 285, 330), Art.PANEL, 14, Color("#ffc44d"), 2)
 		art.text("BONUS ROUND", Vector2(1117, 197), 26, Color("#ffd55f"), true, true)
@@ -2691,13 +2752,14 @@ func _draw_battle() -> void:
 			art.text("+%d" % battle.bonus_mana[i], Vector2(1232, y + 14), 14, Art.INK, false, true, true)
 	_button(Rect2(25, 787, 106, 34), "Raise stack", func() -> void: fast_touch = true, fast_touch)
 	_button(Rect2(143, 787, 89, 34), "Hint", _show_hint)
-	for i in Data.MAX_POTIONS:
-		var rect := potion_button_rect(i)
+	var belt := route.max_potions()
+	for i in belt:
+		var rect := potion_button_rect(i, belt)
 		var held := i < battle.potions.size()
 		var usable := held and not battle.bonus
 		_button(rect, "" if held else "%s  -" % POTION_KEYS[i], _potion.bind(i), false, usable)
 		if held:
-			art.text(POTION_KEYS[i], Vector2(rect.position.x + 15, rect.get_center().y + 5), 15, Art.INK if usable else Art.MUTED, true, true)
+			art.text(POTION_KEYS[i], Vector2(rect.position.x + (15 if belt <= 3 else 11), rect.get_center().y + 5), 15 if belt <= 3 else 13, Art.INK if usable else Art.MUTED, true, true)
 			PotionIcons.draw(art.canvas, battle.potions[i], potion_icon_rect(rect), not usable)
 			if rect.has_point(mouse_point):
 				var potion: Array = Data.POTIONS[battle.potions[i]]
@@ -2980,6 +3042,7 @@ const INTENT_EFFECTS := {
 	"Slam": ["stun", "#ff9e57"], "Thorns": ["spark", "#9fdc6a"], "Stun": ["stun", "#ffe14d"], "Seal": ["shield", "#c4a0ff"], "Summon": ["sword", "#ffb257"], "Armor": ["shield", "#9fb6d8"],
 	"Heal": ["heart", "#ff6b81"], "Barrier": ["shield", "#7fd6ff"], "Strength": ["sword", "#ff9e57"],
 	"Haste": ["bolt", "#ffd15f"], "Charge": ["sun", "#ffd15f"], "Disease": ["moon", "#a8e05a"],
+	"Hex": ["moon", "#d08cff"], "Feast": ["counter", "#b0b0c0"], "Dice": ["spark", "#ffd15f"],
 }
 
 
@@ -3768,6 +3831,12 @@ static func stat_detail_lines(id: String) -> Array:
 				lines.append(["Firewalking", "Burning hurts you only every %d seconds instead of every 3" % (n * 3)])
 			"heal_after_fight":
 				lines.append(["Recovery", "Heal %d HP after each fight" % n])
+			"cauldron":
+				lines.append(["Cauldron", "A potion is guaranteed after every fight won, while the belt has room"])
+			"garbage_strike":
+				lines.append(["Trash Charm", "Each garbage block the wearer clears hits a random enemy for %d" % n])
+			"rabbit_mask":
+				lines.append(["Rabbit Mask", "Adds half the wearer's Dexterity to their Strength"])
 	return lines
 
 
@@ -3941,7 +4010,7 @@ func _shop_offer(id: String) -> Array:
 	if Data.POTIONS.has(id):
 		if route.gold < Data.POTION_PRICE:
 			return [Data.POTION_PRICE, "Not enough gold"]
-		return [Data.POTION_PRICE, "Belt full: discard a potion first" if route.potions.size() >= Data.MAX_POTIONS else ""]
+		return [Data.POTION_PRICE, "Belt full: discard a potion first" if route.potions.size() >= route.max_potions() else ""]
 	var price: int = Data.EQUIPMENT[id].price
 	if route.gold < price:
 		return [price, "Not enough gold"]
@@ -3952,7 +4021,9 @@ func _shop_offer(id: String) -> Array:
 const BELT_PANEL := Rect2(14, 404, 204, 222)
 
 
-static func belt_slot_rect(k: int) -> Rect2:
+static func belt_slot_rect(k: int, count := 3) -> Rect2:
+	if count > 3:
+		return Rect2(BELT_PANEL.position.x + 13 + k * 30, BELT_PANEL.position.y + 48, 28, 28)
 	return Rect2(BELT_PANEL.position.x + 14 + k * 62, BELT_PANEL.position.y + 36, 54, 54)
 
 
@@ -3973,7 +4044,7 @@ func shop_inspected() -> int:
 		if shop_slot_rect(i).has_point(mouse_point):
 			return i
 	for k in route.potions.size():
-		if belt_slot_rect(k).has_point(mouse_point):
+		if belt_slot_rect(k, route.max_potions()).has_point(mouse_point):
 			return -1
 	return shop_focus if shop_focus >= 0 and shop_focus < service.stock.size() else -1
 
@@ -3983,7 +4054,7 @@ func belt_inspected() -> int:
 	if shop_modal():
 		return -1
 	for k in route.potions.size():
-		if belt_slot_rect(k).has_point(mouse_point):
+		if belt_slot_rect(k, route.max_potions()).has_point(mouse_point):
 			return k
 	return belt_active()
 
@@ -4136,14 +4207,15 @@ func _draw_belt(modal: bool) -> void:
 	var panel := BELT_PANEL
 	art.box(panel.grow(3), ShopArt.WOOD[0], 6)
 	art.box(panel, Color(0.10, 0.06, 0.03, 0.92), 5, ShopArt.WOOD[5], 2)
-	var full := route.potions.size() >= Data.MAX_POTIONS
+	var belt := route.max_potions()
+	var full := route.potions.size() >= belt
 	art.text("Potion Belt", Vector2(panel.position.x + 12, panel.position.y + 24), 15, Color("#ffd55f"), false, true)
-	var count := "%d / %d" % [route.potions.size(), Data.MAX_POTIONS]
+	var count := "%d / %d" % [route.potions.size(), belt]
 	art.text(count, Vector2(panel.end.x - 12 - art.width_of(count, 14, true), panel.position.y + 24), 14, Color("#ff7a6a") if full else Art.INK, false, true)
 	var hovered := belt_inspected()
 	var active := belt_active()
-	for k in Data.MAX_POTIONS:
-		var slot := belt_slot_rect(k)
+	for k in belt:
+		var slot := belt_slot_rect(k, belt)
 		var lit := k < route.potions.size() and (k == hovered or k == active)
 		art.box(slot, Color(0.02, 0.015, 0.01, 0.9), 6, Color("#ffd55f") if lit else ShopArt.WOOD[3], 2 if lit else 1)
 		if k < route.potions.size():
@@ -4955,7 +5027,7 @@ func _ability_blocks(hero_index: int, width: float) -> Array:
 			var title := _ability_title(id).trim_suffix(" lv 2")
 			art.text(title, r.position + Vector2(104, 30), 16, Art.INK, false, true)
 			var x := r.position.x + 112 + art.width_of(title, 16, true)
-			_pill(Vector2(x, r.position.y + 16), "Lv 2" if id.ends_with("-2") else "Equipped", accent)
+			_pill(Vector2(x, r.position.y + 16), "Lv 3" if hero.get("ritual", []).has(id) else ("Lv 2" if id.ends_with("-2") else "Equipped"), accent)
 			var cx := r.position.x + 104
 			if hero_index == 0:
 				var shown: Dictionary = battle.spell_cost(id) if live else costs
@@ -5105,7 +5177,7 @@ func _stat_blocks(hero_index: int) -> Array:
 			art.text(str(value), Vector2(r.end.x - 16 - art.width_of(str(value), 24, true), r.position.y + 33), 24, tint if hero_index == 0 else Art.COLORS[color], false, true, true)])
 	for entry: Dictionary in route.shrines:
 		var curse: bool = entry.get("mult", 1.0) < 0.0
-		blocks.append(_note("%s%s  ·  %d fights left" % ["Cursed " if curse else "", Data.SHRINES[entry.type][0], entry.fights], Color("#fc6681") if curse else Color("#fbbf24")))
+		blocks.append(_note("%s%s  ·  %d fights left" % ["Cursed " if curse else "", entry.get("name", Data.SHRINES[entry.type][0]), entry.fights], Color("#fc6681") if curse else Color("#fbbf24")))
 	for entry: Dictionary in route.events:
 		blocks.append(_note("Event: %s  ·  %d fight left" % [Data.event_effect_text(entry), entry.fights], Color("#fc6681")))
 	return blocks

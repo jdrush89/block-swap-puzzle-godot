@@ -63,11 +63,16 @@ const ICONS := {
 	"divining-rod": ["rod", "fork", "#8a6a44"],
 	"book-of-the-dead": ["book", "runes", "#3b2a4a"],
 	"great-skull-helm": ["skull", "horns", "#d9cdb0"],
+	"koala-wand": ["wand", "leaf", "#8a9aa8"],
+	"witch-cauldron": ["cauldron", "bubbles", "#3a3448"],
+	"rabbit-knife": ["knife", "plain", "#c8ccd8"],
+	"trash-charm": ["can", "whiskers", "#8a8a98"],
+	"rabbit-mask": ["mask", "whiskers", "#e8dcd0"],
 }
-const BASES := ["staff", "sword", "helmet", "boot", "chest", "tabard", "foot", "wand", "ring", "relic", "necklace", "crown", "axe", "hammer", "pin", "wings", "slipper", "head", "shield", "buckler", "tower", "scale", "reins", "compass", "rod", "book", "skull"]
+const BASES := ["staff", "sword", "helmet", "boot", "chest", "tabard", "foot", "wand", "ring", "relic", "necklace", "crown", "axe", "hammer", "pin", "wings", "slipper", "head", "shield", "buckler", "tower", "scale", "reins", "compass", "rod", "book", "skull", "cauldron", "knife", "can", "mask"]
 const DETAILS := ["knot", "rust", "plain", "wing", "lines", "heart", "star", "clover", "flame", "sun", "drop", "thorns", "frog",
 	"sparkle", "sprout", "flask", "leaf", "brace", "cross", "spikes", "gems", "three", "bolt", "rainbow", "stars", "mana_flame", "sun_moon",
-	"loop", "twin", "halo", "saw", "seven", "blood", "tree", "coin", "stitches", "dent", "planks", "rivets", "core", "moon", "eye", "ridges", "bridle", "needle", "fork", "runes", "horns"]
+	"loop", "twin", "halo", "saw", "seven", "blood", "tree", "coin", "stitches", "dent", "planks", "rivets", "core", "moon", "eye", "ridges", "bridle", "needle", "fork", "runes", "horns", "bubbles", "whiskers"]
 static var tiles := {}
 const RAINBOW := ["#ff304c", "#ffce00", "#13c94c", "#128af9", "#be63ee"]
 
@@ -258,6 +263,32 @@ static func _base(cv: CanvasItem, base: String, o: Vector2, u: float, main: Colo
 			_poly(cv, o, u, [[45, 50], [61, 50], [58, 60], [48, 60]], Color("#e6dcc2"))
 			_dot(cv, o, u, Vector2(49, 44), 3.0, main.darkened(0.4))
 			_dot(cv, o, u, Vector2(57, 44), 3.0, main.darkened(0.4))
+		"cauldron":
+			_line(cv, o, u, Vector2(30, 84), Vector2(24, 92), main.darkened(0.3), 5.0)
+			_line(cv, o, u, Vector2(70, 84), Vector2(76, 92), main.darkened(0.3), 5.0)
+			_poly(cv, o, u, [[18, 44], [82, 44], [80, 62], [70, 80], [50, 86], [30, 80], [20, 62]], main)
+			_poly(cv, o, u, [[14, 38], [86, 38], [86, 46], [14, 46]], main.lightened(0.2))
+			_poly(cv, o, u, [[20, 40], [80, 40], [80, 44], [20, 44]], Color("#6dff9a"))
+		"knife":
+			_poly(cv, o, u, [[30, 74], [70, 18], [76, 22], [42, 80]], main)
+			_line(cv, o, u, Vector2(66, 26), Vector2(38, 66), Color(1, 1, 1, 0.5), 2.0)
+			_line(cv, o, u, Vector2(26, 68), Vector2(44, 82), Color("#6a4424"), 6.0)
+			_line(cv, o, u, Vector2(34, 80), Vector2(22, 92), Color("#8a5a34"), 7.0)
+		"can":
+			_poly(cv, o, u, [[26, 34], [74, 34], [70, 86], [30, 86]], main)
+			_poly(cv, o, u, [[22, 26], [78, 26], [78, 34], [22, 34]], main.lightened(0.2))
+			_line(cv, o, u, Vector2(42, 26), Vector2(58, 26), main.darkened(0.4), 5.0)
+			for x in [40.0, 50.0, 60.0]:
+				_line(cv, o, u, Vector2(x, 42), Vector2(x, 78), main.darkened(0.3), 2.5)
+		"mask":
+			_poly(cv, o, u, [[38, 30], [32, 8], [42, 6], [46, 30]], main)
+			_poly(cv, o, u, [[54, 30], [58, 6], [68, 8], [62, 30]], main)
+			_poly(cv, o, u, [[36, 16], [40, 26], [42, 14]], Color("#f0a0b0"))
+			_poly(cv, o, u, [[58, 14], [60, 26], [64, 16]], Color("#f0a0b0"))
+			_poly(cv, o, u, [[22, 48], [34, 30], [66, 30], [78, 48], [72, 68], [50, 80], [28, 68]], main)
+			_poly(cv, o, u, [[32, 46], [44, 44], [44, 52], [34, 54]], Color("#2a1f24"))
+			_poly(cv, o, u, [[56, 44], [68, 46], [66, 54], [56, 52]], Color("#2a1f24"))
+			_poly(cv, o, u, [[46, 60], [54, 60], [50, 66]], Color("#f0a0b0"))
 		"skull":
 			_poly(cv, o, u, [[18, 50], [24, 30], [40, 20], [60, 20], [76, 30], [82, 50], [76, 66], [64, 72], [62, 84], [38, 84], [36, 72], [24, 66]], main)
 			_poly(cv, o, u, [[28, 42], [44, 40], [44, 54], [30, 54]], Color("#2a1f14"))
@@ -462,6 +493,14 @@ static func _detail(cv: CanvasItem, detail: String, base: String, o: Vector2, u:
 		"runes":
 			for p: Vector2 in [Vector2(40, 70), Vector2(53, 70), Vector2(66, 70)]:
 				_star(cv, o, u, p, 4.0, Color("#6dff9a"), 4)
+		"bubbles":
+			for b: Array in [[38, 30, 5.0], [54, 22, 4.0], [62, 32, 6.0], [46, 14, 3.0]]:
+				_dot(cv, o, u, Vector2(b[0], b[1]), b[2], Color("#6dff9a", 0.85))
+		"whiskers":
+			var low := 62.0 if base == "mask" else 58.0
+			for side in [-1.0, 1.0]:
+				for k in 2:
+					_line(cv, o, u, Vector2(50 + side * 10, low + k * 6), Vector2(50 + side * 34, low - 4 + k * 10), Color("#2a2a30") if base == "mask" else Color("#e8dcd0"), 1.6)
 		"horns":
 			_poly(cv, o, u, [[24, 30], [10, 14], [30, 24]], Color("#8a7458"))
 			_poly(cv, o, u, [[76, 30], [90, 14], [70, 24]], Color("#8a7458"))
