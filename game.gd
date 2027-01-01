@@ -2082,7 +2082,7 @@ func _draw_title() -> void:
 		art.box(TITLE_PROMPT, Color(0.03, 0.02, 0.07, 0.72), 14, Color(0.62, 0.55, 0.9, 0.35), 1)
 		# Blinks; Reduce motion keeps it steady.
 		if reduce_motion or fmod(duration, 1.2) < 0.85:
-			_outlined("Press a key to start", TITLE_PROMPT.get_center() + Vector2(0, 8), 22, Art.INK, true)
+			_outlined("Press any key to start", TITLE_PROMPT.get_center() + Vector2(0, 8), 22, Art.INK, true)
 		toolbar.append([_screen_rect(), _title_advance])
 		return
 	var items := title_items()
@@ -2103,7 +2103,7 @@ func _draw_title() -> void:
 	art.text(hint, Vector2(menu.get_center().x, menu.end.y - 16), 12, Art.MUTED, true)
 
 
-# Title flow: attract ("Press a key to start") -> main menu -> difficulty picker, plus a confirm
+# Title flow: attract ("Press any key to start") -> main menu -> difficulty picker, plus a confirm
 # step when a new run would replace a save. Items are [label, strong].
 func title_items() -> Array:
 	var list := []
