@@ -392,18 +392,27 @@ func _battle_backdrop() -> void:
 	var hits := []
 	for abilities in range(1, 9):
 		for party in [1, 2]:
-			if Rect2(212, 140, 344, Game.hud_column_bottom(abilities, party) - 140).intersects(frame):
-				hits.append(["column", abilities, party])
+			for effects in [0, 3, 12]:
+				Game.EFFECT_COUNT = effects
+				var column: Rect2 = Game.hero_panel_rect(abilities, party)
+				var last: Rect2 = Game.ability_rect(abilities - 1, abilities)
+				if column.intersects(frame) or column.intersects(Game.bottom_panel_rect()):
+					hits.append(["column", abilities, party, effects])
+				# The effects header and lines sit under the last ability box, inside the panel.
+				if effects > 0 and (Game.effects_top(abilities) - 36.0 < last.end.y or Game.effects_shown(abilities) < mini(effects, 1)
+						or Game.effects_top(abilities) + (Game.effects_shown(abilities) - 1) * Game.EFFECT_LINE > column.end.y):
+					hits.append(["effects", abilities, party, effects])
+	Game.EFFECT_COUNT = 0
 	for count in range(1, 7):
 		var panel: Rect2 = Game.enemy_panel_rect(count, false)
-		if panel.intersects(frame) or panel.intersects(Game.BOTTOM_PANEL):
+		if panel.intersects(frame) or panel.intersects(Game.bottom_panel_rect()):
 			hits.append(["enemies", count])
 		for i in count:
 			var intent: Rect2 = Game.intent_rect(i, count)
 			if not panel.encloses(Game.enemy_rect(i, count)) or not panel.has_point(intent.get_center()) or panel.end.y < intent.end.y:
 				hits.append(["outside", count, i])
-	if Game.effects_panel_rect(12).intersects(Rect2(212, 140, 344, 600)) or Game.BOTTOM_PANEL.intersects(frame):
-		hits.append("effects/bottom")
+	if Game.bottom_panel_rect().intersects(frame):
+		hits.append("bottom")
 	if Game.incoming_rect({"width": 6, "height": 3}, Game.FIELD.position.x).end.y > frame.position.y:
 		hits.append("warnings")
 	check(hits.is_empty(), "Board frame, HUD panels and garbage warnings don't overlap: %s" % [hits])
@@ -4047,9 +4056,45 @@ func _ability_fx() -> void:
 	for count in [1, 6, 8]:
 		for slot in count:
 			var rect: Rect2 = Game.ability_rect(slot, count)
-			var clear: bool = rect.position.x > Game.EFFECTS_X + 150 and rect.end.x < 445.0 and not rect.intersects(Game.FIELD) and rect.end.y < 690.0
-			check(clear and rect.size.x >= 200.0 and rect.size.y >= 54.0 and (slot == 0 or not rect.intersects(previous)), "Ability box %d/%d is larger and clear of effects, mana, the board and its neighbours" % [slot + 1, count])
+			var clear: bool = Game.hero_panel_rect(count, 1).encloses(rect) and rect.end.x < 445.0 and not rect.intersects(Game.FIELD) and rect.end.y < 690.0
+			check(clear and rect.size.x >= 200.0 and rect.size.y >= 54.0 and (slot == 0 or not rect.intersects(previous)), "Ability box %d/%d is larger and clear of the panel edge, mana, the board and its neighbours" % [slot + 1, count])
 			previous = rect
+
+
+func _battle_layout() -> void:
+	var Game = load("res://game.gd")
+	# The camera fits the hero panel, board, enemy panel and bottom bar into any window with a little
+	# padding, and wide windows spread the side panels so they reach (nearly) both edges.
+	var problems := []
+	for window: Vector2 in [Vector2(1280, 850), Vector2(1024, 768), Vector2(1440, 900), Vector2(1920, 1080), Vector2(2560, 1080), Vector2(800, 1200)]:
+		var camera: Dictionary = Game.battle_camera(window)
+		Game.SPREAD = camera.spread
+		var hero: Rect2 = Game.hero_panel_rect(8, 2)
+		var enemies: Rect2 = Game.enemy_panel_rect(6, false)
+		var bar: Rect2 = Game.bottom_panel_rect()
+		var frame: Rect2 = Game.FIELD.grow(Game.BOARD_FRAME + 2.0)
+		var to_screen := func(x: float) -> float: return x * camera.scale + camera.origin.x
+		var pad: float = Game.BATTLE_PAD * camera.scale
+		var top: float = Game.incoming_rect({"width": 6, "height": 1}, Game.FIELD.position.x).position.y * camera.scale + camera.origin.y
+		var bottom: float = bar.end.y * camera.scale + camera.origin.y
+		if absf(to_screen.call(hero.position.x) - pad) > 1.0 or absf(to_screen.call(enemies.end.x) - (window.x - pad)) > 1.0:
+			problems.append([window, "width"])
+		if top < 0.0 or bottom > window.y + 0.5:
+			problems.append([window, "height"])
+		if absf(bar.position.x - hero.position.x) > 0.5 or absf(bar.end.x - enemies.end.x) > 0.5:
+			problems.append([window, "bar span"])
+		if (hero.intersects(frame) or enemies.intersects(frame) or not bar.encloses(Game.pause_button_rect()) or not bar.encloses(Game.raise_button_rect())
+				or Game.potion_button_rect(5, 6).intersects(Game.pause_button_rect()) or Game.gear_button_rect(2).intersects(Game.raise_button_rect()) or not bar.encloses(Game.gear_button_rect(2))):
+			problems.append([window, "overlap"])
+	Game.SPREAD = 0.0
+	check(problems.is_empty(), "The battle fills each window's width and the bar spans only the panels and board: %s" % [problems])
+	# Raise stack and Pause only get buttons on touch screens; Hint never does (Shift, Esc and H still work).
+	var game = Game.new()
+	made_games.append(game)
+	game.touch_override = false
+	check(game.bar_buttons().is_empty(), "A keyboard view shows no Raise stack, Hint or Pause button")
+	game.touch_override = true
+	check(game.bar_buttons() == ["Raise stack", "Pause"], "A touch view shows Raise stack and Pause, still no Hint")
 
 
 func _landing_shake() -> void:
@@ -4168,6 +4213,7 @@ func _physics() -> void:
 	_text_glyphs()
 	_difficulty_tiers()
 	_incoming_garbage()
+	_battle_layout()
 	_landing_shake()
 	var hang_steps := roundi(Board.HANG_TIME / Battle.STEP)
 	var board := empty_board()
