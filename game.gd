@@ -238,6 +238,7 @@ func _resume_victory() -> void:
 	reward_text = pending.text
 	reward_potion = pending.potion
 	card_focus = -1
+	dolls_up = false
 	_next_step()
 
 
@@ -635,6 +636,7 @@ func _finish_battle() -> void:
 	reward_potion = ""
 	steps.clear()
 	doll_fly = {}
+	dolls_up = false
 	xp_gain.clear()
 	xp_time = 0.0
 	if practice:
@@ -711,6 +713,8 @@ func _step_done(text := "") -> void:
 	if not text.is_empty():
 		reward_text = text
 		reward_potion = ""
+	if not steps.is_empty() and steps[0].kind in ["loot", "assign"]:
+		dolls_up = true
 	steps.pop_front()
 	_next_step()
 	if scene == "victory" and not practice:
@@ -828,6 +832,7 @@ const DOLL_SLOT := 42.0
 const DOLL_SLOTS := ["helmet", "weapon1", "ring1", "weapon2", "ring2", "chest", "trinket0", "trinket1", "boots"]
 const DOLL_LABELS := {"helmet": "Head", "weapon1": "Main", "ring1": "Ring", "weapon2": "Off", "ring2": "Ring", "chest": "Chest", "trinket0": "Trinket", "trinket1": "Trinket", "boots": "Feet"}
 var doll_fly := {} # the reward flying into its slot: {id, hero, slot, from, t}
+var dolls_up := false # equipment was chosen on this victory screen, so the dolls stay until it is left
 
 
 # The filled doll slot under a point: [rect, id], or [] (a slot still awaiting its flying item counts as empty).
@@ -864,11 +869,11 @@ static func doll_item(hero: Dictionary, slot: String) -> String:
 	return piece.id if piece != null else ""
 
 
-# The dolls show while the player picks equipment, and stay until a flying reward lands.
+# The dolls appear once the player picks equipment and stay for the rest of the victory screen.
 func dolls_shown() -> bool:
 	if scene != "victory" or practice or not xp_done():
 		return false
-	return not doll_fly.is_empty() or (not steps.is_empty() and steps[0].kind in ["loot", "assign"])
+	return dolls_up or not doll_fly.is_empty() or (not steps.is_empty() and steps[0].kind in ["loot", "assign"])
 
 
 func _advance_doll(dt: float) -> void:
@@ -4893,7 +4898,7 @@ func _draw_result() -> void:
 			_draw_step()
 		if dolls_shown():
 			_draw_dolls()
-		elif doll_fly.is_empty():
+		if xp_done() and steps.is_empty() and doll_fly.is_empty():
 			_center_button(562, "Back to encyclopedia" if practice else "Continue", _advance_route, true)
 
 

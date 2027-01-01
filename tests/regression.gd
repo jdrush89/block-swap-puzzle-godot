@@ -1777,7 +1777,8 @@ func _paper_doll() -> void:
 	game._advance_doll(Game.DOLL_FLY * 0.5)
 	check(not game.doll_fly.is_empty(), "Still flying halfway")
 	game._advance_doll(Game.DOLL_FLY)
-	check(game.doll_fly.is_empty() and not game.dolls_shown() and Game.doll_item(route.party[1], "helmet") == "sturdy-helmet", "It lands in the slot and the dolls step aside")
+	check(game.doll_fly.is_empty() and game.dolls_shown() and Game.doll_item(route.party[1], "helmet") == "sturdy-helmet"
+		and game.doll_slot_at(Game.doll_slot_rect(1, "helmet").get_center()) == [Game.doll_slot_rect(1, "helmet"), "sturdy-helmet"], "It lands in the slot and the dolls stay up showing it")
 	# Reduced motion skips the flight.
 	game.steps = [{"kind": "loot", "items": ["sandworm-scale"]}]
 	game.reduce_motion = true
@@ -1786,6 +1787,19 @@ func _paper_doll() -> void:
 		game._assign(0)
 	check(game.doll_fly.is_empty() and Game.doll_item(route.party[0], "trinket1") == "sandworm-scale", "With reduced motion it is simply equipped")
 	check(Game.worn_slot(route.party[0], "sandworm-scale") == "trinket1" and Game.worn_slot(route.party[0], "frog-boots") == "", "worn_slot finds where an item went")
+	# The dolls stay through every later step: another pick, a skip, a potion swap and the Continue button.
+	route.potions = []
+	for i in route.max_potions():
+		route.potions.append("mana_potion")
+	game.steps = [{"kind": "loot", "items": ["frog-boots"]}, {"kind": "potion", "id": "health_potion"}]
+	game._skip_loot()
+	check(game.dolls_shown() and game.steps[0].kind == "potion", "Skipping equipment keeps the dolls up for the potion swap")
+	game._swap_potion(-1)
+	check(game.dolls_shown() and game.steps.is_empty(), "They stay once all rewards are settled, beside Continue")
+	# A fresh victory without equipment doesn't raise them.
+	game.route.pending = {"enemy": "wolf", "xp": 0, "gold": 0, "score": 0, "steps": [], "xp_gain": [], "text": "", "potion": ""}
+	game._resume_victory()
+	check(not game.dolls_shown(), "A victory with no equipment shows no dolls")
 
 
 func _event_raccoon() -> void:
