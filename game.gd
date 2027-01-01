@@ -33,7 +33,14 @@ const MAP_BLEND := 167.0
 # Thick wooden frame around the board so it stands out from the busy art.
 const BOARD_FRAME := 14.0
 # Dark panels behind each HUD group keep text legible over the backdrop.
-const BOTTOM_PANEL := Rect2(14, 730, 1252, 104)
+# The battle HUD: hero panel on the left, board, enemy panel on the right and the bottom bar under them,
+# all within BATTLE_CONTENT at the narrowest. A battle camera zooms it to fit the window with a little
+# padding; on wider windows the side panels spread out by SPREAD each so the whole width is used.
+const BATTLE_CONTENT := Rect2(212, 104, 1054, 734)
+const BATTLE_PAD := 12.0
+static var SPREAD := 0.0
+# Area of the virtual view the window shows (popups stay inside it).
+static var VISIBLE := Rect2(Vector2.ZERO, VIEW)
 const SERVICES := {"Fight": "sword", "Elite": "bolt", "Boss": "skull", "Ally": "+", "Shop": "$", "Blacksmith": "anvil", "Bonfire": "fire", "Shrine": "spark", "Event": "?"}
 
 var art: Art
@@ -1871,13 +1878,36 @@ func _hud_panel(rect: Rect2) -> void:
 	art.box(rect, Color(0.04, 0.035, 0.08, 0.8), 14, Color(0.62, 0.55, 0.9, 0.3), 1)
 
 
-static func effects_panel_rect(lines: int) -> Rect2:
-	return Rect2(24, 140, 180, 40 + lines * 21)
+# Bottom bar: as wide as the hero panel, board and enemy panel together.
+static func bottom_panel_rect() -> Rect2:
+	return Rect2(BATTLE_CONTENT.position.x - SPREAD, 730, BATTLE_CONTENT.size.x + SPREAD * 2.0, 104)
 
 
-# Bottom of the abilities and hero column: past the last ability box and the ally portrait.
+static func hero_panel_rect(abilities: int, party: int) -> Rect2:
+	return Rect2(212 - SPREAD, 140, 344, hud_column_bottom(abilities, party) - 140)
+
+
+# Active effects are listed under the ability boxes, in the hero panel's ability column.
+# EFFECT_COUNT is how many lines the current frame lists (0 when nothing is active).
+static var EFFECT_COUNT := 0
+const EFFECTS_BOTTOM := 712.0
+const EFFECT_LINE := 21.0
+
+
+static func effects_top(abilities: int) -> float:
+	return (ability_rect(abilities - 1, abilities).end.y if abilities > 0 else 172.0) + 48.0
+
+
+# How many effect lines fit under the abilities (when some don't, the last shown becomes "+N more").
+static func effects_shown(abilities: int) -> int:
+	return mini(EFFECT_COUNT, maxi(1, floori((EFFECTS_BOTTOM - effects_top(abilities)) / EFFECT_LINE) + 1))
+
+
+# Bottom of the abilities and hero column: past the last ability box, the effects and the ally portrait.
 static func hud_column_bottom(abilities: int, party: int) -> float:
 	var bottom := maxf(RESOURCE_Y + 6 * RESOURCE_STEP, ability_rect(maxi(0, abilities - 1), abilities).end.y)
+	if EFFECT_COUNT > 0:
+		bottom = maxf(bottom, effects_top(abilities) + (effects_shown(abilities) - 1) * EFFECT_LINE + 6.0)
 	if party == 2:
 		bottom = maxf(bottom, 652.0)
 	return bottom + 12.0
@@ -1887,7 +1917,25 @@ static func enemy_panel_rect(count: int, bonus: bool) -> Rect2:
 	var bottom := 487.0 if bonus else 140.0
 	for i in count:
 		bottom = maxf(bottom, intent_rect(i, count).end.y)
-	return Rect2(970, 140, 296, maxf(bottom + 10.0, 300.0) - 140)
+	return Rect2(970 + SPREAD, 140, 296, maxf(bottom + 10.0, 300.0) - 140)
+
+
+# Zoom and origin that fit BATTLE_CONTENT (plus padding) into a window, and how far each side panel spreads.
+static func battle_camera(window: Vector2) -> Dictionary:
+	var padded := BATTLE_CONTENT.grow(BATTLE_PAD)
+	var zoom := minf(window.x / padded.size.x, window.y / padded.size.y)
+	var spread := maxf(0.0, window.x / zoom - padded.size.x) * 0.5
+	return {"scale": zoom, "origin": window * 0.5 - BATTLE_CONTENT.get_center() * zoom, "spread": spread}
+
+
+# Raise stack and Pause get on-screen buttons only on touch screens; keyboards have Shift and Esc.
+var touch_override: Variant = null
+
+
+func touch_view() -> bool:
+	if touch_override != null:
+		return touch_override
+	return DisplayServer.is_touchscreen_available() or OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
 
 
 # Wooden bevelled frame: dark outline, lit top-left, shaded bottom-right, brass corner rivets.
@@ -1948,8 +1996,16 @@ func _background() -> void:
 func _draw() -> void:
 	if art == null:
 		return
-	render_scale = minf(size.x / VIEW.x, size.y / VIEW.y)
-	render_origin = (size - VIEW * render_scale) * 0.5
+	if scene == "battle" and battle != null:
+		var camera := battle_camera(size)
+		render_scale = camera.scale
+		render_origin = camera.origin
+		SPREAD = camera.spread
+	else:
+		render_scale = minf(size.x / VIEW.x, size.y / VIEW.y)
+		render_origin = (size - VIEW * render_scale) * 0.5
+		SPREAD = 0.0
+	VISIBLE = _screen_rect()
 	draw_set_transform(render_origin, 0, Vector2.ONE * render_scale)
 	toolbar.clear()
 	compare_cards.clear()
@@ -1980,8 +2036,9 @@ func _draw() -> void:
 		toolbar.clear()
 		_draw_pause()
 	if not error_message.is_empty():
-		art.box(Rect2(312, 14, 656, 38), Color("#3d172b"), 8)
-		art.text(error_message, Vector2(640, 39), 15, Art.INK, true)
+		var banner := Rect2(VISIBLE.get_center().x - 328, VISIBLE.position.y + 14, 656, 38)
+		art.box(banner, Color("#3d172b"), 8)
+		art.text(error_message, banner.position + Vector2(328, 25), 15, Art.INK, true)
 
 
 # Start screen: the heroes' art fills the window. The title sits on a plate over the smoky sky and
@@ -2583,13 +2640,6 @@ func _draw_battle() -> void:
 	var changing := battle.switch_progress > 0.0
 	var ability_count := battle.ability_count()
 	var bench := battle.party.size() == 2 or not battle.pet.is_empty()
-	_hud_panel(Rect2(212, 140, 344, hud_column_bottom(ability_count, 2 if bench else 1) - 140))
-	_hud_panel(enemy_panel_rect(shown_enemies().size(), battle.bonus))
-	_hud_panel(BOTTOM_PANEL)
-	if battle.message_time > 0.0 or (battle.chain_time > 0 and battle.last_chain > 1):
-		_hud_panel(attack_name_rect().grow_individual(0, 4, 0, 6))
-	art.text("ABILITY" if battle.pet_out else ("SPELLS" if battle.active == 0 else "SKILLS"), Vector2(ability_rect(0, 1).get_center().x, 164), 13, Art.MUTED, true, true)
-	art.text(class_name_text, Vector2(496, 164), 13, Art.MUTED, true, true)
 	var effect_lines := []
 	for name: String in battle.effects:
 		if not battle.has_effect(name):
@@ -2614,12 +2664,25 @@ func _draw_battle() -> void:
 		effect_lines.append(["Bound: %d" % battle.bind, 13, Art.ACCENT])
 	if battle.webs > 0:
 		effect_lines.append(["Webbed: %d" % battle.webs, 13, Art.ACCENT])
-	# Active effects get their own panel sized to the list; it hides when nothing is active.
-	if not effect_lines.is_empty():
-		_hud_panel(effects_panel_rect(effect_lines.size()))
-		art.text("ACTIVE EFFECTS", Vector2(EFFECTS_X, 164), 12, Art.MUTED, false, true)
-	for k in effect_lines.size():
-		art.text(effect_lines[k][0], Vector2(EFFECTS_X, 189 + k * 21), effect_lines[k][1], effect_lines[k][2])
+	EFFECT_COUNT = effect_lines.size()
+	_hud_panel(hero_panel_rect(ability_count, 2 if bench else 1))
+	_hud_panel(enemy_panel_rect(shown_enemies().size(), battle.bonus))
+	_hud_panel(bottom_panel_rect())
+	if battle.message_time > 0.0 or (battle.chain_time > 0 and battle.last_chain > 1):
+		_hud_panel(attack_name_rect().grow_individual(0, 4, 0, 6))
+	art.text("ABILITY" if battle.pet_out else ("SPELLS" if battle.active == 0 else "SKILLS"), Vector2(ability_rect(0, 1).get_center().x, 164), 13, Art.MUTED, true, true)
+	art.text(class_name_text, Vector2(496 - SPREAD, 164), 13, Art.MUTED, true, true)
+	# Active effects: listed under the abilities; hidden when nothing is active.
+	if EFFECT_COUNT > 0:
+		var ex := ability_rect(0, 1).position.x + 4.0
+		var top := effects_top(ability_count)
+		art.text("ACTIVE EFFECTS", Vector2(ex, top - 24.0), 12, Art.MUTED, false, true)
+		var fit := effects_shown(ability_count)
+		for k in fit:
+			var line: Array = effect_lines[k]
+			if k == fit - 1 and fit < EFFECT_COUNT:
+				line = ["+%d more (Esc: Stats)" % (EFFECT_COUNT - k), 12, Art.MUTED]
+			art.text(line[0], Vector2(ex, top + k * EFFECT_LINE), line[1], line[2])
 	for slot in ability_count:
 		var id: String = battle.ability(slot)
 		var rect := ability_rect(slot, ability_count)
@@ -2653,27 +2716,27 @@ func _draw_battle() -> void:
 		if not state.is_empty():
 			art.text(state, Vector2(rect.end.x - 10 - art.width_of(state, 12), rect.end.y - 10 if costs.size() <= 4 else rect.position.y + 39), 12, Color(tint, 0.95) if state == "Ready" else (Color("#ffd166") if slot == targeting else Art.MUTED))
 		toolbar.append([rect, use_ability.bind(slot)])
-	var portrait_area := Rect2(449, 178, 98, 98)
+	var portrait_area := Rect2(449 - SPREAD, 178, 98, 98)
 	var lost: bool = ending.get("result", "") == "defeat"
 	var fighter: Dictionary = battle.pet if battle.pet_out else hero
 	art.portrait(portrait_area, fighter_art(-1), class_name_text, Art.ACCENT if not changing else Color("#f9bb5e"), beaten_pose(ending_phase()) if lost else "normal")
 	_beaten_flash(portrait_area, ending_phase(), lost)
-	art.glyph("heart", Vector2(455, 288), 7, Color("#ff435e"))
-	_bar(Rect2(468, 282, 79, 10), float(fighter.hp) / fighter.max_hp, Color("#32c46c"))
-	art.text("%d / %d" % [fighter.hp, fighter.max_hp], Vector2(506, 308), 12, Art.MUTED, true, false, true)
+	art.glyph("heart", Vector2(455 - SPREAD, 288), 7, Color("#ff435e"))
+	_bar(Rect2(468 - SPREAD, 282, 79, 10), float(fighter.hp) / fighter.max_hp, Color("#32c46c"))
+	art.text("%d / %d" % [fighter.hp, fighter.max_hp], Vector2(506 - SPREAD, 308), 12, Art.MUTED, true, false, true)
 	_draw_weapon_meters(hero)
-	art.text("MANA" if battle.active == 0 else "METERS", Vector2(498, RESOURCE_Y - 11), 13, Art.MUTED, true, true)
+	art.text("MANA" if battle.active == 0 else "METERS", Vector2(498 - SPREAD, RESOURCE_Y - 11), 13, Art.MUTED, true, true)
 	for i in 6:
 		var y := RESOURCE_Y + i * RESOURCE_STEP
 		var value: int = battle.resources[battle.active][i]
 		var cap := resource_max(i)
 		var full := value >= cap
 		art.box(resource_row_rect(i), Art.PANEL, 7, Art.COLORS[i].darkened(0.2) if full else Art.BORDER)
-		art.box(Rect2(451, y + 4, 23, 23), Art.COLORS[i].darkened(0.17), 5)
-		art.glyph(glyphs[i], Vector2(462, y + 15.5), 8)
-		art.text(names[i], Vector2(479, y + 14), 10, Art.MUTED)
+		art.box(Rect2(451 - SPREAD, y + 4, 23, 23), Art.COLORS[i].darkened(0.17), 5)
+		art.glyph(glyphs[i], Vector2(462 - SPREAD, y + 15.5), 8)
+		art.text(names[i], Vector2(479 - SPREAD, y + 14), 10, Art.MUTED)
 		var amount := "%d/%d" % [value, cap]
-		art.text(amount, Vector2(546 - art.width_of(amount, 11, true), y + 14), 11, Art.INK if value > 0 else Art.MUTED, false, true, true)
+		art.text(amount, Vector2(546 - SPREAD - art.width_of(amount, 11, true), y + 14), 11, Art.INK if value > 0 else Art.MUTED, false, true, true)
 		var meter := resource_meter_rect(i)
 		art.box(meter, Color("#0d0c18"), 3)
 		var fill := clampf(float(value) / maxf(1.0, cap), 0.0, 1.0)
@@ -2684,14 +2747,14 @@ func _draw_battle() -> void:
 		if next < 0:
 			next = Battle.PET if not battle.pet.is_empty() else 1 - battle.active
 		var ally: Dictionary = battle.pet if next == Battle.PET else battle.party[next]
-		art.portrait(Rect2(451, 586, 38, 38), fighter_art(next), "Ally", Art.MUTED, "normal", ally.hp <= 0)
+		art.portrait(Rect2(451 - SPREAD, 586, 38, 38), fighter_art(next), "Ally", Art.MUTED, "normal", ally.hp <= 0)
 		var label := "Hold Q"
 		if changing:
 			label = "%.1fs" % maxf(0, maxf(1.0, 5.0 - 0.2 * battle.stat(4)) - battle.switch_progress)
 		elif battle.switch_cooldown > 0:
 			label = "%ds" % ceili(battle.switch_cooldown)
-		_button(Rect2(493, 588, 61, 31), label, func() -> void: switch_touch = true, changing)
-		art.text("%d / %d HP" % [ally.hp, ally.max_hp], Vector2(451, 644), 11, Art.MUTED)
+		_button(Rect2(493 - SPREAD, 588, 61, 31), label, func() -> void: switch_touch = true, changing)
+		art.text("%d / %d HP" % [ally.hp, ally.max_hp], Vector2(451 - SPREAD, 644), 11, Art.MUTED)
 	_draw_field(glyphs)
 	var phase: Array = ending_phase()
 	var alive: Array = battle.living() if ending.is_empty() else ending.enemies
@@ -2742,21 +2805,23 @@ func _draw_battle() -> void:
 		art.text(battle.message, Vector2(765, ATTACK_NAME_Y), 17, Art.ACCENT, true, true)
 	elif battle.chain_time > 0 and battle.last_chain > 1:
 		art.text("CHAIN  x%d" % battle.last_chain, Vector2(765, 704), 20, Color("#ffd55f"), true, true)
-	if not paused:
-		art.text("MOVE  Arrows/WASD    SWAP  Space    RAISE  Shift    HINT  H    ABILITIES  1-8    POTIONS  %s    GEAR  E R F" % " ".join(POTION_KEYS.slice(0, route.max_potions())), Vector2(640, 752), 13, Art.MUTED, true)
+	if not paused and bar_buttons().is_empty():
+		art.text("MOVE  Arrows/WASD    SWAP  Space    RAISE  Shift    ABILITIES  1-8    POTIONS  %s    GEAR  E R F" % " ".join(POTION_KEYS.slice(0, route.max_potions())), Vector2(FIELD.get_center().x, 752), 13, Art.MUTED, true)
 	if battle.bonus:
-		art.box(Rect2(975, 157, 285, 330), Art.PANEL, 14, Color("#ffc44d"), 2)
-		art.text("BONUS ROUND", Vector2(1117, 197), 26, Color("#ffd55f"), true, true)
-		art.text("%.1fs" % battle.bonus_time, Vector2(1117, 240), 30, Art.INK, true, true, true)
-		_bar(Rect2(1000, 256, 235, 10), battle.bonus_time / battle.bonus_total, Color("#ffbd4f"))
-		art.text("Clear the trophies of every foe you defeated.", Vector2(1117, 290), 12, Art.MUTED, true)
+		var bx := SPREAD
+		art.box(Rect2(975 + bx, 157, 285, 330), Art.PANEL, 14, Color("#ffc44d"), 2)
+		art.text("BONUS ROUND", Vector2(1117 + bx, 197), 26, Color("#ffd55f"), true, true)
+		art.text("%.1fs" % battle.bonus_time, Vector2(1117 + bx, 240), 30, Art.INK, true, true, true)
+		_bar(Rect2(1000 + bx, 256, 235, 10), battle.bonus_time / battle.bonus_total, Color("#ffbd4f"))
+		art.text("Clear the trophies of every foe you defeated.", Vector2(1117 + bx, 290), 12, Art.MUTED, true)
 		for i in 6:
 			var y := 312 + i * 27
-			art.glyph(Data.ELEMENT_GLYPHS[i], Vector2(1010, y + 9), 8, Art.COLORS[i])
-			art.text(Data.WIZARD_COLORS[i], Vector2(1026, y + 14), 13, Art.INK)
-			art.text("+%d" % battle.bonus_mana[i], Vector2(1232, y + 14), 14, Art.INK, false, true, true)
-	_button(Rect2(25, 787, 106, 34), "Raise stack", func() -> void: fast_touch = true, fast_touch)
-	_button(Rect2(143, 787, 89, 34), "Hint", _show_hint)
+			art.glyph(Data.ELEMENT_GLYPHS[i], Vector2(1010 + bx, y + 9), 8, Art.COLORS[i])
+			art.text(Data.WIZARD_COLORS[i], Vector2(1026 + bx, y + 14), 13, Art.INK)
+			art.text("+%d" % battle.bonus_mana[i], Vector2(1232 + bx, y + 14), 14, Art.INK, false, true, true)
+	var extras := bar_buttons()
+	if extras.has("Raise stack"):
+		_button(raise_button_rect(), "Raise stack", func() -> void: fast_touch = true, fast_touch)
 	var belt := route.max_potions()
 	for i in belt:
 		var rect := potion_button_rect(i, belt)
@@ -2774,7 +2839,22 @@ func _draw_battle() -> void:
 		var wait := battle.gear_wait(k)
 		var gear_label: String = Battle.GEAR_KEYS[k] + "  " + Data.EQUIPMENT[actives[k].id].active.name + ("" if wait == 0.0 else ("  used" if wait < 0 else "  %ds" % ceili(wait)))
 		_button(gear_button_rect(k), gear_label, battle.use_gear.bind(k), false, wait == 0.0)
-	_button(Rect2(1142, 785, 105, 38), "Pause", _open_pause)
+	if extras.has("Pause"):
+		_button(pause_button_rect(), "Pause", _open_pause)
+
+
+# On-screen buttons in the battle bar besides potions and gear (no Hint: H still shows one).
+func bar_buttons() -> Array:
+	return ["Raise stack", "Pause"] if touch_view() else []
+
+
+# Touch-only buttons take the upper row of the bar, where keyboards get the key hints instead.
+static func raise_button_rect() -> Rect2:
+	return Rect2(bottom_panel_rect().position.x + 11, 738, 120, 38)
+
+
+static func pause_button_rect() -> Rect2:
+	return Rect2(bottom_panel_rect().end.x - 116, 738, 105, 38)
 
 
 # Run-wide extras shown under the gold on the map: [text, colour].
@@ -2808,18 +2888,18 @@ const RESOURCE_STEP := 34.0
 
 
 static func resource_row_rect(color: int) -> Rect2:
-	return Rect2(445, RESOURCE_Y + color * RESOURCE_STEP, 106, 30)
+	return Rect2(445 - SPREAD, RESOURCE_Y + color * RESOURCE_STEP, 106, 30)
 
 
 static func resource_meter_rect(color: int) -> Rect2:
-	return Rect2(479, RESOURCE_Y + color * RESOURCE_STEP + 19, 67, 6)
+	return Rect2(479 - SPREAD, RESOURCE_Y + color * RESOURCE_STEP + 19, 67, 6)
 
 
 # Weapon meters sit in one row under the hero's HP: one full-width cell, or two halves when dual-wielding.
 static func weapon_meter_rects(count: int) -> Array:
 	if count <= 1:
-		return [Rect2(445, 314, 106, 22)] if count == 1 else []
-	return [Rect2(445, 314, 52, 22), Rect2(499, 314, 52, 22)]
+		return [Rect2(445 - SPREAD, 314, 106, 22)] if count == 1 else []
+	return [Rect2(445 - SPREAD, 314, 52, 22), Rect2(499 - SPREAD, 314, 52, 22)]
 
 
 func _draw_weapon_meters(hero: Dictionary) -> void:
@@ -2851,7 +2931,7 @@ func _draw_weapon_meters(hero: Dictionary) -> void:
 
 func _on_weapon_struck(weapon: int, focus: int, count: int, damage: int) -> void:
 	var rects := weapon_meter_rects(Battle.weapons(battle.party[battle.active]).size())
-	var from: Vector2 = rects[weapon].get_center() if weapon < rects.size() else HERO_CENTER
+	var from: Vector2 = rects[weapon].get_center() if weapon < rects.size() else hero_center()
 	var entry: Dictionary = Battle.weapons(battle.party[battle.active])[weapon]
 	weapon_hits.append({"weapon": weapon, "from": from, "to": living_rect(focus, count).get_center(), "damage": damage, "color": Data.RARITY_COLORS[Data.EQUIPMENT[entry.id].rarity], "t": 0.0})
 
@@ -2888,14 +2968,18 @@ func _draw_weapon_hits() -> void:
 		art.text("-%d" % hit.damage, number, 22, Color(Color("#ffdf6b"), fade), true, true)
 
 
-const EFFECTS_X := 40.0
-const HERO_CENTER := Vector2(498, 227)
+# Centre of the hero portrait, where spells start and enemy moves land.
+static func hero_center() -> Vector2:
+	return Vector2(498 - SPREAD, 227)
 
 
-# Ability boxes sit between the Active Effects list and the hero/mana column, left of the board.
+# Ability boxes fill the hero panel's left column, above the Active Effects list; they tighten when
+# there are many, or when the effects would otherwise lose more than a few lines.
 static func ability_rect(slot: int, count: int) -> Rect2:
-	var step := 62.0 if count > 6 else 76.0
-	return Rect2(222, 180 + slot * step, 214, step - 8)
+	var step := 76.0
+	if count > 6 or (EFFECT_COUNT > 0 and 180.0 + count * step + 40.0 + mini(EFFECT_COUNT, 4) * EFFECT_LINE > EFFECTS_BOTTOM):
+		step = 60.0 if EFFECT_COUNT > 0 and count > 7 else 62.0
+	return Rect2(222 - SPREAD, 180 + slot * step, 214, step - 8)
 
 
 # Colour of a Warrior skill's full-meter glow: cycles through its full meters' colours.
@@ -3021,7 +3105,7 @@ func save_settings() -> void:
 
 static func enemy_rect(i: int, count: int) -> Rect2:
 	var multiple := count > 2
-	var x := 981 + (i % 3) * 94 if multiple else 988
+	var x := (981 + (i % 3) * 94 if multiple else 988) + SPREAD
 	var y := 159 + floori(i / 3.0) * (168 + INTENT_H) if multiple else 159 + (209 + INTENT_H) * i
 	var s := 68 if multiple else 105
 	return Rect2(x, y + 18, s, s)
@@ -3124,7 +3208,7 @@ func _on_ability_used(id: String, focus: int, count: int) -> void:
 		for i in count:
 			points.append(living_rect(i, count).get_center())
 	var row_y := BOARD_POS.y + (battle.board.cursor.y - battle.board.rise) * TILE
-	effects.append(AbilityFx.make(id, HERO_CENTER, points, row_y, FIELD))
+	effects.append(AbilityFx.make(id, hero_center(), points, row_y, FIELD))
 
 
 func _on_garbage_revealed(cell: Vector2i, kind: String) -> void:
@@ -3134,7 +3218,7 @@ func _on_garbage_revealed(cell: Vector2i, kind: String) -> void:
 func _on_enemy_moved(focus: int, count: int, enemy_id: String, move: String) -> void:
 	var enemy: Dictionary = battle.living()[focus]
 	var column_x := BOARD_POS.x + (clampi(enemy.get("marker", 0), 0, Board.COLS - 1) + 0.5) * TILE
-	move_effects.append(EnemyFx.make(enemy_id, move, living_rect(focus, count).get_center(), HERO_CENTER, FIELD, column_x))
+	move_effects.append(EnemyFx.make(enemy_id, move, living_rect(focus, count).get_center(), hero_center(), FIELD, column_x))
 
 
 func _age_effects(dt: float) -> void:
@@ -3222,7 +3306,7 @@ func _draw_lasting(alive: Array) -> void:
 		rects.append(enemy_rect(slot, shown.size()) if slot >= 0 else Rect2())
 		centers.append(rects[-1].get_center())
 	for entry: Array in lasting_looks():
-		EnemyFx.draw_lasting(self, entry[0], t, HERO_CENTER, FIELD, centers, entry[1], reduce_motion)
+		EnemyFx.draw_lasting(self, entry[0], t, hero_center(), FIELD, centers, entry[1], reduce_motion)
 	for i in alive.size():
 		var colors := []
 		for element: int in alive[i].barrier:
@@ -3715,15 +3799,17 @@ static func compare_height(entries: Array) -> float:
 # Beside the card (right, else left, else above/below), always inside the screen and never over the card.
 static func compare_popup_rect(card: Rect2, popup_size: Vector2) -> Rect2:
 	var margin := 8.0
-	var y := clampf(card.position.y, margin, VIEW.y - margin - popup_size.y)
-	if card.end.x + 10.0 + popup_size.x <= VIEW.x - margin:
+	var lo := VISIBLE.position + Vector2.ONE * margin
+	var hi := VISIBLE.end - Vector2.ONE * margin
+	var y := clampf(card.position.y, lo.y, hi.y - popup_size.y)
+	if card.end.x + 10.0 + popup_size.x <= hi.x:
 		return Rect2(card.end.x + 10.0, y, popup_size.x, popup_size.y)
-	if card.position.x - 10.0 - popup_size.x >= margin:
+	if card.position.x - 10.0 - popup_size.x >= lo.x:
 		return Rect2(card.position.x - 10.0 - popup_size.x, y, popup_size.x, popup_size.y)
-	var x := clampf(card.get_center().x - popup_size.x * 0.5, margin, VIEW.x - margin - popup_size.x)
-	if card.position.y - 10.0 - popup_size.y >= margin:
+	var x := clampf(card.get_center().x - popup_size.x * 0.5, lo.x, hi.x - popup_size.x)
+	if card.position.y - 10.0 - popup_size.y >= lo.y:
 		return Rect2(x, card.position.y - 10.0 - popup_size.y, popup_size.x, popup_size.y)
-	return Rect2(x, minf(card.end.y + 10.0, VIEW.y - margin - popup_size.y), popup_size.x, popup_size.y)
+	return Rect2(x, minf(card.end.y + 10.0, hi.y - popup_size.y), popup_size.x, popup_size.y)
 
 
 # The card the popup compares: the hovered card, otherwise the keyboard-focused one.
